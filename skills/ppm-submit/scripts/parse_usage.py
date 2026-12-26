@@ -272,6 +272,22 @@ def _extract_anthropic_cache_write(
     """
     total_cw = _as_nonneg_int(usage.get("cache_creation_input_tokens"))
     c1h_flat = _as_nonneg_int(usage.get("cache_creation_1h_input_tokens"))
+    cc = usage.get("cache_creation")
+    if isinstance(cc, dict) and c1h_flat is not None:
+        e1h_chk = _as_nonneg_int(cc.get("ephemeral_1h_input_tokens"))
+        e5m_chk = _as_nonneg_int(cc.get("ephemeral_5m_input_tokens"))
+        if e1h_chk is not None and e1h_chk != c1h_flat:
+            notes.append(
+                f"cache_creation_1h_input_tokens ({c1h_flat}) 与 ephemeral_1h_input_tokens ({e1h_chk}) 不一致，"
+                "字段冲突，cache_write 已置为 null。"
+            )
+            return None, None, True
+        if e5m_chk is not None and total_cw is not None and total_cw != e5m_chk + c1h_flat:
+            notes.append(
+                f"cache_creation_input_tokens ({total_cw}) 与 ephemeral_5m_input_tokens ({e5m_chk}) + "
+                f"cache_creation_1h_input_tokens ({c1h_flat}) 不一致，字段冲突，cache_write 已置为 null。"
+            )
+            return None, None, True
     if c1h_flat is not None and c1h_flat > 0:
         if total_cw is not None and c1h_flat > total_cw:
             notes.append(
@@ -286,7 +302,6 @@ def _extract_anthropic_cache_write(
         )
         return None, total_cw, True
 
-    cc = usage.get("cache_creation")
     if isinstance(cc, dict):
         e1h = _as_nonneg_int(cc.get("ephemeral_1h_input_tokens"))
         e5m = _as_nonneg_int(cc.get("ephemeral_5m_input_tokens"))
@@ -835,16 +850,27 @@ def _parse_agy(
 ) -> dict[str, Any]:
     notes: list[str] = []
     target: dict[str, Any] | None = None
+    outer_result: dict[str, Any] | None = None
     usage: dict[str, Any] | None = None
 
     has_event_stream = any("event" in r for r in records)
+    last_result_idx: int | None = None
     if has_event_stream:
-        stream_results = [r for r in records if r.get("event") == "result"]
-        if not stream_results:
+        stream_result_indices = [idx for idx, r in enumerate(records) if r.get("event") == "result"]
+        if not stream_result_indices:
             raise ValueError(
                 "检测到 AGY stream-json 事件流但缺少末条 event='result' 汇总事件，禁止回退使用 step_update"
             )
-        target = stream_results[-1]
+        if len(stream_result_indices) > 1:
+            notes.append(f"日志包含 {len(stream_result_indices)} 条 result 事件，已仅取最后一条累计汇总。")
+        last_result_idx = stream_result_indices[-1]
+        if any(r.get("event") in ("init", "step_update") for r in records[last_result_idx + 1 :]):
+            raise ValueError(
+                "检测到 AGY stream-json 末条 event='result' 之后仍存在 init 或 step_update 事件，"
+                "日志可能包含未完成的后续会话，已拒绝解析"
+            )
+        outer_result = records[last_result_idx]
+        target = outer_result
         inner = target.get("result")
         if isinstance(inner, dict) and isinstance(inner.get("usage"), dict):
             usage = inner["usage"]
@@ -866,7 +892,37 @@ def _parse_agy(
     if target is None or usage is None:
         raise ValueError("未找到 AGY CLI usage 对象（--output-format json 或 stream-json 末条 result）")
 
-    log_model = target.get("model") if isinstance(target.get("model"), str) and target["model"] else None
+    init_scope = records[:last_result_idx] if last_result_idx is not None else []
+    init_models: list[str] = []
+    last_init_model: str | None = None
+    for r in init_scope:
+        if r.get("event") == "init":
+            init_obj = r.get("init")
+            m = init_obj.get("model") if isinstance(init_obj, dict) else None
+            if not (isinstance(m, str) and m.strip()):
+                m = r.get("model")
+            if isinstance(m, str) and m.strip():
+                m_clean = m.strip()
+                last_init_model = m_clean
+                if m_clean not in init_models:
+                    init_models.append(m_clean)
+    if len(init_models) > 1:
+        notes.append(
+            f"AGY stream-json init 事件包含多个模型 ({', '.join(init_models)})，注意 SPEC.md 要求单次挑战固定单一模型。"
+        )
+
+    result_model: str | None = None
+    if isinstance(target.get("model"), str) and target["model"].strip():
+        result_model = target["model"].strip()
+    elif outer_result is not None and isinstance(outer_result.get("model"), str) and outer_result["model"].strip():
+        result_model = outer_result["model"].strip()
+
+    if result_model and init_models and all(m.lower() != result_model.lower() for m in init_models):
+        notes.append(
+            f"AGY stream-json init.model ({', '.join(init_models)}) 与 result.model ({result_model}) 不同，已采用 result.model。"
+        )
+
+    log_model = result_model or last_init_model
     model = _resolve_model(log_model, model_hint, notes)
 
     status = target.get("status")
@@ -889,9 +945,25 @@ def _parse_agy(
     )
     cw_raw: int | None = None
     cw: int | None = None
-    unseparated_anthropic_cw = False
+    unverified_cw_input = False
     if has_cw:
-        if "cache_creation" in usage or "cache_creation_1h_input_tokens" in usage or "cache_creation_input_tokens" in usage:
+        if "cache_creation_input_tokens" in usage and "cache_write_tokens" in usage:
+            v_cc = _as_nonneg_int(usage.get("cache_creation_input_tokens"))
+            v_cwt = _as_nonneg_int(usage.get("cache_write_tokens"))
+            if v_cc is None or v_cwt is None or v_cc != v_cwt:
+                cw = None
+                cw_raw = None
+                notes.append(
+                    f"cache_creation_input_tokens ({usage.get('cache_creation_input_tokens')!r}) 与 "
+                    f"cache_write_tokens ({usage.get('cache_write_tokens')!r}) 不一致或非法，cache_write 与 input 已置为 null。"
+                )
+            else:
+                cw, cw_raw, _ = _extract_anthropic_cache_write(usage, notes)
+        elif (
+            "cache_creation" in usage
+            or "cache_creation_1h_input_tokens" in usage
+            or "cache_creation_input_tokens" in usage
+        ):
             norm_u = dict(usage)
             if "cache_creation_input_tokens" not in norm_u and "cache_write_tokens" in norm_u:
                 norm_u["cache_creation_input_tokens"] = norm_u["cache_write_tokens"]
@@ -904,44 +976,61 @@ def _parse_agy(
                 cw = None
                 notes.append(
                     f"检测到未区分 5m/1h TTL 的正缓存写 (cache_write_tokens={cw_raw})；"
-                    "已从 input 中扣减该数值，按 SPEC.md 保守原则 cache_write 置为 null。"
+                    "按 SPEC.md 保守原则已将 cache_write 置为 null。"
                 )
             else:
                 cw = None
     else:
-        if _is_no_cache_write_model(model):
+        seen_models = list(
+            dict.fromkeys(
+                ([result_model] if result_model else [])
+                + init_models
+                + ([model] if (not result_model and not init_models and model and model.strip()) else [])
+            )
+        )
+        if seen_models and all(_is_no_cache_write_model(m) for m in seen_models):
             cw = 0
-        elif _is_anthropic_model(model):
+        elif any(_is_anthropic_model(m) for m in seen_models):
             cw = None
-            unseparated_anthropic_cw = True
+            unverified_cw_input = True
             notes.append(
-                "AGY 输出未披露 Anthropic 缓存写，无法从折叠输入中分离缓存写，"
-                "cache_write 与 input 均置为 null。"
+                "AGY 输出未披露 Anthropic 缓存写，且尚未实测确认 AGY 是否将 Anthropic 缓存写折叠计入 input_tokens，"
+                "按保守原则 cache_write 与 input 均置为 null。"
+            )
+        elif not seen_models:
+            cw = None
+            unverified_cw_input = True
+            notes.append(
+                "AGY 输出未包含模型名（--output-format json 不含 model，--output-format stream-json 可从 init.model 自动读取）"
+                "且缺少缓存写字段；若所测为 Gemini 等无独立写费模型，请追加 --model <模型ID>（如 --model gemini-4-neon）"
+                "以置 cache_write=0 并保留 input；否则按保守原则 cache_write 与 input 均置为 null。"
             )
         else:
             cw = None
+            unverified_cw_input = True
             notes.append(
-                "AGY 输出未包含 model 与 cache_write 字段；若所测为 Gemini 等无独立写费模型，"
-                "可追加 --model <模型ID> 令 cache_write 置 0；若为 Anthropic 模型须保持 null。"
+                f"AGY 输出缺少缓存写字段，且模型 {', '.join(seen_models)} 不全在已知无缓存写费模型列表中，"
+                "无法确认缓存写计费及是否折叠计入 input_tokens，按保守原则 cache_write 与 input 均置为 null。"
             )
 
     inp: int | None
-    if unseparated_anthropic_cw:
+    if unverified_cw_input:
         inp = None
-    elif v_in is None or v_cr is None or (has_cw and cw_raw is None):
+    elif has_cw and cw_raw is None:
         inp = None
-        notes.append("usage 缺少 input_tokens、cache_read_tokens 或有效缓存写字段，无法安全拆分 input，记 null。")
+        notes.append("usage 中的缓存写字段缺失、非法或存在冲突，无法安全确认 input，已置为 null。")
+    elif v_in is None:
+        inp = None
+        notes.append("usage 缺少 input_tokens，input 记 null。")
     else:
-        sub_cw = cw_raw if (has_cw and cw_raw is not None) else 0
-        net = v_in - v_cr - sub_cw
-        if net < 0:
-            inp = None
-            notes.append(
-                f"input_tokens ({v_in}) 小于 cache_read_tokens ({v_cr}) + cache_write ({sub_cw})，input 置为 null。"
-            )
-        else:
-            inp = net
+        inp = v_in
 
+    if v_cr is None:
+        notes.append("usage 缺少 cache_read_tokens，cache_read 记 null。")
+    if v_out is None:
+        notes.append("usage 缺少 output_tokens，output 记 null。")
+    if inp is not None and v_cr is not None and v_cr > 0:
+        notes.append("AGY 的 input_tokens 已为非缓存输入（不含 cache_read_tokens），未重复扣减。")
     if v_think is not None and v_think > 0:
         notes.append(f"output_tokens 已包含 thinking_tokens ({v_think})，未重复相加。")
 
