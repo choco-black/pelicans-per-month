@@ -60,7 +60,9 @@ def card(s,report,preview_dir=None):
         else:
             image = f'<img loading="lazy" alt="作品预览" src="{preview(path.read_bytes())}">'
     group = tuple(s[k] for k in ('model','harness','effort'))
-    reasons = s.get('reasons',[])
+    reasons = list(s.get('reasons',[]))
+    if 'setup' in s and s['setup'] != 'clean' and '非纯净环境' not in reasons:
+        reasons.append('非纯净环境')
     group_ranked = [r for r in report['ranked'] if tuple(r['group'])==group]
     group_estimates = [r for r in report['estimates'] if tuple(r['group'])==group]
     participating = lambda rows: any('samples' not in r or sample in r['samples'] for r in rows)
@@ -84,8 +86,12 @@ def card(s,report,preview_dir=None):
         for k,name in zip(('input','cache_read','cache_write','output'),('输入','缓存读','缓存写','输出'))
     )
     duration = f"{s['duration_ms']/1000:.2f} 秒" if s['duration_ms'] is not None else '耗时未知'
+    meta = [escape(s['harness']), escape(s['effort'])]
+    if 'setup' in s:
+        meta.append('纯净环境' if s['setup'] == 'clean' else '非纯净环境')
+    meta.append(f"@{escape(s['author'])}")
     return f"""<article class="entry">{image}<strong>{escape(s['model'])}</strong>
-      <small>{escape(s['harness'])} · {escape(s['effort'])} · @{escape(s['author'])}</small>
+      <small>{' · '.join(meta)}</small>
       <p>{escape(status)}</p><small>{usage}<br>{duration}</small>
       <details><summary>{summary}</summary><ul>{detail}</ul></details>
       <a href="{REPO}/blob/main/submissions/{escape(sample)}/pelican.html">作品源码 ↗</a></article>"""
@@ -97,7 +103,7 @@ def render(report, entries, upstream, preview_dir=None):
     for s in sorted(entries,key=lambda x:x['sample'].split('_')[1],reverse=True):
         cards.append(card(s,report,preview_dir=preview_dir))
     ranked = table(report['ranked']) or """<div class="empty"><strong>等待首组达标样本</strong>
-    <p>同一模型、客户端和思考档至少需要 2 位作者提交 5 份全过且计量完整的样本，且最终置信度达到中档。</p></div>"""
+    <p>同一模型、客户端和思考档至少需要 2 位作者提交 5 份纯净环境、全过且计量完整的样本，且最终置信度达到中档。</p></div>"""
     estimates = table(report['estimates'])
     template = Path('site.html').read_text(encoding='utf8')
     tokens = {

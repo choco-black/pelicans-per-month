@@ -105,12 +105,13 @@ def samples(folder):
         path = d/'metadata.json'
         require(path.stat().st_size <= 4096, d)
         m = json.loads(path.read_text(encoding='utf8'))
-        require(set(m) == {*GROUP,'version','duration_ms','usage','spec'} and m['spec'] == 'v1', d)
+        require(isinstance(m, dict) and set(m) == {*GROUP, 'version', 'setup', 'duration_ms', 'usage', 'spec'} and m['spec'] == 'v1', d)
         for k in (*GROUP,'version'):
             require(isinstance(m[k],str) and re.fullmatch('[a-z0-9][a-z0-9.+_-]{0,95}',m[k]), k)
+        require(m['setup'] in ('clean', 'custom'), 'setup')
         require(m['duration_ms'] is None or type(m['duration_ms']) is int and 0 < m['duration_ms'] < 10**12, d)
         u = m['usage']
-        require(set(u)==set(FIELDS) and all(x is None or type(x) is int and 0 <= x < 10**12
+        require(isinstance(u, dict) and set(u)==set(FIELDS) and all(x is None or type(x) is int and 0 <= x < 10**12
                                             for x in u.values()) and u['output'] != 0, d)
         checks = evaluate(svg)
         reasons = []
@@ -118,6 +119,8 @@ def samples(folder):
             reasons.append('验收未全过')
         if None in u.values() or m['duration_ms'] is None or not sum(u[k] or 0 for k in FIELDS[:3]):
             reasons.append('计量不完整')
+        if m['setup'] != 'clean':
+            reasons.append('非纯净环境')
         yield dict(m, author=author, sample=d.name, checks=checks, reasons=reasons,
                    qualified=not reasons)
 
@@ -230,7 +233,7 @@ def report(entries,root):
     result['works'] = []
     for s in entries:
         result['works'].append(s)
-        if not s.get('qualified') or None in s['usage'].values():
+        if not s.get('qualified') or s.get('setup', 'clean') != 'clean' or None in s['usage'].values():
             result['gallery'].append(s['sample'])
         else:
             groups[tuple(s[k] for k in GROUP)].append(s)
