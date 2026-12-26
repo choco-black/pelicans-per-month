@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from check_submission import validate, VISUAL
@@ -17,6 +18,9 @@ HTML_ALT = HTML.replace(b'M0 0', b'M1 1')
 
 class SubmissionTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(unittest.mock.patch.dict(os.environ))
+        for var in ('GITHUB_STEP_SUMMARY', 'GITHUB_OUTPUT', 'GITHUB_EVENT_PATH'):
+            os.environ.pop(var, None)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.enterContext(contextlib.chdir(tmp.name))
@@ -74,16 +78,24 @@ class SubmissionTests(unittest.TestCase):
         head = self.commit()
         self.folder.rename('outside')
         # Bare '<' like shell redirection or inequality must be accepted.
-        body_ok = (self.pr['body']
-                   .replace('single call, start to end', 'codex < prompt.txt')
-                   .replace('no caching', 'input < 50k, output < 10k'))
-        self.assertIn('passed', validate({**self.pr, 'body': body_ok}, self.base, head))
+        for method_val, usage_val in [
+            ('codex < prompt.txt', 'input < 50k, output < 10k'),
+            ('codex < prompt.txt', 'input < 50k; output > 10k'),
+        ]:
+            body_ok = (self.pr['body']
+                       .replace('single call, start to end', method_val)
+                       .replace('no caching', usage_val))
+            with self.subTest(method_val=method_val, usage_val=usage_val):
+                self.assertIn('passed', validate({**self.pr, 'body': body_ok}, self.base, head))
         # Uppercase [X] checkbox must be accepted.
         body_upper = self.pr['body'].replace('- [x]', '- [X]')
         self.assertIn('passed', validate({**self.pr, 'body': body_upper}, self.base, head))
         # Unreplaced placeholders and duplicate checkboxes must be rejected.
         for bad_body in [
             self.pr['body'].replace('single call, start to end', 'cli <placeholder> run'),
+            self.pr['body'].replace('single call, start to end', 'cli < placeholder > run'),
+            self.pr['body'].replace('no caching', '<...>'),
+            self.pr['body'].replace('no caching', '<…>'),
             self.pr['body'].replace('no caching', '<如何拆分缓存和推理 Token>'),
             self.pr['body'] + '\n' + VISUAL.replace('[x]', '[X]'),
         ]:
@@ -173,6 +185,16 @@ class SubmissionTests(unittest.TestCase):
         # Deletion PRs targeting submissions must still be rejected.
         with self.assertRaises(ValueError):
             validate(dict(self.pr, title='Remove invalid submission'), base, head)
+        # Partial single-file deletion on main must be rejected.
+        self.git('checkout', '-q', base)
+        (self.folder / 'pelican.html').unlink()
+        with self.assertRaises(ValueError):
+            validate(dict(title='Partial delete', base=dict(ref='main')), base, self.commit())
+        # Deleting submissions/.gitkeep on main must be rejected.
+        self.git('checkout', '-q', base)
+        Path('submissions/.gitkeep').unlink()
+        with self.assertRaises(ValueError):
+            validate(dict(title='Delete gitkeep', base=dict(ref='main')), base, self.commit())
         # Modifying or adding under submissions/ on main must still be rejected.
         self.git('checkout', '-q', base)
         (self.folder / 'metadata.json').write_text('{}', encoding='utf8')

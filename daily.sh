@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
 # Run in a clean full checkout of main. Do not run code supplied by contributors.
 set -euo pipefail
-if command -v python3 >/dev/null 2>&1 && python3 -c '' >/dev/null 2>&1; then
-  PY=$(command -v python3)
-elif command -v python >/dev/null 2>&1 && python -c '' >/dev/null 2>&1; then
-  PY=$(command -v python)
-else
-  echo "python3 or python is required" >&2
+PY=""
+for candidate in python3 python; do
+  if command -v "$candidate" >/dev/null 2>&1 \
+     && "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
+    PY=$(command -v "$candidate")
+    break
+  fi
+done
+if [ -z "$PY" ]; then
+  echo "Python 3.11+ (python3 or python) is required" >&2
   exit 1
+fi
+if ! git show-ref --verify --quiet refs/remotes/origin/submissions; then
+  echo "No submissions branch yet"
+  exit 0
 fi
 incoming=$(git rev-parse refs/remotes/origin/submissions)
 if git merge-base --is-ancestor "$incoming" HEAD; then

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -13,7 +14,7 @@ from ppm import samples
 LIMITS = {'metadata.json': 4096, 'pelican.html': 512000}
 VISUAL_TEXT = 'Original work: no copied answer or fabricated usage'
 VISUAL = f'- [x] {VISUAL_TEXT}'
-PLACEHOLDER = re.compile(r'<[a-zA-Z\u4e00-\u9fff][^>\n]*>')
+PLACEHOLDER = re.compile(r'<\s*(?:[a-zA-Z\u4e00-\u9fff]|\.{2,}|…)[^>\n]*>')
 
 
 def git(*args):
@@ -71,6 +72,28 @@ def extract_submissions(base, dest):
         raise ValueError('基线对象流长度异常')
 
 
+def is_complete_submission_deletions(base, sub_changes):
+    if not all(status == 'D' for _, _, _, status in sub_changes):
+        return False
+    deleted_by_dir = {}
+    for path, _, _, _ in sub_changes:
+        parts = path.split('/')
+        if len(parts) != 3 or parts[0] != 'submissions' or not parts[1] or not parts[2]:
+            return False
+        deleted_by_dir.setdefault(parts[1], set()).add(path)
+    base_by_dir = {}
+    for entry in git('ls-tree', '-r', '-z', base, '--', 'submissions').split(b'\0'):
+        if not entry:
+            continue
+        _, rel = entry.split(b'\t', 1)
+        rel_path = os.fsdecode(rel)
+        parts = rel_path.split('/')
+        if len(parts) >= 3 and parts[0] == 'submissions' and parts[1] in deleted_by_dir:
+            base_by_dir.setdefault(parts[1], set()).add(rel_path)
+    return all(base_by_dir.get(d) and deleted_paths == base_by_dir[d]
+               for d, deleted_paths in deleted_by_dir.items())
+
+
 def fields(m):
     return {'Spec': m['spec'], 'Version': m['version'], 'Duration-ms': str(m['duration_ms']) if m['duration_ms'] is not None else 'null'}
 
@@ -110,10 +133,11 @@ def validate(pr, base, head):
         if pr['base']['ref'] == 'submissions':
             raise ValueError('开发 PR 请改投 main')
         return 'Development PR'
-    if (pr['base']['ref'] == 'main'
-            and not pr['title'].lower().startswith('pelican:')
-            and all(status == 'D' for _, _, _, status in sub_changes)):
-        return 'Development PR'
+    if pr['base']['ref'] == 'main' and not pr['title'].lower().startswith('pelican:'):
+        if is_complete_submission_deletions(base, sub_changes):
+            return 'Development PR'
+        if all(status == 'D' for _, _, _, status in sub_changes):
+            raise ValueError('在 main 上删除投稿时必须完整删除整个投稿目录，不能删除 .gitkeep 或残留单个文件')
     if pr['base']['ref'] != 'submissions':
         raise ValueError('投稿请把 PR 目标分支改为 submissions')
     if len(diff) != 2:
@@ -195,6 +219,8 @@ def main():
 
 
 if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
+    sys.stderr.reconfigure(encoding='utf-8')
     try:
         main()
     except ValueError as error:

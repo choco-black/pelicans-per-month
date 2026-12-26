@@ -52,7 +52,7 @@ Python 3.11+ 和 Git，无第三方 Python 依赖（Windows 用户可将命令�
 python3 ppm.py
 python3 -m unittest -v
 git clone --depth 1 --filter=blob:none --sparse https://github.com/Fei-Craft/real-api-pricing.git .rap
-git -C .rap sparse-checkout set --no-cone /data/adopted.csv /data/conventions.json
+git -C .rap sparse-checkout set --no-cone data/adopted.csv data/conventions.json
 python3 ppm.py .rap > report.json
 ```
 

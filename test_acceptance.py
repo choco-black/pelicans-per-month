@@ -132,8 +132,9 @@ class AcceptanceTests(unittest.TestCase):
             '<line x1="600" y1="570" x2="600" y2="690" stroke="#111111"/>',
             '<line x1="600" y1="570" x2="600" y2="810" stroke="#111111"/>',
             '<line x1="684.85" y1="774.85" x2="515.15" y2="605.15" stroke="#111111"/>',
-            # Decorative malformed/omitted lines before a valid spoke must NOT abort checking
+            # Decorative malformed/omitted/transformed lines before a valid spoke must NOT abort checking
             '<line x2="10"/><line x1="bad" y1="10%" x2="NaN" y2="inf"/>'
+            '<line x1="600" y1="690" x2="600" y2="570" transform="translate(50,0)"/>'
             '<line x1="600" y1="690" x2="720" y2="690" stroke="#111111"/>',
         ]
         for spokes in good_spokes:
@@ -141,11 +142,12 @@ class AcceptanceTests(unittest.TestCase):
                 res = evaluate(check_html(valid_pelican_html(spokes=spokes)))
                 self.assertIsNone(res['rim'], res['rim'])
 
-        # Off-center chords must fail
+        # Off-center chords and transformed spokes must fail
         bad_spokes = [
             '<line x1="600" y1="570" x2="720" y2="690" stroke="#111111"/>',
             '<line x1="610" y1="570" x2="610" y2="810" stroke="#111111"/>',
             '<line x1="600" y1="570" x2="600" y2="570" stroke="#111111"/>',
+            '<line x1="600" y1="690" x2="600" y2="570" transform="translate(10,0)" stroke="#111111"/>',
             '<line x2="10"/>',
         ]
         for spokes in bad_spokes:
@@ -159,8 +161,9 @@ class AcceptanceTests(unittest.TestCase):
             '<line x1="-120" y1="810" x2="3800" y2="810" stroke="#111111"/>',
             # Omitted x1 defaults to 0 in SVG
             '<line y1="810" x2="3500" y2="810" stroke="#111111"/>',
-            # Decorative lines before valid road must NOT abort checking
+            # Decorative malformed/transformed lines before valid road must NOT abort checking
             '<line x2="50"/><line x1="bad" y1="NaN" x2="10%" y2="810"/>'
+            '<line x1="0" y1="810" x2="3600" y2="810" transform="translate(0,20)"/>'
             '<line x1="-50" y1="810" x2="3600" y2="810" stroke="#111111"/>',
         ]
         for roads in good_roads:
@@ -172,6 +175,8 @@ class AcceptanceTests(unittest.TestCase):
             '<line x1="1" y1="810" x2="3600" y2="810" stroke="#111111"/>',
             '<line x1="0" y1="810" x2="3499" y2="810" stroke="#111111"/>',
             '<line x1="0" y1="809" x2="3600" y2="809" stroke="#111111"/>',
+            '<line x1="3600" y1="810" x2="0" y2="810" stroke="#111111"/>',
+            '<line x1="0" y1="810" x2="3600" y2="810" transform="translate(0,10)" stroke="#111111"/>',
         ]
         for roads in bad_roads:
             with self.subTest(roads=roads):

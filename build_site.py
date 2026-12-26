@@ -20,7 +20,7 @@ def table(rows):
     maximum = max(1, max(r['ppm'] for r in rows))
     for r in sorted(rows,key=lambda x:-x['ppm']):
         model,client,effort = map(escape,r['group'])
-        name = escape(r.get('plan_name') or r['plan'])
+        name = escape((r.get('plan_name') or '').strip() or r['plan'])
         content.append(f"""<tr><td><strong>{name}</strong>
         <small>{model} · {client} · {effort}</small></td>
         <td>${r['usd']:,.2f}</td><td><b>{r['ppm']:,}</b>
@@ -61,12 +61,17 @@ def card(s,report,preview_dir=None):
             image = f'<img loading="lazy" alt="作品预览" src="{preview(path.read_bytes())}">'
     group = tuple(s[k] for k in ('model','harness','effort'))
     reasons = s.get('reasons',[])
+    group_ranked = [r for r in report['ranked'] if tuple(r['group'])==group]
+    group_estimates = [r for r in report['estimates'] if tuple(r['group'])==group]
+    participating = lambda rows: any('samples' not in r or sample in r['samples'] for r in rows)
     if reasons:
         status = '仅展出 · '+'、'.join(reasons)
-    elif any(tuple(r['group'])==group for r in report['ranked']):
+    elif participating(group_ranked):
         status = '已参与排名'
-    elif any(tuple(r['group'])==group for r in report['estimates']):
+    elif participating(group_estimates):
         status = '仅展出 · 置信度低'
+    elif (group_ranked or group_estimates) and s['usage'].get('cache_write'):
+        status = '仅展出 · 缓存写暂缺费率'
     elif any(tuple(r['group'])==group for r in report.get('skipped',[])):
         status = '仅展出 · 暂无可用换算'
     else:

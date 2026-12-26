@@ -34,6 +34,30 @@ class Tests(unittest.TestCase):
         r = estimate(b, P, C, R)
         self.assertEqual((r['ppm'], r['per_usd'], r['pph'], r['confidence'], r['n'], r['authors']),
                          (245, 12.25, 3600, 'medium', 5, 2))
+        self.assertEqual(r['samples'], ['0', '1', '2', '3', '4'])
+
+    def test_scale_invariant_exact_ppm_and_iqr_boundary(self):
+        # 10x scaled weights (0.1,0.01,0,0.7) vs (1,0.1,0,7): exact integer PPM & exact 50% IQR boundary
+        plan = dict(P, monthly_tokens='10000')
+        b_int = batch(5, 2)
+        for s in b_int:
+            s['usage'] = dict(input=8, cache_read=7, cache_write=0, output=1)
+        r_small = estimate(b_int, plan, C, {((0.1, 0.01, 0, 0.7), 'high')})
+        r_large = estimate(b_int, plan, C, {((1, 0.1, 0, 7), 'high')})
+        self.assertEqual(r_small['ppm'], 100)
+        self.assertEqual(r_large['ppm'], 100)
+        self.assertEqual(r_small['per_usd'], r_large['per_usd'])
+
+        # Exact IQR == 0.5 * median boundary: costs proportional to [3, 3, 4, 5, 5] must NOT demote
+        b_iqr = batch(5, 2)
+        for s, mult in zip(b_iqr, (3, 3, 4, 5, 5)):
+            s['usage'] = dict(input=8 * mult, cache_read=7 * mult, cache_write=0, output=1 * mult)
+        q_small = estimate(b_iqr, plan, C, {((0.1, 0.01, 0, 0.7), 'high')})
+        q_large = estimate(b_iqr, plan, C, {((1, 0.1, 0, 7), 'high')})
+        self.assertEqual(q_small['confidence'], 'medium')
+        self.assertEqual(q_large['confidence'], 'medium')
+        self.assertEqual(q_small['ppm'], 25)
+        self.assertEqual(q_large['ppm'], 25)
 
     def test_levels(self):
         for n, k, t in [(2, 2, 0), (3, 1, 1), (5, 1, 1), (5, 2, 2), (10, 2, 2), (10, 3, 3)]:
@@ -50,6 +74,16 @@ class Tests(unittest.TestCase):
             estimate(batch(), P, C, set())
         with self.assertRaises(ValueError):
             estimate(batch(), P, C, {((2, .2, 0, 10), 'high'), ((3, .2, 0, 10), 'high')})
+        # Upstream 'gallery' confidence must be rejected in estimate() and report()
+        with self.assertRaisesRegex(ValueError, 'invalid confidence'):
+            estimate(batch(), dict(P, confidence='gallery'), C, R)
+        with self.assertRaisesRegex(ValueError, 'invalid confidence'):
+            estimate(batch(), P, C, {((2, .2, 0, 10), 'gallery')})
+        rows = [dict(s, qualified=True) for s in batch(5, 2)]
+        plans = {'test': [dict(P, plan_id='p_gal', confidence='gallery')]}
+        with patch('ppm.upstream', return_value=(dict(C, updatedAt='test'), plans, {'test': R})):
+            out = report(rows, None)
+        self.assertEqual(out['skipped'][0]['reason'], 'invalid confidence')
 
     def test_html(self):
         check_html(HTML)
@@ -107,6 +141,7 @@ class Tests(unittest.TestCase):
             'updatedAt': '2026-12-25',
             'standardTokenMix': {'input': 0.025, 'cache': 0.97, 'output': 0.005},
             'anthropicTokenMix': {'cache': 0.97, 'cacheWrite': 0.025, 'output': 0.005},
+            'brokenTokenMix': {'input': 0.5, 'cache': 0.9, 'output': 0.5},
         }
         csv_rows = [
             # Subscription row so plans is non-empty
@@ -125,6 +160,17 @@ class Tests(unittest.TestCase):
                  unmetered='', promo_until='', confidence='medium',
                  decision_note='标价 cached 0.007/in 0.22/out 0.66 × 项目统一标准负载',
                  workload='standard', data_date='2026-12-25'),
+            # Exact rational dedup: 0.001/1/5.12 vs 0.005/5/25.6 (float round(9) would split 0.000195313 vs 0.000195312!)
+            dict(plan_id='rat_a', plan_name='Rat A', billing='metered', price_usd='',
+                 served_model='rational-model', monthly_tokens='', real_usd_per_mtok='0.05157',
+                 unmetered='', promo_until='', confidence='high',
+                 decision_note='标价 cached 0.001/in 1/out 5.12 × 项目统一标准负载',
+                 workload='standard', data_date='2026-12-25'),
+            dict(plan_id='rat_b', plan_name='Rat B', billing='metered', price_usd='',
+                 served_model='rational-model', monthly_tokens='', real_usd_per_mtok='0.25785',
+                 unmetered='', promo_until='', confidence='high',
+                 decision_note='标价 cached 0.005/in 5/out 25.6 × 项目统一标准负载',
+                 workload='standard', data_date='2026-12-25'),
             # Pattern 2 (deepseek-v4.1-flash style) proportional peak/offpeak
             dict(plan_id='ds41_off', plan_name='4.1 Off', billing='metered', price_usd='',
                  served_model='deepseek-v4.1-flash', monthly_tokens='', real_usd_per_mtok='0.00966',
@@ -135,6 +181,30 @@ class Tests(unittest.TestCase):
                  served_model='deepseek-v4.1-flash', monthly_tokens='', real_usd_per_mtok='0.01932',
                  unmetered='', promo_until='', confidence='high',
                  decision_note='旧0.01623；改用官方美元标价 cached/input/output=$0.006/$0.30/$1.20，套项目统一标准负载。',
+                 workload='standard', data_date='2026-12-25'),
+            # Pattern 2 with optional 5m cache write
+            dict(plan_id='p2_cw', plan_name='P2 CW', billing='metered', price_usd='',
+                 served_model='p2-cache-write', monthly_tokens='', real_usd_per_mtok='0.419',
+                 unmetered='', promo_until='', confidence='high',
+                 decision_note='官方美元标价 cached/input/output=$0.2/$4.0/$20.0、缓存写(5m) $5',
+                 workload='anthropic', data_date='2026-12-25'),
+            # Unparsed 缓存写 mention must be skipped
+            dict(plan_id='unparsed_cw', plan_name='Unparsed CW', billing='metered', price_usd='',
+                 served_model='unparsed-cw-model', monthly_tokens='', real_usd_per_mtok='0.00966',
+                 unmetered='', promo_until='', confidence='high',
+                 decision_note='官方美元标价 cached/input/output=$0.003/$0.15/$0.60（另含缓存写费用）',
+                 workload='standard', data_date='2026-12-25'),
+            # Malformed TokenMix row must be skipped without crashing upstream()
+            dict(plan_id='broken_mix', plan_name='Broken Mix', billing='metered', price_usd='',
+                 served_model='broken-mix-model', monthly_tokens='', real_usd_per_mtok='0.5',
+                 unmetered='', promo_until='', confidence='high',
+                 decision_note='标价 cached 0.1/in 1.0/out 5.0 × 异常负载',
+                 workload='broken', data_date='2026-12-25'),
+            # Upstream 'gallery' confidence must be ignored
+            dict(plan_id='gal_conf', plan_name='Gallery Conf', billing='metered', price_usd='',
+                 served_model='gallery-conf-model', monthly_tokens='', real_usd_per_mtok='0.294',
+                 unmetered='', promo_until='', confidence='gallery',
+                 decision_note='标价 cached 0.2/in 2.0/out 10.0 × 项目统一标准负载',
                  workload='standard', data_date='2026-12-25'),
             # Pattern 1 with 5m cache write
             dict(plan_id='claude_api', plan_name='Claude API', billing='metered', price_usd='',
@@ -171,7 +241,12 @@ class Tests(unittest.TestCase):
             _, plans, rates = upstream(Path(tmp))
 
         self.assertEqual(rates['deepseek-v4-flash'], {((0.22, 0.007, 0.0, 0.66), 'medium')})
+        self.assertEqual(rates['rational-model'], {((1.0, 0.001, 0.0, 5.12), 'high')})
         self.assertEqual(rates['deepseek-v4.1-flash'], {((0.15, 0.003, 0.0, 0.6), 'high')})
+        self.assertEqual(rates['p2-cache-write'], {((4.0, 0.2, 5.0, 20.0), 'high')})
+        self.assertEqual(rates['unparsed-cw-model'], set())
+        self.assertEqual(rates['broken-mix-model'], set())
+        self.assertEqual(rates['gallery-conf-model'], set())
         self.assertEqual(rates['claude-opus-5.5'], {((4.0, 0.2, 5.0, 20.0), 'high')})
         self.assertEqual(rates['bad-model'], set())
         self.assertEqual(len(rates['ambiguous-model']), 2)
@@ -209,12 +284,21 @@ class Tests(unittest.TestCase):
         self.assertEqual(out['estimates'][0]['authors'], 1)
         self.assertEqual(out['estimates'][0]['plan_name'], 'Plan One')
 
-        # Fewer than 3 usable samples left -> ValueError('unpriced cache writes')
-        b_small = batch(4, 2)
-        b_small[0]['usage']['cache_write'] = 1
-        b_small[1]['usage']['cache_write'] = 1
+        # Fewer than 3 usable samples left -> ValueError('unpriced cache writes') + filtered n/authors in report()
+        b_small = [dict(s, qualified=True) for s in batch(4, 2)]
+        b_small[0]['author'] = '0'
+        b_small[1]['author'] = '0'
+        b_small[2]['author'] = '1'
+        b_small[3]['author'] = '1'
+        b_small[2]['usage']['cache_write'] = 1
+        b_small[3]['usage']['cache_write'] = 1
         with self.assertRaisesRegex(ValueError, 'unpriced cache writes'):
             estimate(b_small, P, C, R)
+        with patch('ppm.upstream', return_value=(dict(C, updatedAt='test'), plans, {'test': R})):
+            out_skip = report(b_small, None)
+        self.assertEqual(out_skip['skipped'][0]['reason'], 'unpriced cache writes')
+        self.assertEqual(out_skip['skipped'][0]['n'], 2)
+        self.assertEqual(out_skip['skipped'][0]['authors'], 1)
 
         # When write weight w[2] > 0, cache_write samples are kept and priced
         c_anth = {'anthropicTokenMix': dict(cache=.97, cacheWrite=.025, output=.005)}
@@ -229,8 +313,9 @@ class Tests(unittest.TestCase):
     def test_plan_name_carried(self):
         rows = [dict(s, qualified=True) for s in batch(5, 2)]
         plans = {'test': [
-            dict(P, plan_id='p_named', plan_name='Named Tier'),
+            dict(P, plan_id='p_named', plan_name='  Named Tier  '),
             dict(P, plan_id='p_blank', plan_name=''),
+            dict(P, plan_id='p_space', plan_name='   '),
             dict(P, plan_id='p_missing'),
         ]}
         with patch('ppm.upstream', return_value=(dict(C, updatedAt='test'), plans, {'test': R})):
@@ -238,6 +323,7 @@ class Tests(unittest.TestCase):
         by_id = {r['plan']: r for r in out['ranked']}
         self.assertEqual(by_id['p_named']['plan_name'], 'Named Tier')
         self.assertEqual(by_id['p_blank']['plan_name'], 'p_blank')
+        self.assertEqual(by_id['p_space']['plan_name'], 'p_space')
         self.assertEqual(by_id['p_missing']['plan_name'], 'p_missing')
 
     def test_build_site_previews_formatting_and_tokens(self):
@@ -298,6 +384,58 @@ class Tests(unittest.TestCase):
                 (sdir / 'pelican.html').unlink()
                 page_no_img = render(rep, [entry], 'abc123')
                 self.assertNotIn('<img ', page_no_img)
+
+                # Whitespace plan_name falls back to plan_id in table(); excluded cache_write sample status in card()
+                included = dict(
+                    batch(1)[0],
+                    author='alice',
+                    model='test',
+                    harness='cli',
+                    effort='high',
+                    sample='alice_20261226T091704Z',
+                    usage=dict(input=100, cache_read=0, cache_write=0, output=100),
+                    checks={'scene': None},
+                    reasons=[],
+                )
+                excluded_cw = dict(
+                    batch(1)[0],
+                    author='bob',
+                    model='test',
+                    harness='cli',
+                    effort='high',
+                    sample='bob_20261226T091705Z',
+                    usage=dict(input=100, cache_read=0, cache_write=50, output=100),
+                    checks={'scene': None},
+                    reasons=[],
+                )
+                rep_cw = dict(
+                    ranked=[dict(
+                        group=['test', 'cli', 'high'],
+                        plan='fallback_plan_id',
+                        plan_name='   ',
+                        samples=['alice_20261226T091704Z'],
+                        ppm=500, usd=20, per_usd=25.0, pph=100.0, n=5, authors=2, confidence='medium',
+                    )],
+                    estimates=[],
+                    skipped=[],
+                )
+                page_cw = render(rep_cw, [included, excluded_cw], 'main')
+                self.assertIn('<strong>fallback_plan_id</strong>', page_cw)
+                self.assertIn('已参与排名', page_cw)
+                self.assertIn('仅展出 · 缓存写暂缺费率', page_cw)
+                # Ensure bob's card specifically gets 缓存写暂缺费率, not 已参与排名
+                bob_card = page_cw[page_cw.index('@bob'):]
+                bob_card = bob_card[:bob_card.index('</article>')]
+                self.assertIn('仅展出 · 缓存写暂缺费率', bob_card)
+                self.assertNotIn('已参与排名', bob_card)
+
+                # Also verify estimates case for excluded cache_write sample
+                rep_cw_est = dict(ranked=[], estimates=rep_cw['ranked'], skipped=[])
+                page_cw_est = render(rep_cw_est, [included, excluded_cw], 'main')
+                bob_est_card = page_cw_est[page_cw_est.index('@bob'):]
+                bob_est_card = bob_est_card[:bob_est_card.index('</article>')]
+                self.assertIn('仅展出 · 缓存写暂缺费率', bob_est_card)
+                self.assertNotIn('置信度低', bob_est_card)
 
                 # CLI __main__ UTF-8 end-to-end check with Chinese JSON content
                 (sdir / 'pelican.html').write_bytes(HTML)

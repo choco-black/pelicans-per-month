@@ -50,6 +50,18 @@ class ReleaseTests(unittest.TestCase):
         return subprocess.check_output(['git', *args], text=True).strip()
 
     @staticmethod
+    def run_daily(check=False):
+        return subprocess.run(
+            [BASH, DAILY_SH],
+            check=check,
+            capture_output=True,
+            text=True,
+            encoding='utf8',
+            errors='replace',
+            env=dict(os.environ, PYTHONUTF8='1'),
+        )
+
+    @staticmethod
     def write_bird(folder, html=HTML):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / 'pelican.html').write_bytes(html)
@@ -63,7 +75,7 @@ class ReleaseTests(unittest.TestCase):
         self.git('commit', '-qm', 'intake')
         self.git('update-ref', 'refs/remotes/origin/submissions', 'HEAD')
         self.git('checkout', '-q', 'main')
-        return subprocess.run([BASH, DAILY_SH], capture_output=True, text=True)
+        return self.run_daily()
 
     def test_daily(self):
         d = Path('submissions/alice_20261226T091703Z')
@@ -72,8 +84,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(d.is_dir())
         before = self.git('rev-parse', 'HEAD')
-        subprocess.run([BASH, DAILY_SH], check=True, capture_output=True)
+        self.run_daily(check=True)
         self.assertEqual(before, self.git('rev-parse', 'HEAD'))
+
+    def test_missing_submissions_branch(self):
+        self.git('checkout', '-q', 'main')
+        before = self.git('rev-parse', 'HEAD')
+        result = self.run_daily()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('No submissions branch yet', result.stdout)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), before)
 
     def test_sync_main_to_submissions_and_daily(self):
         # Seed an old submission on both main and incoming (submissions).
@@ -100,7 +120,7 @@ class ReleaseTests(unittest.TestCase):
         self.git('update-ref', 'refs/remotes/origin/submissions', 'HEAD')
         # Run daily.sh on main: must bring in ONLY new_dir and keep old_dir deleted.
         self.git('checkout', '-q', 'main')
-        result = subprocess.run([BASH, DAILY_SH], capture_output=True, text=True)
+        result = self.run_daily()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(new_dir.is_dir())
         self.assertFalse(old_dir.exists())
@@ -111,7 +131,7 @@ class ReleaseTests(unittest.TestCase):
         self.git('merge', '--no-edit', 'main')
         self.git('update-ref', 'refs/remotes/origin/submissions', 'HEAD')
         self.git('checkout', '-q', 'main')
-        noop = subprocess.run([BASH, DAILY_SH], capture_output=True, text=True)
+        noop = self.run_daily()
         self.assertEqual(noop.returncode, 0, noop.stderr)
         self.assertEqual(self.git('rev-parse', 'HEAD'), published)
 

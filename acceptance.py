@@ -24,6 +24,8 @@ def num(n, attr):
 
 
 def line_coords(n):
+    if 'transform' in n.attrib:
+        return None
     coords = []
     for attr in ('x1', 'y1', 'x2', 'y2'):
         raw = n.get(attr)
@@ -62,7 +64,7 @@ def is_road(n):
     if coords is None:
         return False
     x1, y1, x2, y2 = coords
-    return y1 == y2 == 810 and min(x1, x2) <= 0 and max(x1, x2) >= 3500
+    return y1 == y2 == 810 and x1 <= 0 and x2 >= 3500
 
 
 def solid(n, attr='fill'):
@@ -209,6 +211,8 @@ def evaluate(svg):
 
 
 if __name__=='__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
+    sys.stderr.reconfigure(encoding='utf-8')
     from ppm import check_html
     if len(sys.argv) != 2:
         print('用法: python3 acceptance.py <pelican.html>', file=sys.stderr)

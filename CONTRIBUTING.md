@@ -7,7 +7,7 @@
 3. 一个 PR 仅新增一个目录，例如 `submissions/alice_20261226T091703Z/`。名称为小写 GitHub 登录名、下划线、施工开始 UTC 时间。只放最终 `pelican.html` 和 `metadata.json`，不附生成器、日志或测试截图。
 4. 在根目录运行 `python3 ppm.py`，收录检查必须通过。执行 `python3 check_submission.py --draft submissions/alice_20261226T091703Z`，换成自己的目录。首行是标题，其余是正文。
 5. 从个人 fork 提 PR 到 **klarkxy/pelicans-per-month:submissions**。保留模板标签，Spec、Version、Duration-ms 与文件一致。Method 和 Usage 分别写一行，说明调用和计时范围、用量换算与缺项，并替换模板中的尖括号占位符。勾选原创与真实计量声明（`[x]` 或 `[X]` 均可）。标题严格为 `Pelican: <model> / <harness> / <effort>`。
-6. Submission CI 始终基于 **main** 的最新可信规则校验投稿，非草稿 PR 通过后自动合入。CI 摘要列出验收信息，正式统计在每日发布时重算。开发 PR 单独投 **main**，不动 `submissions/`，不使用 `Pelican:` 标题；维护者如需移除抄袭或无效投稿，可通过向 **main** 提交仅含 `submissions/` 删除改动且不带 `Pelican:` 前缀的 PR 处理（合并后会自动同步回 `submissions`）。
+6. Submission CI 始终基于 **main** 的最新可信规则校验投稿，非草稿 PR 通过后自动合入。CI 摘要列出验收信息，正式统计在每日发布时重算。开发 PR 单独投 **main**，不动 `submissions/`，不使用 `Pelican:` 标题；维护者如需移除抄袭或无效投稿，可向 **main** 提交不带 `Pelican:` 前缀的 PR，对 `submissions/` 内目标投稿执行整目录完整删除（不可残留单文件或删除 `.gitkeep`，可同时包含其他非 `submissions/` 改动，合并后会自动同步回 `submissions`）。
 
 ## metadata.json 示例
 
