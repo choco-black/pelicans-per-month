@@ -8,7 +8,7 @@ PPM 用同一个提示词收集成功作品，按每只的典型消耗估算订�
 
 ## 投一只
 
-**[复制这段提示词给本地 Agent →](AGENT.md)**　·　[手动投稿](CONTRIBUTING.md)　·　[测试与计算规范](SPEC.md)　·　[唯一绘画提示词](prompt.txt)
+**[复制这段提示词给本地 Agent →](SUBMISSION_PROMPT.md)**　·　[手动投稿](CONTRIBUTING.md)　·　[测试与计算规范](SPEC.md)　·　[唯一绘画提示词](prompt.txt)
 
 每次只交两个文件。一个是原始 HTML，另一个记录模型、客户端、思考强度、耗时和 Token 分项。无需订阅截图、账号账单或价格。通过 API 生成也可以。
 

@@ -1,6 +1,6 @@
 # 投稿一只鹈鹕
 
-可以直接把 [Agent 提示词](AGENT.md) 交给本地客户端。手动操作如下。
+可以直接把 [Agent 提示词](SUBMISSION_PROMPT.md) 交给本地客户端。手动操作如下。
 
 1. Fork 本仓库，从最新 main 新建分支。按 [v1 规范](SPEC.md) 在仓库外独立生成，原样保存，离线检查画面。
 2. 在 submissions 下新建目录，名称为小写 GitHub 登录名、下划线和生成开始的 UTC 时间，例如 alice_20261226T091703Z。只放 pelican.html 和 metadata.json。
