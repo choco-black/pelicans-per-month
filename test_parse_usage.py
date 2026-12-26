@@ -452,7 +452,7 @@ class ParseUsageTests(unittest.TestCase):
         self.assertIsNone(out["usage"]["input"])
 
     # 4. AGY CLI
-    def test_agy_json_inclusive_subtract_and_model_cache_write_policy(self):
+    def test_agy_json_exclusive_input_and_model_cache_write_policy(self):
         payload = {
             "conversation_id": "055a398f",
             "status": "SUCCESS",
@@ -468,14 +468,45 @@ class ParseUsageTests(unittest.TestCase):
         self.assertEqual(out_gemini["harness"], "agy-cli")
         self.assertEqual(
             out_gemini["usage"],
-            {"input": 2302, "cache_read": 8113, "cache_write": 0, "output": 657},
+            {"input": 10415, "cache_read": 8113, "cache_write": 0, "output": 657},
         )
+        self.assertTrue(any("thinking_tokens" in n for n in out_gemini["notes"]))
 
+        # Effort-suffixed and family Gemini slugs (including gemini-helium-high) recognized as no-cache-write
+        for slug in (
+            "gemini-helium-low",
+            "gemini-helium-high",
+            "gemini-4-helium",
+            "gemini-4-hydrogen-low",
+            "gemini-4-neon-xhigh",
+            "gemini-4-carbon-high",
+        ):
+            self.assertTrue(parse_usage._is_no_cache_write_model(slug), slug)
+            out_slug = parse_usage.parse_log("agy-cli", json.dumps(payload), model_hint=slug)
+            self.assertEqual(
+                out_slug["usage"],
+                {"input": 10415, "cache_read": 8113, "cache_write": 0, "output": 657},
+            )
+
+        # Missing model and missing cache_write -> fail-closed (cache_write=None AND input=None), prompts --model
         out_no_model = parse_usage.parse_log("agy-cli", json.dumps(payload))
         self.assertIsNone(out_no_model["usage"]["cache_write"])
-        self.assertEqual(out_no_model["usage"]["input"], 2302)
+        self.assertIsNone(out_no_model["usage"]["input"])
+        self.assertEqual(out_no_model["usage"]["cache_read"], 8113)
+        self.assertEqual(out_no_model["usage"]["output"], 657)
+        self.assertTrue(any("--model" in n for n in out_no_model["notes"]))
 
-        # Standalone cache_creation_1h_input_tokens in AGY -> cache_write=None AND input=None
+        # Unknown model without cache_write -> fail-closed (cache_write=None AND input=None)
+        out_unknown = parse_usage.parse_log("agy-cli", json.dumps(payload), model_hint="studio3-pro")
+        self.assertIsNone(out_unknown["usage"]["cache_write"])
+        self.assertIsNone(out_unknown["usage"]["input"])
+
+        # Anthropic model without cache_write -> fail-closed (cache_write=None AND input=None)
+        out_claude = parse_usage.parse_log("agy-cli", json.dumps(payload), model_hint="claude-opus-5.5")
+        self.assertIsNone(out_claude["usage"]["cache_write"])
+        self.assertIsNone(out_claude["usage"]["input"])
+
+        # Standalone cache_creation_1h_input_tokens in AGY -> incomplete breakdown, cache_write=None AND input=None
         payload_1h_only = {
             "status": "SUCCESS",
             "usage": {
@@ -489,12 +520,192 @@ class ParseUsageTests(unittest.TestCase):
         self.assertIsNone(out_1h["usage"]["cache_write"])
         self.assertIsNone(out_1h["usage"]["input"])
 
-        out_claude = parse_usage.parse_log("agy-cli", json.dumps(payload), model_hint="claude-opus-5.5")
-        self.assertIsNone(out_claude["usage"]["cache_write"])
-        self.assertIsNone(out_claude["usage"]["input"])
+        # Explicit Anthropic verified 5m cache write with input_tokens < cache_write & cache_read -> exclusive input preserved
+        payload_anth_5m = {
+            "status": "SUCCESS",
+            "usage": {
+                "input_tokens": 500,
+                "output_tokens": 400,
+                "cache_read_tokens": 9000,
+                "cache_creation_input_tokens": 2000,
+                "cache_creation": {
+                    "ephemeral_5m_input_tokens": 2000,
+                    "ephemeral_1h_input_tokens": 0,
+                },
+            },
+        }
+        out_anth_5m = parse_usage.parse_log("agy-cli", json.dumps(payload_anth_5m), model_hint="claude-opus-5.5")
+        self.assertEqual(
+            out_anth_5m["usage"],
+            {"input": 500, "cache_read": 9000, "cache_write": 2000, "output": 400},
+        )
 
-    def test_agy_stream_json_requires_result_and_ignores_step_updates(self):
-        lines = [
+        # Unverified positive cache_write_tokens -> cache_write=None, exclusive input preserved (not subtracted)
+        payload_unver_cw = {
+            "status": "SUCCESS",
+            "usage": {
+                "input_tokens": 500,
+                "output_tokens": 400,
+                "cache_read_tokens": 9000,
+                "cache_write_tokens": 2000,
+            },
+        }
+        out_unver_cw = parse_usage.parse_log("agy-cli", json.dumps(payload_unver_cw), model_hint="claude-opus-5.5")
+        self.assertEqual(
+            out_unver_cw["usage"],
+            {"input": 500, "cache_read": 9000, "cache_write": None, "output": 400},
+        )
+        self.assertTrue(any("2000" in n for n in out_unver_cw["notes"]))
+
+        # Conflicting cache_creation_input_tokens vs cache_write_tokens -> cache_write=None AND input=None
+        payload_cw_conflict = {
+            "status": "SUCCESS",
+            "usage": {
+                "input_tokens": 500,
+                "output_tokens": 400,
+                "cache_read_tokens": 9000,
+                "cache_creation_input_tokens": 2000,
+                "cache_write_tokens": 1500,
+            },
+        }
+        out_cw_conf = parse_usage.parse_log("agy-cli", json.dumps(payload_cw_conflict), model_hint="claude-opus-5.5")
+        self.assertIsNone(out_cw_conf["usage"]["cache_write"])
+        self.assertIsNone(out_cw_conf["usage"]["input"])
+
+    def test_agy_stream_json_real_4step_trace_init_model_and_requires_result(self):
+        # Modeled directly on real agy 1.6.4 4-step stream-json trace where input_tokens (35419) < cache_read_tokens (77500)
+        real_trace = [
+            json.dumps({
+                "event": "init",
+                "conversation_id": "conv-real-4step",
+                "init": {"model": "gemini-4-hydrogen-low", "permission_mode": "always-proceed"},
+            }),
+            json.dumps({
+                "event": "step_update",
+                "step_update": {
+                    "conversation_id": "conv-real-4step",
+                    "step_index": 2,
+                    "state": "DONE",
+                    "step_type": "agent_response",
+                    "usage": {
+                        "input_tokens": 20695,
+                        "output_tokens": 179,
+                        "thinking_tokens": 102,
+                        "cache_read_tokens": 0,
+                        "total_tokens": 20874,
+                    },
+                },
+            }),
+            json.dumps({
+                "event": "step_update",
+                "step_update": {
+                    "conversation_id": "conv-real-4step",
+                    "step_index": 5,
+                    "state": "DONE",
+                    "step_type": "agent_response",
+                    "usage": {
+                        "input_tokens": 5069,
+                        "output_tokens": 7302,
+                        "thinking_tokens": 2673,
+                        "cache_read_tokens": 20696,
+                        "total_tokens": 12371,
+                    },
+                },
+            }),
+            json.dumps({
+                "event": "step_update",
+                "step_update": {
+                    "conversation_id": "conv-real-4step",
+                    "step_index": 7,
+                    "state": "DONE",
+                    "step_type": "agent_response",
+                    "usage": {
+                        "input_tokens": 7327,
+                        "output_tokens": 92,
+                        "thinking_tokens": 33,
+                        "cache_read_tokens": 25763,
+                        "total_tokens": 7419,
+                    },
+                },
+            }),
+            json.dumps({
+                "event": "step_update",
+                "step_update": {
+                    "conversation_id": "conv-real-4step",
+                    "step_index": 9,
+                    "state": "DONE",
+                    "step_type": "agent_response",
+                    "usage": {
+                        "input_tokens": 2328,
+                        "output_tokens": 387,
+                        "thinking_tokens": 28,
+                        "cache_read_tokens": 31041,
+                        "total_tokens": 2715,
+                    },
+                },
+            }),
+            json.dumps({
+                "event": "result",
+                "result": {
+                    "conversation_id": "conv-real-4step",
+                    "status": "SUCCESS",
+                    "usage": {
+                        "input_tokens": 35419,
+                        "output_tokens": 7960,
+                        "thinking_tokens": 2836,
+                        "cache_read_tokens": 77500,
+                        "total_tokens": 43379,
+                    },
+                },
+            }),
+        ]
+        # Without --model: automatically extracts init.model="gemini-4-hydrogen-low"
+        out_auto = parse_usage.parse_log("agy", "\n".join(real_trace))
+        self.assertEqual(out_auto["harness"], "agy-cli")
+        self.assertEqual(out_auto["model"], "gemini-4-hydrogen-low")
+        self.assertEqual(
+            out_auto["usage"],
+            {"input": 35419, "cache_read": 77500, "cache_write": 0, "output": 7960},
+        )
+
+        # With matching --model: same exact output, no mismatch note
+        out_same = parse_usage.parse_log("agy-cli", "\n".join(real_trace), model_hint="gemini-4-hydrogen-low")
+        self.assertEqual(out_same["model"], "gemini-4-hydrogen-low")
+        self.assertEqual(
+            out_same["usage"],
+            {"input": 35419, "cache_read": 77500, "cache_write": 0, "output": 7960},
+        )
+        self.assertFalse(any("--model" in n for n in out_same["notes"]))
+
+        # With different --model: log init.model takes priority and records mismatch note
+        out_diff = parse_usage.parse_log("agy-cli", "\n".join(real_trace), model_hint="gemini-4-hydrogen")
+        self.assertEqual(out_diff["model"], "gemini-4-hydrogen-low")
+        self.assertEqual(
+            out_diff["usage"],
+            {"input": 35419, "cache_read": 77500, "cache_write": 0, "output": 7960},
+        )
+        self.assertTrue(any("--model" in n for n in out_diff["notes"]))
+
+        # stream-json with Anthropic init.model and no cache_write -> fail-closed input=None, cache_write=None
+        anth_stream = [
+            json.dumps({"event": "init", "init": {"model": "claude-opus-4-6"}}),
+            json.dumps({
+                "event": "result",
+                "result": {
+                    "status": "SUCCESS",
+                    "usage": {"input_tokens": 9000, "output_tokens": 500, "cache_read_tokens": 6000, "total_tokens": 9500},
+                },
+            }),
+        ]
+        out_anth = parse_usage.parse_log("agy-cli", "\n".join(anth_stream))
+        self.assertEqual(out_anth["model"], "claude-opus-4-6")
+        self.assertEqual(
+            out_anth["usage"],
+            {"input": None, "cache_read": 6000, "cache_write": None, "output": 500},
+        )
+
+        # result.model works directly when init is absent
+        lines_result_model = [
             json.dumps({"event": "step_update", "usage": {"input_tokens": 4000, "output_tokens": 200, "cache_read_tokens": 1000}}),
             json.dumps({
                 "event": "result",
@@ -511,12 +722,14 @@ class ParseUsageTests(unittest.TestCase):
                 },
             }),
         ]
-        out = parse_usage.parse_log("agy", "\n".join(lines))
+        out_rm = parse_usage.parse_log("agy", "\n".join(lines_result_model))
+        self.assertEqual(out_rm["model"], "gemini-4-carbon")
         self.assertEqual(
-            out["usage"],
-            {"input": 3000, "cache_read": 6000, "cache_write": 0, "output": 500},
+            out_rm["usage"],
+            {"input": 9000, "cache_read": 6000, "cache_write": 0, "output": 500},
         )
 
+        # Stream missing terminal event=='result' MUST raise ValueError
         only_step = json.dumps({"event": "step_update", "usage": {"input_tokens": 4000, "output_tokens": 200, "cache_read_tokens": 1000}})
         with self.assertRaises(ValueError):
             parse_usage.parse_log("agy-cli", only_step)
