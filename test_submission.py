@@ -35,7 +35,7 @@ class SubmissionTests(unittest.TestCase):
         del self.m['author'], self.m['sample']
         self.m.update(version='1', spec='v1')
         self.pr = dict(base=dict(ref='submissions'), user=dict(login='Alice'), title='Pelican: test / cli / high',
-                       body='- Spec: v1\r\n- Version: 1\n- Duration-ms: 1000\n'
+                       body='- Spec: v1\r\n- Version: 1\n- Setup: clean\n- Duration-ms: 1000\n'
                             '- Method: single call, start to end\n- Usage: no caching\n' + VISUAL)
 
     @staticmethod
@@ -61,7 +61,9 @@ class SubmissionTests(unittest.TestCase):
         for changes in [dict(base=dict(ref='main')), dict(title='wrong'), dict(user=dict(login='Bob')), dict(body=None),
                         *[dict(body=self.pr['body'].replace(a, b)) for a, b in
                           [('1000', '1001'), ('[x]', '[ ]'), ('no caching', '<usage>'),
-                           ('Version: 1', 'Version: 2'), ('v1', 'v2'), ('Method:', 'Other:')]]]:
+                           ('Version: 1', 'Version: 2'), ('Setup: clean', 'Setup: custom'),
+                           ('Setup: clean', 'Setup: <metadata.json 中的 setup>'),
+                           ('- Setup: clean\n', ''), ('v1', 'v2'), ('Method:', 'Other:')]]]:
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 validate({**self.pr, **changes}, self.base, head)
 
@@ -114,6 +116,7 @@ class SubmissionTests(unittest.TestCase):
                                         text=True, encoding='utf8', env=env)
         title, body = draft.split('\n', 1)
         self.assertIn('- Spec: v1', body)
+        self.assertIn('- Setup: clean', body)
         body = body.replace('<实际客户端调用方式和计时起止点>', 'CLI start to finish')
         body = body.replace('<如何拆分缓存和推理 Token>', 'zero cache').replace('[ ]', '[x]')
         head = self.commit()
@@ -127,7 +130,42 @@ class SubmissionTests(unittest.TestCase):
         )
         self.assertIn('passed', result)
         self.assertEqual(Path('result').read_text(encoding='utf8'), 'eligible=yes\n')
-        self.assertTrue(Path('summary.md').read_text(encoding='utf8').startswith('### v1 · '))
+        self.assertTrue(Path('summary.md').read_text(encoding='utf8').startswith('### v1 · clean · '))
+
+    def test_custom_setup_draft_and_validation(self):
+        template = Path('.github/pull_request_template.md')
+        template.parent.mkdir()
+        template.write_bytes((ROOT / template).read_bytes())
+        base = self.commit()
+        self.add_bird(meta={**self.m, 'setup': 'custom'})
+        script = str(ROOT / 'check_submission.py')
+        env = dict(os.environ, PYTHONUTF8='1')
+        draft = subprocess.check_output([sys.executable, script, '--draft', str(self.folder)],
+                                        text=True, encoding='utf8', env=env)
+        title, body = draft.split('\n', 1)
+        self.assertIn('- Setup: custom', body)
+        body = body.replace('<实际客户端调用方式和计时起止点>', 'GUI interactive run')
+        body = body.replace('<如何拆分缓存和推理 Token>', 'zero cache').replace('[ ]', '[x]')
+        head = self.commit()
+        self.folder.rename('outside')
+        pr_custom = {**self.pr, 'title': title, 'body': body}
+        summary = Path('custom_summary.md')
+        with unittest.mock.patch.dict(os.environ, {'GITHUB_STEP_SUMMARY': str(summary)}):
+            self.assertIn('passed', validate(pr_custom, base, head))
+        summary_text = summary.read_text(encoding='utf8')
+        self.assertTrue(summary_text.startswith('### v1 · custom · '))
+        self.assertIn('非纯净环境', summary_text)
+        # Mismatched Setup: clean in PR body must fail for a custom submission
+        with self.assertRaisesRegex(ValueError, '- Setup: custom'):
+            validate({**pr_custom, 'body': body.replace('- Setup: custom', '- Setup: clean')}, base, head)
+
+    def test_invalid_setup_rejected(self):
+        self.add_bird(meta={**self.m, 'setup': 'dirty'})
+        head = self.commit()
+        self.folder.rename('outside')
+        pr_dirty = {**self.pr, 'body': self.pr['body'].replace('Setup: clean', 'Setup: dirty')}
+        with self.assertRaisesRegex(ValueError, 'setup'):
+            validate(pr_dirty, self.base, head)
 
     def test_validate_from_diverged_main(self):
         # Simulate submissions advancing ahead of main, while CI checks out main.

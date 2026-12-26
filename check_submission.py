@@ -95,7 +95,8 @@ def is_complete_submission_deletions(base, sub_changes):
 
 
 def fields(m):
-    return {'Spec': m['spec'], 'Version': m['version'], 'Duration-ms': str(m['duration_ms']) if m['duration_ms'] is not None else 'null'}
+    return {'Spec': m['spec'], 'Version': m['version'], 'Setup': m['setup'],
+            'Duration-ms': str(m['duration_ms']) if m['duration_ms'] is not None else 'null'}
 
 
 def title(m):
@@ -180,7 +181,7 @@ def validate(pr, base, head):
     if 'GITHUB_STEP_SUMMARY' in os.environ:
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf8') as f:
             passed = sum(v is None for v in m['checks'].values())
-            print(f"### v1 · {passed}/{len(m['checks'])}", file=f)
+            print(f"### v1 · {m['setup']} · {passed}/{len(m['checks'])}", file=f)
             print('、'.join(m['reasons']) or '可进入统计，排名另需满足置信度。', file=f)
             for check, error in m['checks'].items():
                 if error:

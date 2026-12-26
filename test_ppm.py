@@ -23,7 +23,8 @@ HTML = b'<html><body style="margin:0"><svg xmlns="http://www.w3.org/2000/svg" wi
 
 def batch(n=5, k=2):
     return [dict(author=str(i % k), duration_ms=1000, model='test', harness='cli', effort='high',
-                 sample=str(i), usage=dict(input=100, cache_read=0, cache_write=0, output=100))
+                 setup='clean', sample=str(i),
+                 usage=dict(input=100, cache_read=0, cache_write=0, output=100))
             for i in range(n)]
 
 
@@ -103,8 +104,29 @@ class Tests(unittest.TestCase):
             (d / 'metadata.json').write_text(json.dumps(m), encoding='utf8')
             row, = samples(root)
             self.assertEqual(row['author'], 'alice')
+            self.assertEqual(row['setup'], 'clean')
             self.assertEqual(len(row['checks']), 14)
             self.assertNotIn('旧版作品', row['reasons'])
+            self.assertNotIn('非纯净环境', row['reasons'])
+
+            # custom setup is accepted into gallery with reason 非纯净环境
+            m_custom = dict(m, setup='custom')
+            (d / 'metadata.json').write_text(json.dumps(m_custom), encoding='utf8')
+            row_custom, = samples(root)
+            self.assertEqual(row_custom['setup'], 'custom')
+            self.assertFalse(row_custom['qualified'])
+            self.assertIn('非纯净环境', row_custom['reasons'])
+
+            # invalid or missing setup is rejected
+            for bad_setup in ('dirty', '', 'CLEAN', None, 123, True):
+                with self.subTest(bad_setup=bad_setup):
+                    (d / 'metadata.json').write_text(json.dumps(dict(m, setup=bad_setup)), encoding='utf8')
+                    with self.assertRaisesRegex(ValueError, 'setup'):
+                        list(samples(root))
+            m_no_setup = {k: v for k, v in m.items() if k != 'setup'}
+            (d / 'metadata.json').write_text(json.dumps(m_no_setup), encoding='utf8')
+            with self.assertRaises(ValueError):
+                list(samples(root))
 
             # v2 is rejected
             m_v2 = dict(m, spec='v2')
@@ -117,6 +139,26 @@ class Tests(unittest.TestCase):
             (d / 'metadata.json').write_text(json.dumps(m), encoding='utf8')
             with self.assertRaises(ValueError):
                 list(samples(root))
+
+    def test_custom_setup_excluded_from_report(self):
+        # Even if marked qualified=True directly, setup='custom' or missing 'setup' cannot enter ranked/estimates
+        clean_rows = [dict(s, qualified=True) for s in batch(4, 2)]
+        missing_setup = {k: v for k, v in dict(batch(1)[0], author='4', sample='missing_setup_0',
+                                               qualified=True, reasons=[]).items() if k != 'setup'}
+        custom_rows = [
+            dict(batch(1)[0], author='2', sample='custom_0', setup='custom', qualified=False, reasons=['非纯净环境']),
+            dict(batch(1)[0], author='3', sample='custom_1', setup='custom', qualified=True, reasons=[]),
+            missing_setup,
+        ]
+        plans = {'test': [dict(P, plan_id='p1', plan_name='Plan One')]}
+        with patch('ppm.upstream', return_value=(dict(C, updatedAt='test'), plans, {'test': R})):
+            out = report(clean_rows + custom_rows, None)
+        self.assertEqual(out['ranked'], [])
+        self.assertEqual(len(out['estimates']), 1)
+        self.assertEqual(out['estimates'][0]['n'], 4)
+        self.assertEqual(out['estimates'][0]['authors'], 2)
+        self.assertEqual(len(out['works']), 7)
+        self.assertEqual(set(out['gallery']), {'custom_0', 'custom_1', 'missing_setup_0'})
 
     def test_uniform_gallery_schema_on_iqr_demotion(self):
         rows = [dict(s, qualified=True) for s in batch(3, 1)]
@@ -421,6 +463,7 @@ class Tests(unittest.TestCase):
                 )
                 page_cw = render(rep_cw, [included, excluded_cw], 'main')
                 self.assertIn('<strong>fallback_plan_id</strong>', page_cw)
+                self.assertIn('cli · high · 纯净环境 · @alice', page_cw)
                 self.assertIn('已参与排名', page_cw)
                 self.assertIn('仅展出 · 缓存写暂缺费率', page_cw)
                 # Ensure bob's card specifically gets 缓存写暂缺费率, not 已参与排名
@@ -428,6 +471,36 @@ class Tests(unittest.TestCase):
                 bob_card = bob_card[:bob_card.index('</article>')]
                 self.assertIn('仅展出 · 缓存写暂缺费率', bob_card)
                 self.assertNotIn('已参与排名', bob_card)
+
+                # Verify custom setup renders 非纯净环境 label and 仅展出 · 非纯净环境 status even when group is ranked
+                custom_entry = dict(
+                    batch(1)[0],
+                    author='carol',
+                    model='test',
+                    harness='cli',
+                    effort='high',
+                    setup='custom',
+                    sample='carol_20261226T091706Z',
+                    usage=dict(input=100, cache_read=0, cache_write=0, output=100),
+                    checks={'scene': None},
+                    reasons=['非纯净环境'],
+                )
+                page_setup = render(rep_cw, [included, custom_entry], 'main')
+                self.assertIn('cli · high · 纯净环境 · @alice', page_setup)
+                self.assertIn('cli · high · 非纯净环境 · @carol', page_setup)
+                carol_card = page_setup[page_setup.index('@carol'):]
+                carol_card = carol_card[:carol_card.index('</article>')]
+                self.assertIn('仅展出 · 非纯净环境', carol_card)
+                self.assertNotIn('已参与排名', carol_card)
+
+                # Missing 'setup' key also fails closed as 非纯净环境, never 已参与排名
+                missing_setup_entry = {k: v for k, v in included.items() if k != 'setup'}
+                missing_setup_entry.update(author='dave', sample='dave_20261226T091707Z', reasons=[])
+                rep_no_samples = dict(rep_cw, ranked=[{k: v for k, v in rep_cw['ranked'][0].items() if k != 'samples'}])
+                page_missing = render(rep_no_samples, [missing_setup_entry], 'main')
+                self.assertIn('cli · high · 非纯净环境 · @dave', page_missing)
+                self.assertIn('仅展出 · 非纯净环境', page_missing)
+                self.assertNotIn('已参与排名', page_missing)
 
                 # Also verify estimates case for excluded cache_write sample
                 rep_cw_est = dict(ranked=[], estimates=rep_cw['ranked'], skipped=[])

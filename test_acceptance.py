@@ -260,7 +260,9 @@ class AcceptanceTests(unittest.TestCase):
             self.assertEqual(len(row['checks']), 14)
             self.assertTrue(all(row['checks'].values()))
             self.assertFalse(row['qualified'])
+            self.assertEqual(row['setup'], 'clean')
             self.assertNotIn('旧版作品', row['reasons'])
+            self.assertNotIn('非纯净环境', row['reasons'])
             self.assertTrue(preview(HTML).startswith('data:image/svg+xml;base64,'))
             self.assertTrue(preview_svg(HTML).startswith(b'<svg'))
 
@@ -269,6 +271,58 @@ class AcceptanceTests(unittest.TestCase):
             (d / 'metadata.json').write_text(json.dumps(m), encoding='utf8')
             with self.assertRaises(ValueError):
                 list(samples(Path(tmp)))
+
+    def test_clean_vs_custom_setup_qualification(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 4 clean 14/14 samples from 2 authors + 2 custom 14/14 samples from a 3rd author
+            specs = [
+                ('alice_20261226T150001Z', 'clean', 100, 1000, '1'),
+                ('alice_20261226T150002Z', 'clean', 100, 1000, '2'),
+                ('bob_20261226T150003Z', 'clean', 100, 1000, '3'),
+                ('bob_20261226T150004Z', 'clean', 100, 1000, '4'),
+                ('carol_20261226T150005Z', 'custom', 99999, 999999, '5'),
+                ('dave_20261226T150006Z', 'custom', 99999, 999999, '6'),
+            ]
+            for name, setup_val, out_tok, dur, idx in specs:
+                d = root / name
+                d.mkdir()
+                m = batch(1)[0]
+                del m['author'], m['sample']
+                m.update(spec='v1', version='1', setup=setup_val, duration_ms=dur)
+                m['usage']['output'] = out_tok
+                (d / 'metadata.json').write_text(json.dumps(m), encoding='utf8')
+                # Unique HTML per sample via desc comment to pass duplicate check while staying 14/14
+                html = valid_pelican_html(extra_svg=f'<desc>sample-{idx}</desc>')
+                (d / 'pelican.html').write_bytes(html)
+
+            rows = list(samples(root))
+            by_sample = {r['sample']: r for r in rows}
+            self.assertTrue(by_sample['alice_20261226T150001Z']['qualified'])
+            self.assertEqual(by_sample['alice_20261226T150001Z']['reasons'], [])
+            self.assertFalse(by_sample['carol_20261226T150005Z']['qualified'])
+            self.assertEqual(by_sample['carol_20261226T150005Z']['reasons'], ['非纯净环境'])
+
+            plans = {'test': [dict(P, plan_id='example', plan_name='Example Plan')]}
+            with patch('ppm.upstream', return_value=(dict(C, updatedAt='test'), plans, {'test': R})):
+                out = report(rows, None)
+            # custom samples cannot raise n from 4 -> 6 to enter ranked, nor shift medians
+            self.assertEqual(out['ranked'], [])
+            self.assertEqual(len(out['estimates']), 1)
+            est = out['estimates'][0]
+            self.assertEqual((est['n'], est['authors'], est['confidence'], est['ppm'], est['pph']),
+                             (4, 2, 'low', 245, 3600.0))
+            self.assertEqual(len(out['works']), 6)
+            self.assertEqual(set(out['gallery']), {'carol_20261226T150005Z', 'dave_20261226T150006Z'})
+
+            # Only custom samples -> never enter ranked or estimates even with >=5 samples & >=2 authors
+            custom_only = [dict(by_sample['carol_20261226T150005Z'], sample=f'c{i}', author=str(i % 2))
+                           for i in range(5)]
+            with patch('ppm.upstream', return_value=(dict(C, updatedAt='test'), plans, {'test': R})):
+                out_custom = report(custom_only, None)
+            self.assertEqual(out_custom['ranked'], [])
+            self.assertEqual(out_custom['estimates'], [])
+            self.assertEqual(len(out_custom['gallery']), 5)
 
     def test_gallery_cannot_raise_confidence(self):
         rows = [dict(s, qualified=True) for s in batch(5, 2)]
