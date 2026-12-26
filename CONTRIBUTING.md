@@ -20,4 +20,12 @@
 }
 ```
 
-以上为格式示例，不是测试数据。请仅提交有权公开分享的作品。
+## PR 标题和正文
+
+运行 `python3 check_submission.py --draft submissions/alice_20261226T091703Z`，将路径替换成自己的目录。输出首行是标题，其余是正文。标题严格使用 `Pelican: <model> / <harness> / <effort>`，与 JSON 大小写一致。
+
+使用 [PR 模板](.github/pull_request_template.md)。保留英文标签，说明可用中文。Spec、Version 和 Duration-ms 必须与 JSON 一致。Method 写实际调用方式及计时起止，Usage 写缓存与推理的拆分方法。替换所有占位符，每项独占一行。隔离目检通过后将方框改为 `[x]`。
+
+**Submission CI** 在以 main 为目标的 PR 开启、重开、推送、编辑或转为待审时运行。凡涉及 submissions/ 的改动一律按投稿检查。只能新增一个本人目录下的两个普通文件。修改历史投稿、夹带其他改动、目录与 PR 作者不符时会失败。开发 PR 不碰 submissions/ 且不用 Pelican: 标题前缀即可删除模板，走原有开发检查。维护者仍需确认计量真实性和画面。
+
+上面的 JSON 仅为格式示例。请仅提交有权公开分享的作品。
