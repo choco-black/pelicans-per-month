@@ -572,6 +572,22 @@ class ParseUsageTests(unittest.TestCase):
         self.assertIsNone(out_cw_conf["usage"]["cache_write"])
         self.assertIsNone(out_cw_conf["usage"]["input"])
 
+        # Conflicting flat cache_creation_1h_input_tokens vs nested cache_creation -> cache_write=None AND input=None
+        payload_flat_nested_conflict = {
+            "status": "SUCCESS",
+            "usage": {
+                "input_tokens": 500,
+                "output_tokens": 400,
+                "cache_read_tokens": 9000,
+                "cache_creation_input_tokens": 2000,
+                "cache_creation_1h_input_tokens": 100,
+                "cache_creation": {"ephemeral_1h_input_tokens": 3000, "ephemeral_5m_input_tokens": 0},
+            },
+        }
+        out_fn_conf = parse_usage.parse_log("agy-cli", json.dumps(payload_flat_nested_conflict), model_hint="claude-opus-5.5")
+        self.assertIsNone(out_fn_conf["usage"]["cache_write"])
+        self.assertIsNone(out_fn_conf["usage"]["input"])
+
     def test_agy_stream_json_real_4step_trace_init_model_and_requires_result(self):
         # Modeled directly on real agy 1.6.4 4-step stream-json trace where input_tokens (35419) < cache_read_tokens (77500)
         real_trace = [
@@ -728,6 +744,36 @@ class ParseUsageTests(unittest.TestCase):
             out_rm["usage"],
             {"input": 9000, "cache_read": 6000, "cache_write": 0, "output": 500},
         )
+
+        # Stream with trailing init/step_update after final result MUST raise ValueError
+        trailing_init = "\n".join([
+            json.dumps({
+                "event": "result",
+                "result": {"status": "SUCCESS", "usage": {"input_tokens": 500, "cache_read_tokens": 100, "output_tokens": 20}},
+            }),
+            json.dumps({"event": "init", "init": {"model": "gemini-4-neon-high"}}),
+        ])
+        with self.assertRaises(ValueError):
+            parse_usage.parse_log("agy-cli", trailing_init, model_hint="claude-opus-4-6")
+
+        # Repeated model switch A -> B -> A must report last init model A (not B)
+        aba_stream = "\n".join([
+            json.dumps({"event": "init", "conversation_id": "c-aba", "init": {"model": "gemini-4-neon-high"}}),
+            json.dumps({"event": "init", "conversation_id": "c-aba", "init": {"model": "gemini-4-carbon-high"}}),
+            json.dumps({"event": "init", "conversation_id": "c-aba", "init": {"model": "gemini-4-neon-high"}}),
+            json.dumps({
+                "event": "result",
+                "result": {
+                    "conversation_id": "c-aba",
+                    "status": "SUCCESS",
+                    "usage": {"input_tokens": 1000, "cache_read_tokens": 500, "output_tokens": 200},
+                },
+            }),
+        ])
+        out_aba = parse_usage.parse_log("agy-cli", aba_stream)
+        self.assertEqual(out_aba["model"], "gemini-4-neon-high")
+        self.assertEqual(out_aba["usage"], {"input": 1000, "cache_read": 500, "cache_write": 0, "output": 200})
+        self.assertTrue(any("多个模型" in n for n in out_aba["notes"]))
 
         # Stream missing terminal event=='result' MUST raise ValueError
         only_step = json.dumps({"event": "step_update", "usage": {"input_tokens": 4000, "output_tokens": 200, "cache_read_tokens": 1000}})

@@ -272,6 +272,22 @@ def _extract_anthropic_cache_write(
     """
     total_cw = _as_nonneg_int(usage.get("cache_creation_input_tokens"))
     c1h_flat = _as_nonneg_int(usage.get("cache_creation_1h_input_tokens"))
+    cc = usage.get("cache_creation")
+    if isinstance(cc, dict) and c1h_flat is not None:
+        e1h_chk = _as_nonneg_int(cc.get("ephemeral_1h_input_tokens"))
+        e5m_chk = _as_nonneg_int(cc.get("ephemeral_5m_input_tokens"))
+        if e1h_chk is not None and e1h_chk != c1h_flat:
+            notes.append(
+                f"cache_creation_1h_input_tokens ({c1h_flat}) 与 ephemeral_1h_input_tokens ({e1h_chk}) 不一致，"
+                "字段冲突，cache_write 已置为 null。"
+            )
+            return None, None, True
+        if e5m_chk is not None and total_cw is not None and total_cw != e5m_chk + c1h_flat:
+            notes.append(
+                f"cache_creation_input_tokens ({total_cw}) 与 ephemeral_5m_input_tokens ({e5m_chk}) + "
+                f"cache_creation_1h_input_tokens ({c1h_flat}) 不一致，字段冲突，cache_write 已置为 null。"
+            )
+            return None, None, True
     if c1h_flat is not None and c1h_flat > 0:
         if total_cw is not None and c1h_flat > total_cw:
             notes.append(
@@ -286,7 +302,6 @@ def _extract_anthropic_cache_write(
         )
         return None, total_cw, True
 
-    cc = usage.get("cache_creation")
     if isinstance(cc, dict):
         e1h = _as_nonneg_int(cc.get("ephemeral_1h_input_tokens"))
         e5m = _as_nonneg_int(cc.get("ephemeral_5m_input_tokens"))
@@ -839,15 +854,22 @@ def _parse_agy(
     usage: dict[str, Any] | None = None
 
     has_event_stream = any("event" in r for r in records)
+    last_result_idx: int | None = None
     if has_event_stream:
-        stream_results = [r for r in records if r.get("event") == "result"]
-        if not stream_results:
+        stream_result_indices = [idx for idx, r in enumerate(records) if r.get("event") == "result"]
+        if not stream_result_indices:
             raise ValueError(
                 "检测到 AGY stream-json 事件流但缺少末条 event='result' 汇总事件，禁止回退使用 step_update"
             )
-        if len(stream_results) > 1:
-            notes.append(f"日志包含 {len(stream_results)} 条 result 事件，已仅取最后一条累计汇总。")
-        outer_result = stream_results[-1]
+        if len(stream_result_indices) > 1:
+            notes.append(f"日志包含 {len(stream_result_indices)} 条 result 事件，已仅取最后一条累计汇总。")
+        last_result_idx = stream_result_indices[-1]
+        if any(r.get("event") in ("init", "step_update") for r in records[last_result_idx + 1 :]):
+            raise ValueError(
+                "检测到 AGY stream-json 末条 event='result' 之后仍存在 init 或 step_update 事件，"
+                "日志可能包含未完成的后续会话，已拒绝解析"
+            )
+        outer_result = records[last_result_idx]
         target = outer_result
         inner = target.get("result")
         if isinstance(inner, dict) and isinstance(inner.get("usage"), dict):
@@ -870,8 +892,10 @@ def _parse_agy(
     if target is None or usage is None:
         raise ValueError("未找到 AGY CLI usage 对象（--output-format json 或 stream-json 末条 result）")
 
+    init_scope = records[:last_result_idx] if last_result_idx is not None else []
     init_models: list[str] = []
-    for r in records:
+    last_init_model: str | None = None
+    for r in init_scope:
         if r.get("event") == "init":
             init_obj = r.get("init")
             m = init_obj.get("model") if isinstance(init_obj, dict) else None
@@ -879,6 +903,7 @@ def _parse_agy(
                 m = r.get("model")
             if isinstance(m, str) and m.strip():
                 m_clean = m.strip()
+                last_init_model = m_clean
                 if m_clean not in init_models:
                     init_models.append(m_clean)
     if len(init_models) > 1:
@@ -897,7 +922,7 @@ def _parse_agy(
             f"AGY stream-json init.model ({', '.join(init_models)}) 与 result.model ({result_model}) 不同，已采用 result.model。"
         )
 
-    log_model = result_model or (init_models[-1] if init_models else None)
+    log_model = result_model or last_init_model
     model = _resolve_model(log_model, model_hint, notes)
 
     status = target.get("status")
