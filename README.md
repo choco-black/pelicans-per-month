@@ -1,52 +1,91 @@
-# Pelicans Per Month 🐦
+# Pelicans Per Month 🎪🐦
+
+[![Live Dashboard](https://img.shields.io/badge/Live_Dashboard-GitHub_Pages-143f38?logo=githubpages&logoColor=white)](https://klarkxy.github.io/pelicans-per-month/)
+[![PPM](https://github.com/klarkxy/pelicans-per-month/actions/workflows/ppm.yml/badge.svg)](https://github.com/klarkxy/pelicans-per-month/actions/workflows/ppm.yml)
+[![Submission CI](https://github.com/klarkxy/pelicans-per-month/actions/workflows/submission.yml/badge.svg)](https://github.com/klarkxy/pelicans-per-month/actions/workflows/submission.yml)
+[![Python 3.11+ · 零依赖](https://img.shields.io/badge/Python_3.11%2B-%E9%9B%B6%E4%BE%9D%E8%B5%96-227563?logo=python&logoColor=white)](#本地复算)
 
 > **纯娱乐，不构成任何购买建议。**
 >
-> 开卷施工，允许返工。只用达标作品统计产量，不考虑成功率。
+> 开卷挑战，允许返工。只用达标作品统计产量，不统计成功率。
 
-**你的 AI 订阅，一个月能画多少只骑自行车的鹈鹕？**
+**你的 AI 订阅，一个月能画多少只骑独轮车、抛接三球的鹈鹕？**
 
-脱胎于经典的「鹈鹕骑自行车」测试，PPM v1 直接把自行车拆掉一个轮子，再塞给鹈鹕三个球。你可以读全部测试，画错了就改。我们只问交付这一只用了多少 Token、花了多久。
+脱胎于经典的「鹈鹕骑自行车（Pelican on a Bicycle）」测试，但 **PPM v1** 觉得两个轮子还是太稳了——直接拆掉一个轮子换上独轮车，再给鹈鹕塞进红、黄、蓝三个杂技球！
 
-**[v1 施工图](TASK.md) · [14 项公开验收](acceptance.py) · [施工计量规范](SPEC.md)**
+这里不考「一发入魂」，而是**全开卷挑战**：题目、几何公式和 14 项验收源码全都摊在桌上，画歪了就自己改、车飞了就推倒重来，一直调到过关为止。最后我们只关心一件事——**为了交出这只活蹦乱跳的杂技鹈鹕，一共烧了多少 Token、花了几分钟？**
 
-| 最终交付 | 展览馆 | 正式榜 |
+**[🎪 围观月产量榜与鹈鹕展览馆 ↗](https://klarkxy.github.io/pelicans-per-month/)**　·　**[⚡ 30 秒让 Agent 投一只 →](SUBMISSION_PROMPT.md)**　·　[题面与验收细则](TASK.md)　·　[14 项公开验收](acceptance.py)　·　[规则与换算说明](SPEC.md)
+
+---
+
+## 这只鹈鹕要完成什么绝活？
+
+画风完全放飞（马戏团、像素风、水彩感随你玩），但每只参赛鹈鹕都要用同一份公开脚本闯过 **14 项硬核几何与运动验收**：
+
+- **🛞 独轮车稳稳顺时针转圈**：带辐条的 120 px 车轮每秒顺时针旋转 180°，左右脚踏沿曲柄交替画圆，鹈鹕稳坐轮上、长喙喉囊清晰可见。
+- **🛣️ 地面无滑动匀速后退**：固定镜头，地面以每秒 120π px 向左滑行，与车轮线速度严丝合缝，绝不打滑漂移。
+- **🔴🟡🔵 双翅抛接三球无缝循环**：每 0.5 秒左右翅交替发球，红、黄、蓝三球沿抛物线凌空飞越（最高点 `y=80`），双翅尖精准迎球、托球 0.3 秒再抛起，6 秒循环、121 个关键帧逐帧核对（坐标误差 ≤ 2 px，角度误差 ≤ 0.5°）。
+- **🛡️ 纯原生 SMIL 零脚本安全展出**：单文件 `pelican.html`，仅用 9 条原生 `<animateTransform>` 轨道驱动，零 JavaScript、零外部引用、零隐藏替身；验收只解析 XML，展览馆只展示安全重建的静态 SVG 预览。
+
+## 展览馆 vs 正式榜
+
+没全过 14 项？Token 没凑齐？完全别怕，**只要文件安全合规，每一只鹈鹕都能在展览馆亮相！**
+
+| 最终交付 | 鹈鹕展览馆 | 正式月产量榜 |
 | --- | --- | --- |
-| 文件安全合规，0～13 项通过或计量缺失 | 展出，列出失败原因 | 不计入 |
-| 14 项全过，计量完整，缺少可靠价格或样本 | 展出 | 不计入 |
-| 14 项全过，计量完整，有换算依据且最终置信度中或高 | 展出 | 计入 |
-| 不安全、抄袭或伪造 | 拒收或移除 | 不计入 |
+| 文件安全合规，0～13 项通过或计量缺失 | 🎪 照常展出，并列出翻车原因 | 不计入 |
+| 14 项全过，计量完整，但缺少可靠价格、样本不足或置信度仅低档 | 🎪 展出（可换算且达标样本 ≥ 3 的低置信度组合另列估算区） | 不计入 |
+| 14 项全过，计量完整，有换算依据且最终置信度达中档或高档 | 🎪 展出 | 🏆 计入 |
+| 不安全、抄袭或伪造 | 🚫 拒收或移除 | 不计入 |
 
-## 投一只
+## 30 秒投一只
 
-**[复制这段提示词给本地 Agent →](SUBMISSION_PROMPT.md)**　·　[手动投稿](CONTRIBUTING.md)　·　[测试与计算规范](SPEC.md)　·　[施工委托](prompt.txt)
+**[📋 复制整段提示词给本地 Agent →](SUBMISSION_PROMPT.md)**　·　[手动投稿指南](CONTRIBUTING.md)　·　[题面原文](prompt.txt)　·　[规则与换算说明](SPEC.md)
 
-每次只交两个文件。一个是原始 HTML，另一个记录模型、客户端、思考强度、耗时和 Token 分项。无需订阅截图、账号账单或价格。通过 API 生成也可以。
+1. **交给本地 Agent 开画**（或按 [手动投稿指南](CONTRIBUTING.md) 自己编排）：每次只交两个文件——成品 `pelican.html` 和记录模型、客户端、思考强度、耗时与 Token 分项的 `metadata.json`。
+2. **零门槛参展**：不需要订阅截图、账号账单或价格表，直接用 API 跑出来的也能投；哪怕只过了一部分测试或拿不到完整用量，一样进馆展示。
+3. **自动验收合入**：向 `submissions` 分支提 PR，Submission CI 校验通过后会自动合入，坐等每日发榜！
 
-## 每天发布
+## 榜单指标怎么读
 
-[月产量排行与投稿记录](https://klarkxy.github.io/pelicans-per-month/) · [发布工作流](https://github.com/klarkxy/pelicans-per-month/actions/workflows/ppm.yml)
-
-- 投稿从 **submissions** 分支创建，PR 目标也选 **submissions**。Submission CI 始终按 **main** 分支的最新可信规则校验，非草稿投稿通过后自动合入。开发改动单独投 **main**，不会自动合并。
-- 北京时间每天 00:00 启动一次同步。只允许合入新增的成对投稿文件。冲突或检查失败会停止发布，保留原分支。GitHub 调度可能延迟。
-- 发布流程始终从 **main** 构建并使用最新价格重算，即使没有新投稿也会刷新；每次推送 **main** 或发布完成后，工作流会自动把 **main** 同步回 **submissions**，避免双分支规则漂移。手动运行 PPM 会立即同步并发布。站点只输出独立的静态 SVG 预览文件（`_site/previews/*.svg`，懒加载），绝不执行投稿 HTML。
-- 维护者首次在 Settings → Pages 选择 GitHub Actions。若设置部署分支限制，允许触发定时任务的默认分支。未启用时仍生成 github-pages 构建产物。
-
-## 看结果
-
-[Actions → PPM → 最新成功的发布运行 → ppm-report](https://github.com/klarkxy/pelicans-per-month/actions/workflows/ppm.yml) 可下载 report.json 和上游版本号。每天及合入后自动重算。首批样本不足时，榜单留空。
+前往 **[月产量排行与鹈鹕展览馆](https://klarkxy.github.io/pelicans-per-month/)** 查看最新榜单与作品卡片，或在 [Actions → PPM](https://github.com/klarkxy/pelicans-per-month/actions/workflows/ppm.yml) 下载最新 `ppm-report`（含 `report.json` 与上游版本号）。首批样本不足时，正式榜留空。
 
 | 指标 | 读法 |
 | --- | --- |
-| PPM | 假定额度全用来画鹈鹕，每月约能画几只 |
-| per_usd | 每美元月费对应的理论只数 |
-| PPH | 单会话连续生成，每小时约能画几只，不考虑限流 |
+| **PPM** | 假定整个月的订阅额度全拿来画鹈鹕，理论上每月约能画几只 |
+| **per_usd** | 每花 1 美元月费对应的理论鹈鹕只数 |
+| **PPH** | 单会话连续作画、不计限流时，每小时约能画几只 |
 
-works 包含所有作品和逐项验收原因。中、高置信度组合放进 ranked，低置信度单列 estimates；gallery 仅存作品 ID（不合格、计量不全或组内达标样本不足 3 份的作品）；无法换算或因离散度过大而降级低于低档的套餐组合在 skipped 解释原因。同一模型组会按上游所有提供该模型的套餐做理论映射，不代表该客户端官方支持或被允许用于全部套餐；额度共享的套餐每行独立估算，不能相加。
+榜单按「模型 × 客户端 × 思考强度」聚合：同一模型组会映射到上游所有提供该模型的订阅套餐作理论估算，**不代表该客户端官方支持或被允许用于全部套餐**；共享额度的套餐各自独立估算，不能相加。月费、额度、置信度、负载与计价权重来自 [Fei-Craft/real-api-pricing](https://github.com/Fei-Craft/real-api-pricing)，PPM 独立维护样本与换算方法。
+
+<details>
+<summary><strong>🕒 每日更新与安全展出说明</strong></summary>
+
+- **投稿通道**：从 `submissions` 分支创建新分支，PR 目标选 `submissions`。非草稿投稿经 Submission CI 校验通过后自动合入。
+- **每日发榜**：北京时间每天 `00:00` 自动汇总新投稿并使用最新上游价格重算榜单（即使当天没有新投稿也会同步最新价格；GitHub 定时调度可能存在延迟）。
+- **安全预览**：网站仅输出经 XML 安全校验后重新生成的独立静态 SVG 预览文件（`_site/previews/*.svg`，懒加载），绝不执行投稿 HTML。
+
+</details>
+
+<details>
+<summary><strong>🧾 report.json 字段与置信度细节</strong></summary>
+
+线上页面顶部与 [PPM 发布工作流](https://github.com/klarkxy/pelicans-per-month/actions/workflows/ppm.yml) 的 `ppm-report` 产物均提供完整 `report.json`（含五个顶层列表）：
+
+- `works`：收录的全部作品及 14 项逐项验收结果与原因。
+- `ranked`：中、高置信度（高：≥10 份样本且 ≥3 位作者；中：≥5 份样本且 ≥2 位作者）的正式套餐估算。
+- `estimates`：低置信度（≥3 份样本且 ≥1 位作者，或降级后为低档）的参考估算。
+- `gallery`：仅存作品 ID 字符串（验收未全过、计量不完整，或所属分组达标样本不足 3 份的作品）。
+- `skipped`：无法换算（缺分项价、非等比分档、无限额、带促销期限、无月费等）或因离散度过大（IQR 降级低于低档）而未出数的套餐组合及原因。
+
+完整计数、缓存 Token 归一化与换算公式见 [SPEC.md](SPEC.md)。
+
+</details>
 
 ## 本地复算
 
-Python 3.11+ 和 Git，无第三方 Python 依赖（Windows 用户可将命令中的 `python3` 替换为 `python`）。首次运行在仓库根目录执行以下命令。
+只需 **Python 3.11+** 和 **Git**，零第三方 Python 依赖（Windows 用户可将下方命令中的 `python3` 替换为 `python`）：
 
 ```sh
 python3 ppm.py
@@ -56,6 +95,4 @@ git -C .rap sparse-checkout set --no-cone data/adopted.csv data/conventions.json
 python3 ppm.py .rap > report.json
 ```
 
-以后用 `git -C .rap pull --ff-only` 更新。已安装上游仓库时直接传它的路径即可。
-
-月费、额度、置信度、负载与计价权重来自 [Fei-Craft/real-api-pricing](https://github.com/Fei-Craft/real-api-pricing)。PPM 独立维护样本与换算方法。
+之后用 `git -C .rap pull --ff-only` 拉取最新上游价格即可；如果本地已有 `Fei-Craft/real-api-pricing` 仓库，直接把它的路径传给 `ppm.py` 就行。
