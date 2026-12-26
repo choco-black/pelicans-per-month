@@ -65,7 +65,7 @@ class Tests(unittest.TestCase):
         if not root.exists():
             self.skipTest('optional upstream checkout')
         _,p,r=upstream(root)
-        entries=[dict(s,model=model) for model in p for s in batch()]
+        entries=[dict(s,model=model,qualified=True) for model in p for s in batch()]
         out=report(entries,root)
         self.assertTrue(out['ranked'])
         self.assertTrue(out['skipped'])

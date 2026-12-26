@@ -1,31 +1,28 @@
 # 投稿一只鹈鹕
 
-可以直接把 [Agent 提示词](SUBMISSION_PROMPT.md) 交给本地客户端。手动操作如下。
+**纯娱乐，不构成任何购买建议。** [交给本地 Agent](SUBMISSION_PROMPT.md) 或按下面步骤手动编排。
 
-1. Fork 本仓库，从最新 submissions 新建分支。按 [v1 规范](SPEC.md) 在仓库外独立生成，原样保存，离线检查画面。
-2. 在 submissions 下新建目录，名称为小写 GitHub 登录名、下划线和生成开始的 UTC 时间，例如 alice_20261226T091703Z。只放 pelican.html 和 metadata.json。
-3. 按下方示例替换所有值。model 对齐 [served_model](https://github.com/Fei-Craft/real-api-pricing/blob/main/data/adopted.csv)，未收录时用确切模型 ID。harness 使用稳定客户端名，版本单列。没有可选推理档时 effort 写 default。标识符小写，允许数字及 . + - _。
-4. 在根目录执行 `python3 ppm.py`。只暂存自己的两个文件，检查 diff，推到自己的分支，向 klarkxy/pelicans-per-month 的 submissions 提 PR。一只一 PR。注明实际调用方式、用量字段归一化和离线目检结果。不得提交日志、密钥、设备路径、个人信息或截图。
-5. 非草稿投稿通过 Submission CI 后自动 squash 到 submissions，每天北京时间 00:00 启动同步至 main 和 Pages 发布。不要为通过校验修改作品。
+1. 从 [submissions](https://github.com/klarkxy/pelicans-per-month/tree/submissions) 分支开始。在独立目录给施工 Agent 提供 [题目](prompt.txt)、[施工图](TASK.md)、[验收器](acceptance.py) 和 [ppm.py](ppm.py)。计量边界见 [SPEC.md](SPEC.md)。开卷，允许自主返工。
+2. 执行 `python3 acceptance.py pelican.html` 查看逐项结果。退出码 0 为全过，1 时查看原因。运动测试未全过仍可进入展览馆。格式错误、危险内容、重复投稿或作弊不能收录。
+3. 一个 PR 仅新增一个目录，例如 `submissions/alice_20261226T091703Z/`。名称为小写 GitHub 登录名、下划线、施工开始 UTC 时间。只放最终 pelican.html 和 metadata.json，不附生成器、日志或测试截图。
+4. 在根目录运行 `python3 ppm.py`，收录检查必须通过。执行 `python3 check_submission.py --draft submissions/alice_20261226T091703Z`，换成自己的目录。首行是标题，其余是正文。
+5. 从个人 fork 提 PR 到 **klarkxy/pelicans-per-month:submissions**。保留模板标签，Spec、Version、Duration-ms 与文件一致。Method 和 Usage 分别写一行，说明调用和计时范围、用量换算与缺项。勾选原创与真实计量声明。标题严格为 `Pelican: <model> / <harness> / <effort>`。
+6. 非草稿 PR 通过收录检查后自动合入。CI 摘要列出验收信息，正式统计在每日发布时重算。开发 PR 单独投 main，不动 submissions/，不使用 Pelican: 标题。
+
+## metadata.json 示例
 
 ```json
 {
-  "spec": "v1",
-  "model": "gpt-6.2-astra",
-  "harness": "codex-cli",
+  "spec": "v2",
+  "model": "example-model",
+  "harness": "example-cli",
   "version": "1.0.0",
   "effort": "high",
   "duration_ms": 48231,
-  "usage": {"input": 1250, "cache_read": 800, "cache_write": 0, "output": 8600}
+  "usage": {"input": 1250, "cache_read": 800, "cache_write": 0, "output": null}
 }
 ```
 
-## PR 标题和正文
+示例缺输出用量，只展出。标识符用小写英文、数字、点、加号、连字符或下划线。model 对齐上游 served_model，没有时用服务实际返回的 ID。无推理档填 default。耗时或用量未知用 JSON null。真实零值才填 0。计量不全无需放弃投稿。
 
-运行 `python3 check_submission.py --draft submissions/alice_20261226T091703Z`，将路径替换成自己的目录。输出首行是标题，其余是正文。标题严格使用 `Pelican: <model> / <harness> / <effort>`，与 JSON 大小写一致。
-
-使用 [PR 模板](.github/pull_request_template.md)。保留英文标签，说明可用中文。Spec、Version 和 Duration-ms 必须与 JSON 一致。Method 写实际调用方式及计时起止，Usage 写缓存与推理的拆分方法。替换所有占位符，每项独占一行。隔离目检通过后将方框改为 `[x]`。
-
-**Submission CI** 在以 submissions 或 main 为目标的 PR 开启、重开、推送、编辑或转为待审时运行。凡涉及 submissions/ 的改动一律按投稿检查。只能新增一个本人目录下的两个普通文件。修改历史投稿、夹带其他改动、目录与 PR 作者不符时会失败。开发 PR 请投 main，不碰 submissions/ 且不用 Pelican: 标题前缀即可删除模板，走原有开发检查。请对画面和计量真实性负责，CI 无法验证目检是否真实。
-
-上面的 JSON 仅为格式示例。请仅提交有权公开分享的作品。
+投稿将公开，确认有权分享。不要在带账号或凭据的浏览器直接打开陌生 HTML。举报抄袭、伪造、隐藏替身或错误计量时请附作品路径及可复核证据。

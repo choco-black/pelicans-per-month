@@ -27,9 +27,9 @@ class SubmissionTests(unittest.TestCase):
         self.folder = Path('submissions/alice_20261226T110000Z')
         self.m = batch()[0]
         del self.m['author'], self.m['sample']
-        self.m.update(version='1',spec='v1')
+        self.m.update(version='1',spec='v2')
         self.pr = dict(base=dict(ref='submissions'),user=dict(login='Alice'),title='Pelican: test / cli / high',
-                       body='- Spec: v1\r\n- Version: 1\n- Duration-ms: 1000\n'
+                       body='- Spec: v2\r\n- Version: 1\n- Duration-ms: 1000\n'
                             '- Method: single call, start to end\n- Usage: no caching\n'+VISUAL)
 
     @staticmethod
@@ -55,7 +55,7 @@ class SubmissionTests(unittest.TestCase):
         for changes in [dict(base=dict(ref='main')),dict(title='wrong'),dict(user=dict(login='Bob')),dict(body=None),
                         *[dict(body=self.pr['body'].replace(a,b)) for a,b in
                           [('1000','1001'),('[x]','[ ]'),('no caching','<usage>'),
-                           ('Version: 1','Version: 2'),('v1','v2'),('Method:', 'Other:')]]]:
+                           ('Version: 1','Version: 2'),('v2','v1'),('Method:', 'Other:')]]]:
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 validate({**self.pr,**changes},self.base,head)
 

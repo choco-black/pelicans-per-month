@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Pelicans Per Month · 鹈鹕月产量</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#faf9f2;color:#113a34;font:16px/1.65 system-ui,sans-serif}
@@ -22,27 +22,27 @@ meter,small{display:block}meter{margin-left:auto;accent-color:#227563}.cards{dis
 footer{border-top:1px solid #abbbb2;margin-top:42px}
 @media(max-width:700px){nav strong{width:100%}.hero{padding:28px 0;display:block;position:relative}.hero svg{position:absolute;right:0;bottom:13px;width:88px}.hero p{margin-bottom:30px;font-size:14px}.metrics div{font-size:12px}.metrics b{font-size:32px}.empty{padding:18px}}
 .notice{margin:18px 0 0;padding:12px 16px;border-left:5px solid #b54826;background:#fff0ce;color:#622609;display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 18px;font-size:14px}.notice strong{font-size:clamp(15px,3.8vw,19px)}
+.entry img{display:block;width:100%;aspect-ratio:4/3;border-radius:9px;margin-bottom:12px;background:white}
+.entry details{font-size:14px;margin:12px 0}.entry summary{cursor:pointer;font-weight:600}.entry ul{padding-left:20px}.cards{grid-template-columns:repeat(auto-fill,minmax(min(315px,100%),1fr));align-items:start}
 </style>
 <main>
-<nav><strong>Pelicans Per Month</strong><a href="@REPO@/blob/main/SPEC.md">计算规范</a><a href="report.json">数据 JSON</a><a href="@REPO@">GitHub ↗</a></nav>
-<aside class="notice"><strong>纯娱乐，不构成任何购买建议。</strong><span>只统计成功画出的鹈鹕，不考虑成功率。</span></aside>
-<section class="hero"><div><span class="kicker">PPM / @DATE@ · UTC+8</span>
+<nav><strong>Pelicans Per Month</strong><a href="@REPO@/blob/main/TASK.md">公开题面</a><a href="@REPO@/blob/main/SPEC.md">计算规范</a><a href="report.json">数据 JSON</a><a href="@REPO@">GitHub ↗</a></nav>
+<aside class="notice"><strong>纯娱乐，不构成任何购买建议。</strong><span>开卷施工，返工计入消耗。只用全过且计量完整的作品估算，不统计成功率。</span></aside>
+<section class="hero"><div><span class="kicker">PPM v2 / @DATE@ · UTC+8</span>
 <h1>你的 AI 订阅，<br>一个月能画几只鹈鹕？</h1>
-<p>同一道骑车题，用成功作品的典型消耗估算订阅月产量。</p>
+<p>骑独轮车，抛接三球。公开 14 项验收，画风随意。</p>
 <a class="cta" href="@REPO@/blob/main/SUBMISSION_PROMPT.md">投稿一只 ↗</a></div>
 <svg viewBox="0 0 320 275" aria-hidden="true" stroke="#143f38" stroke-width="5" fill="none" stroke-linejoin="round" stroke-linecap="round">
 <circle cx="157" cy="129" r="126" fill="#f9dc91" stroke="none"/>
-<path d="M15 259H301"/><circle cx="76" cy="203" r="53"/><circle cx="246" cy="203" r="53"/>
-<path d="M76 203L124 135L158 203H76L214 151L158 203M246 203L200 119H222" stroke="#b54826" stroke-width="7"/>
-<path d="M109 134H138M150 213L168 192H181"/>
-<path fill="#fffef6" d="M36 75Q110 98 137 55Q137 10 173 13Q206 15 198 49L173 62Q166 148 96 130Q58 121 36 75Z"/>
-<path fill="#ee883a" d="M180 43L303 52Q233 107 177 62Z"/><path d="M182 51L295 54"/>
-<circle cx="173" cy="34" r="5" fill="#143f38"/><path d="M71 95Q147 75 167 102L209 119M126 131L176 150L165 190" />
+<circle cx="153" cy="209" r="50" fill="#fffef6"/><path d="M103 209H203M153 159V259M100 260H205M153 209V139M124 140H178"/>
+<path fill="#fffef6" d="M55 87Q119 135 137 83Q136 46 170 46Q201 46 200 75L177 91Q173 155 112 137Q74 126 55 87Z"/>
+<path fill="#ee883a" d="M183 72L285 81Q237 130 184 92Z"/><path d="M185 81L274 85M121 138L165 165L140 194M135 110L83 92M156 110L214 112"/>
+<circle cx="172" cy="64" r="5" fill="#143f38"/><circle cx="80" cy="68" r="13" fill="#ef4444"/><circle cx="147" cy="19" r="13" fill="#fbbf24"/><circle cx="224" cy="38" r="13" fill="#2563eb"/>
 </svg></section>
-<div class="metrics"><div><b>@COUNT@</b>成功投稿</div><div><b>@AUTHORS@</b>投稿者</div><div><b>@PLANS@</b>上榜组合</div></div>
+<div class="metrics"><div><b>@COUNT@</b>展出作品</div><div><b>@AUTHORS@</b>投稿者</div><div><b>@PLANS@</b>上榜组合</div></div>
 <h2>月产量排行</h2>@RANK@
-<p>按套餐独占额度估算，不计失败、重试和限速。共享额度的不同组合不能相加。</p>
+<p>按套餐独占额度估算，包含同一单内所有调试与返工，不计限速。共享额度的不同组合不能相加。</p>
 @LOW@
-<h2>投稿记录</h2><div class="cards">@ENTRIES@</div>
+<h2>鹈鹕展览馆</h2><div class="cards">@ENTRIES@</div>
 <footer><span>每天北京时间 00:00 启动更新</span><a href="https://github.com/Fei-Craft/real-api-pricing/tree/@UPSTREAM@">价格与额度 · real-api-pricing ↗</a></footer>
 </main></html>

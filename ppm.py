@@ -1,4 +1,4 @@
-"""PPM v1. Python 3.11+, standard library only."""
+"""PPM v2. Python 3.11+, standard library only."""
 import csv
 import datetime as dt
 import hashlib
@@ -9,6 +9,7 @@ import sys
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
+from acceptance import evaluate, SVG
 from statistics import median, quantiles
 
 FIELDS = ('input', 'cache_read', 'cache_write', 'output')
@@ -27,14 +28,43 @@ def check_html(raw):
     require('<!' not in re.sub(r'<!--.*?-->', '', s, flags=re.S)
             and '<?' not in s, 'declaration')
     root = ET.fromstring(s)
-    allowed = set('html head meta title body svg g defs path rect ellipse circle polygon polyline line desc linearGradient radialGradient stop clipPath mask'.split())
+    allowed = set('html head meta title body svg g defs path rect ellipse circle polygon polyline line desc linearGradient radialGradient stop clipPath mask animateTransform'.split())
+    attrs = set(('id lang charset style viewBox width height x y x1 y1 x2 y2 cx cy r rx ry d points '
+                 'fill stroke stroke-width stroke-linecap stroke-linejoin stroke-dasharray stroke-dashoffset '
+                 'stroke-miterlimit fill-rule opacity fill-opacity stroke-opacity transform '
+                 'attributeName type dur repeatCount values offset stop-color stop-opacity gradientUnits '
+                 'gradientTransform fx fy clip-path mask clip-rule vector-effect preserveAspectRatio '
+                 'aria-label role').split())
+    require(len(list(root.iter()))<=3000, 'too many elements')
+    svg = root.find('body/'+SVG+'svg')
+    require(svg is not None and root.tag=='html' and len(root.findall('body'))==1
+            and len(root.find('body'))==1, 'use body > svg with SVG namespace')
+    stack = [(root,0)]
+    while stack:
+        element,depth = stack.pop()
+        require(depth<=40, 'nesting limit')
+        stack.extend((child,depth+1) for child in element)
+    for n in svg.iter():
+        require(n.tag.startswith(SVG) and n.tag[len(SVG):] not in ('body','html','head','meta'), 'SVG namespace')
+    for n in root.iter():
+        if n.tag in ('html','head','meta','title','body'):
+            require(set(n.attrib)<= {'lang','charset','style'}, 'HTML attributes')
+        else:
+            require(n.tag.startswith(SVG), 'unexpected namespace')
+        if n.tag==SVG+'animateTransform':
+            require(not len(n) and n.get('attributeName')=='transform'
+                    and n.get('type') in ('translate','rotate','scale')
+                    and set(n.attrib)=={'attributeName','type','values','dur','repeatCount'}
+                    and re.fullmatch(r'[-0-9.,; +\n\r\t]+',n.get('values',''))
+                    and re.fullmatch(r'[0-9.]+m?s',n.get('dur',''))
+                    and n.get('repeatCount')=='indefinite', 'only numeric SMIL transform tracks')
     tags = []
     for node in root.iter():
         tag = node.tag.removeprefix('{http://www.w3.org/2000/svg}')
         tags.append(tag)
         require(tag in allowed, tag)
         for key, val in node.attrib.items():
-            require(re.fullmatch('[a-zA-Z][-a-zA-Z0-9]*', key)
+            require(key in attrs and re.fullmatch('[a-zA-Z][-a-zA-Z0-9]*', key)
                     and not key.lower().startswith('on')
                     and key.lower() not in ('href','src','http-equiv','background','srcdoc'), key)
             clean = re.sub(r'url\(#[\w-]+\)', '', val)
@@ -47,6 +77,7 @@ def check_html(raw):
     require(root.tag == 'html' and tags.count('svg') == tags.count('body') == 1
             and root.find('body') is not None and 'svg' in tags[tags.index('body'):]
             and set(tags) & {'path','rect','ellipse','circle','polygon','polyline','line'}, 'structure')
+    return svg
 
 
 def samples(folder):
@@ -60,21 +91,30 @@ def samples(folder):
         author, stamp = d.name.split('_')
         dt.datetime.strptime(stamp, '%Y%m%dT%H%M%SZ')
         raw = (d/'pelican.html').read_bytes()
-        check_html(raw)
+        svg = check_html(raw)
         digest = hashlib.sha256(raw.strip()).hexdigest()
         require(digest not in seen, 'duplicate HTML')
         seen.add(digest)
         path = d/'metadata.json'
         require(path.stat().st_size <= 4096, d)
         m = json.loads(path.read_text(encoding='utf8'))
-        require(set(m) == {*GROUP,'version','duration_ms','usage','spec'} and m['spec']=='v1', d)
+        require(set(m) == {*GROUP,'version','duration_ms','usage','spec'} and m['spec'] in ('v1','v2'), d)
         for k in (*GROUP,'version'):
             require(isinstance(m[k],str) and re.fullmatch('[a-z0-9][a-z0-9.+_-]{0,95}',m[k]), k)
-        require(type(m['duration_ms']) is int and 0 < m['duration_ms'] < 10**12, d)
+        require(m['duration_ms'] is None or type(m['duration_ms']) is int and 0 < m['duration_ms'] < 10**12, d)
         u = m['usage']
         require(set(u)==set(FIELDS) and all(x is None or type(x) is int and 0 <= x < 10**12
-                                            for x in u.values()) and u['output'], d)
-        yield dict(m, author=author, sample=d.name)
+                                            for x in u.values()) and u['output'] != 0, d)
+        checks = evaluate(svg) if m['spec']=='v2' else {}
+        reasons = []
+        if not checks:
+            reasons.append('旧版作品')
+        if any(checks.values()):
+            reasons.append('验收未全过')
+        if None in u.values() or m['duration_ms'] is None or not sum(u[k] or 0 for k in FIELDS[:3]):
+            reasons.append('计量不完整')
+        yield dict(m, author=author, sample=d.name, checks=checks, reasons=reasons,
+                   qualified=not reasons)
 
 
 def mix(c, name):
@@ -147,8 +187,10 @@ def report(entries,root):
     c,plans,rates = upstream(root)
     groups = defaultdict(list)
     result = dict(conventions=c['updatedAt'], ranked=[], estimates=[], gallery=[], skipped=[])
+    result['works'] = []
     for s in entries:
-        if None in s['usage'].values():
+        result['works'].append(s)
+        if not s.get('qualified') or None in s['usage'].values():
             result['gallery'].append(s['sample'])
         else:
             groups[tuple(s[k] for k in GROUP)].append(s)
@@ -176,4 +218,8 @@ if __name__=='__main__':
     if sys.argv[1:]:
         print(json.dumps(report(entries,Path(sys.argv[1])),indent=2,ensure_ascii=False,allow_nan=False))
     else:
-        print(f'{len(entries)} valid submissions')
+        for s in entries:
+            checks = s['checks']
+            print(s['sample'], sum(v is None for v in checks.values()), '/', len(checks),
+                  ' / '.join(s['reasons']) or 'eligible for aggregation')
+        print(f'{len(entries)} gallery submissions')

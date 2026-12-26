@@ -20,6 +20,7 @@ class ReleaseTests(unittest.TestCase):
         self.git('config','user.name','tester')
         self.git('config','user.email','test@example.invalid')
         shutil.copy(ROOT/'ppm.py','.')
+        shutil.copy(ROOT/'acceptance.py','.')
         Path('submissions').mkdir()
         Path('submissions/.gitkeep').touch()
         self.git('add','.')

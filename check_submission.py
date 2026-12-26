@@ -12,7 +12,7 @@ from pathlib import Path
 from ppm import samples
 
 LIMITS = {'metadata.json': 4096, 'pelican.html': 512000}
-VISUAL = '- [x] Visual check: one pelican riding a bicycle'
+VISUAL = '- [x] Original work: no copied answer or fabricated usage'
 
 
 def git(*args):
@@ -20,7 +20,7 @@ def git(*args):
 
 
 def fields(m):
-    return {'Spec': m['spec'], 'Version': m['version'], 'Duration-ms': str(m['duration_ms'])}
+    return {'Spec': m['spec'], 'Version': m['version'], 'Duration-ms': str(m['duration_ms']) if m['duration_ms'] is not None else 'null'}
 
 
 def title(m):
@@ -37,7 +37,7 @@ def check_body(body, m):
         if expected is not None and values[0] != expected:
             raise ValueError(f'PR 正文应为 {prefix} {expected}')
     if lines.count(VISUAL) != 1:
-        raise ValueError('请在隔离环境完成目检后勾选 Visual check')
+        raise ValueError('请确认原创且计量真实')
 
 
 def changes(base, head):
@@ -90,9 +90,19 @@ def validate(pr, base, head):
             m = {row['sample']: row for row in samples(root)}[name]
         except (ValueError, KeyError, TypeError, ET.ParseError, AttributeError) as e:
             raise ValueError(f'{name} 格式或重复检查失败。请运行 python3 ppm.py 并核对 SPEC.md。{e}') from e
+    if m['spec']!='v2':
+        raise ValueError('新投稿请使用 v2')
     if pr['title'] != title(m):
         raise ValueError('请将 PR 标题改为 ' + title(m))
     check_body(pr.get('body') or '', m)
+    if 'GITHUB_STEP_SUMMARY' in os.environ:
+        with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+            passed = sum(v is None for v in m['checks'].values())
+            print(f"### v2 · {passed}/{len(m['checks'])}",file=f)
+            print('、'.join(m['reasons']) or '可进入统计，排名另需满足置信度。', file=f)
+            for name, error in m['checks'].items():
+                if error:
+                    print(f'- {name} 未通过', file=f)
     return 'Submission passed'
 
 
