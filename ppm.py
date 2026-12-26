@@ -1,4 +1,4 @@
-"""PPM v2. Python 3.11+, standard library only."""
+"""PPM v1. Python 3.11+, standard library only."""
 import csv
 import datetime as dt
 import hashlib
@@ -8,6 +8,7 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 from collections import defaultdict
+from fractions import Fraction
 from pathlib import Path
 from acceptance import evaluate, SVG
 from statistics import median, quantiles
@@ -20,6 +21,12 @@ GROUP = ('model', 'harness', 'effort')
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+class _SkipError(ValueError):
+    def __init__(self, message, **meta):
+        super().__init__(message)
+        self.meta = meta
 
 
 def check_html(raw):
@@ -98,17 +105,15 @@ def samples(folder):
         path = d/'metadata.json'
         require(path.stat().st_size <= 4096, d)
         m = json.loads(path.read_text(encoding='utf8'))
-        require(set(m) == {*GROUP,'version','duration_ms','usage','spec'} and m['spec'] in ('v1','v2'), d)
+        require(set(m) == {*GROUP,'version','duration_ms','usage','spec'} and m['spec'] == 'v1', d)
         for k in (*GROUP,'version'):
             require(isinstance(m[k],str) and re.fullmatch('[a-z0-9][a-z0-9.+_-]{0,95}',m[k]), k)
         require(m['duration_ms'] is None or type(m['duration_ms']) is int and 0 < m['duration_ms'] < 10**12, d)
         u = m['usage']
         require(set(u)==set(FIELDS) and all(x is None or type(x) is int and 0 <= x < 10**12
                                             for x in u.values()) and u['output'] != 0, d)
-        checks = evaluate(svg) if m['spec']=='v2' else {}
+        checks = evaluate(svg)
         reasons = []
-        if not checks:
-            reasons.append('旧版作品')
         if any(checks.values()):
             reasons.append('验收未全过')
         if None in u.values() or m['duration_ms'] is None or not sum(u[k] or 0 for k in FIELDS[:3]):
@@ -133,21 +138,46 @@ def upstream(root):
     c = json.loads((data/'conventions.json').read_text(encoding='utf8'))
     with (data/'adopted.csv').open(encoding='utf-8-sig',newline='') as f:
         rows = list(csv.DictReader(f))
-    rates = defaultdict(set)
+    by_ratio = defaultdict(dict)
     plans = defaultdict(list)
     for r in rows:
         model = r['served_model']
         if r['billing']=='subscription':
             plans[model].append(r)
         elif r['billing']=='metered':
-            match = re.match(r'标价 cached ([\d.]+)/in ([\d.]+)/out ([\d.]+)(?:、缓存写\(5m\) \$([\d.]+))? ×',r['decision_note'])
-            if not match:
+            note = r['decision_note']
+            match = (re.match(r'标价 cached ([\d.]+)/in ([\d.]+)/out ([\d.]+)(?:、缓存写\(5m\) \$([\d.]+))? ×', note)
+                     or re.search(r'官方美元标价 cached/input/output=\$([\d.]+)/\$([\d.]+)/\$([\d.]+)(?:、缓存写\(5m\) \$([\d.]+))?', note))
+            if not match or r['workload']+'TokenMix' not in c or r['confidence'] not in LEVELS[1:]:
                 continue
-            read,inp,out,write = (float(x or 0) for x in match.groups())
-            weights = (inp,read,write,out)
-            if min(inp,out)>0 and math.isclose(dot(mix(c,r['workload']),weights),
-                                              float(r['real_usd_per_mtok']),rel_tol=1e-5,abs_tol=1e-8):
-                rates[model].add((weights,r['confidence']))
+            groups = match.groups()
+            if '缓存写' in note and not groups[3]:
+                continue
+            try:
+                read_f, inp_f, out_f = (Fraction(groups[i]) for i in range(3))
+                write_f = Fraction(groups[3]) if groups[3] else Fraction(0)
+                real_price = float(r['real_usd_per_mtok'])
+                load_f = tuple(Fraction(str(v)) for v in mix(c, r['workload']))
+            except (ValueError, KeyError, TypeError):
+                continue
+            weights_f = (inp_f, read_f, write_f, out_f)
+            if min(inp_f, out_f) > 0 and math.isclose(float(dot(load_f, weights_f)),
+                                                      real_price, rel_tol=1e-5, abs_tol=1e-8):
+                rel = tuple(v / out_f for v in weights_f)
+                weights = tuple(float(v) for v in weights_f)
+                grade = r['confidence']
+                if rel in by_ratio[model]:
+                    prev_wf, prev_w, prev_grade = by_ratio[model][rel]
+                    if (weights_f[3], weights_f) < (prev_wf[3], prev_wf):
+                        canonical_f, canonical = weights_f, weights
+                    else:
+                        canonical_f, canonical = prev_wf, prev_w
+                    grade = min((prev_grade, grade), key=LEVELS.index)
+                    by_ratio[model][rel] = (canonical_f, canonical, grade)
+                else:
+                    by_ratio[model][rel] = (weights_f, weights, grade)
+    rates = defaultdict(set, {model: {(w, g) for _, w, g in entries.values()}
+                              for model, entries in by_ratio.items()})
     require(plans and rates,'upstream schema or price format changed')
     return c,plans,rates
 
@@ -157,7 +187,7 @@ def confidence(batch,costs):
     level = 3 if n>=10 and people>=3 else 2 if n>=5 and people>=2 else int(n>=3)
     if n>=3:
         a,_,b = quantiles(costs,n=4,method='inclusive')
-        if b-a > median(costs)*0.5:
+        if b-a > median(costs)*Fraction(1,2):
             level -= 1
     return level
 
@@ -167,19 +197,29 @@ def estimate(batch,plan,c,rates):
             and not plan['promo_until'], 'unsupported quota or promotion')
     require(len(rates)==1,'missing or ambiguous weights')
     (w,grade), = rates
+    require(plan['confidence'] in LEVELS[1:] and grade in LEVELS[1:], 'invalid confidence')
     quota,fee = float(plan['monthly_tokens']),float(plan['price_usd'])
     require(0 < quota < math.inf and 0 < fee < math.inf, 'invalid quota or fee')
     load = mix(c,plan['workload'])
     require(not load[2] or w[2], 'no write rate')
-    costs = [dot([s['usage'][k] for k in FIELDS],w) for s in batch]
-    require(w[2] or not any(s['usage']['cache_write'] for s in batch),'unpriced cache writes')
-    level = min(confidence(batch,costs),LEVELS.index(plan['confidence']),LEVELS.index(grade))
-    result = dict(confidence=LEVELS[level], ranked=level>=2, usd=fee, monthly_tokens=quota,
+    w_f = tuple(Fraction(str(v)) for v in w)
+    load_f = tuple(Fraction(str(v)) for v in load)
+    quota_f = Fraction(str(plan['monthly_tokens']).strip())
+    fee_f = Fraction(str(plan['price_usd']).strip())
+    usable = batch if w_f[2] else [s for s in batch if not s['usage']['cache_write']]
+    if not w_f[2] and len(usable) < len(batch) and len(usable) < 3:
+        raise _SkipError('unpriced cache writes',
+                         n=len(usable), authors=len({s['author'] for s in usable}))
+    costs = [dot([s['usage'][k] for k in FIELDS],w_f) for s in usable]
+    level = min(confidence(usable,costs),LEVELS.index(plan['confidence']),LEVELS.index(grade))
+    result = dict(n=len(usable), authors=len({s['author'] for s in usable}),
+                  samples=[s['sample'] for s in usable],
+                  confidence=LEVELS[level], ranked=level>=2, usd=fee, monthly_tokens=quota,
                   workload=plan['workload'], weights=w, data_date=plan['data_date'])
     if level:
-        ppm = quota*dot(load,w)/median(costs)
-        result.update(ppm=math.floor(ppm), per_usd=round(ppm/fee,3),
-                      pph=round(3600000/median(s['duration_ms'] for s in batch),3))
+        ppm_f = quota_f*dot(load_f,w_f)/median(costs)
+        result.update(ppm=math.floor(ppm_f), per_usd=round(float(ppm_f/fee_f),3),
+                      pph=round(3600000/median(s['duration_ms'] for s in usable),3))
     return result
 
 
@@ -202,18 +242,28 @@ def report(entries,root):
         if not plans[model]:
             result['skipped'].append(dict(group=key,reason='no subscription'))
         for plan in plans[model]:
-            row = dict(group=key,plan=plan['plan_id'],n=len(batch),authors=len({s['author'] for s in batch}))
+            row = dict(group=key, plan=plan['plan_id'],
+                       plan_name=(plan.get('plan_name') or '').strip() or plan['plan_id'],
+                       n=len(batch), authors=len({s['author'] for s in batch}))
             try:
                 row.update(estimate(batch,plan,c,rates[model]))
             except (ValueError,KeyError) as e:
-                result['skipped'].append(dict(row,reason=str(e)))
+                extra = getattr(e, 'meta', {})
+                result['skipped'].append(dict(row, **extra, reason=str(e)))
                 continue
-            result['ranked' if row['ranked'] else 'estimates' if 'ppm' in row else 'gallery'].append(row)
+            if row['ranked']:
+                result['ranked'].append(row)
+            elif 'ppm' in row:
+                result['estimates'].append(row)
+            else:
+                result['skipped'].append(dict(row, reason='confidence demoted below low (high variance)'))
     result['ranked'].sort(key=lambda r:-r['ppm'])
     return result
 
 
 if __name__=='__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
+    sys.stderr.reconfigure(encoding='utf-8')
     entries = list(samples(Path('submissions')))
     if sys.argv[1:]:
         print(json.dumps(report(entries,Path(sys.argv[1])),indent=2,ensure_ascii=False,allow_nan=False))

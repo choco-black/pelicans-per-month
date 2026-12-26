@@ -81,6 +81,75 @@ jobs:
           else
             echo "::warning::Select GitHub Actions in Settings > Pages. Site artifact is ready."
           fi
+  sync:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Sync main back into submissions
+        run: |
+          set -euo pipefail
+          main_sha=$(git rev-parse HEAD)
+          push_submissions() {
+            local out rc=0
+            out=$("$@" 2>&1) || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              [ -n "$out" ] && printf '%s\n' "$out"
+              return 0
+            fi
+            printf '%s\n' "$out" >&2
+            if grep -Eiq 'without .*workflows.* permission|refusing to allow.*workflow' <<< "$out"; then
+              echo "::warning::Skipped syncing main ($main_sha) into submissions because GITHUB_TOKEN cannot push commits modifying .github/workflows/*. Run a one-time local sync: git fetch origin && git checkout submissions && git merge --no-edit origin/main && git push origin submissions"
+              return 2
+            fi
+            return 1
+          }
+          if ! git ls-remote --exit-code --heads origin submissions >/dev/null; then
+            rc=0
+            push_submissions git push origin "$main_sha:refs/heads/submissions" || rc=$?
+            if [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; then
+              exit 0
+            fi
+            echo "::error::Failed to create submissions branch from main ($main_sha)."
+            exit 1
+          fi
+          sync_dir="$RUNNER_TEMP/sync-submissions"
+          cleanup() { git worktree remove --force "$sync_dir" 2>/dev/null || rm -rf "$sync_dir"; }
+          trap cleanup EXIT
+          git fetch --no-tags origin submissions
+          git worktree add --detach "$sync_dir" FETCH_HEAD
+          git -C "$sync_dir" config user.name 'github-actions[bot]'
+          git -C "$sync_dir" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          for attempt in 1 2 3; do
+            git -C "$sync_dir" fetch --no-tags origin submissions
+            if git -C "$sync_dir" merge-base --is-ancestor "$main_sha" FETCH_HEAD; then
+              echo "submissions already includes main ($main_sha)"
+              exit 0
+            fi
+            git -C "$sync_dir" reset --hard FETCH_HEAD
+            if ! git -C "$sync_dir" merge --no-edit "$main_sha"; then
+              git -C "$sync_dir" merge --abort || true
+              echo "::error::Failed to merge main ($main_sha) into submissions; resolve manually."
+              exit 1
+            fi
+            rc=0
+            push_submissions git -C "$sync_dir" push origin HEAD:refs/heads/submissions || rc=$?
+            if [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; then
+              exit 0
+            fi
+            echo "Push to submissions failed (attempt $attempt/3); retrying..."
+            if [ "$attempt" -lt 3 ]; then
+              sleep 2
+            fi
+          done
+          echo "::error::Failed to push synced main into submissions after 3 attempts."
+          exit 1
   deploy:
     needs: build
     if: needs.build.outputs.enabled == 'yes'

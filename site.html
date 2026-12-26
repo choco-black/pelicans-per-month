@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Pelicans Per Month · 鹈鹕月产量</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#faf9f2;color:#113a34;font:16px/1.65 system-ui,sans-serif}
@@ -28,7 +28,7 @@ footer{border-top:1px solid #abbbb2;margin-top:42px}
 <main>
 <nav><strong>Pelicans Per Month</strong><a href="@REPO@/blob/main/TASK.md">公开题面</a><a href="@REPO@/blob/main/SPEC.md">计算规范</a><a href="report.json">数据 JSON</a><a href="@REPO@">GitHub ↗</a></nav>
 <aside class="notice"><strong>纯娱乐，不构成任何购买建议。</strong><span>开卷施工，返工计入消耗。只用全过且计量完整的作品估算，不统计成功率。</span></aside>
-<section class="hero"><div><span class="kicker">PPM v2 / @DATE@ · UTC+8</span>
+<section class="hero"><div><span class="kicker">PPM v1 / @DATE@ · UTC+8</span>
 <h1>你的 AI 订阅，<br>一个月能画几只鹈鹕？</h1>
 <p>骑独轮车，抛接三球。公开 14 项验收，画风随意。</p>
 <a class="cta" href="@REPO@/blob/main/SUBMISSION_PROMPT.md">投稿一只 ↗</a></div>
@@ -41,7 +41,7 @@ footer{border-top:1px solid #abbbb2;margin-top:42px}
 </svg></section>
 <div class="metrics"><div><b>@COUNT@</b>展出作品</div><div><b>@AUTHORS@</b>投稿者</div><div><b>@PLANS@</b>上榜组合</div></div>
 <h2>月产量排行</h2>@RANK@
-<p>按套餐独占额度估算，包含同一单内所有调试与返工，不计限速。共享额度的不同组合不能相加。</p>
+<p>按套餐独占额度估算，包含同一单内所有调试与返工，不计限速。同一「模型 × 客户端 × 思考档」组会按理论跨套餐映射投影至所有提供该模型的订阅套餐；共享额度的不同组合不能相加。</p>
 @LOW@
 <h2>鹈鹕展览馆</h2><div class="cards">@ENTRIES@</div>
 <footer><span>每天北京时间 00:00 启动更新</span><a href="https://github.com/Fei-Craft/real-api-pricing/tree/@UPSTREAM@">价格与额度 · real-api-pricing ↗</a></footer>
