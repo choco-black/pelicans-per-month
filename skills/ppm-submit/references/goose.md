@@ -12,7 +12,7 @@
 
 ## 纯净沙箱启动命令
 
-在仓库外部创建独立空沙箱目录 `<sandbox_dir>`（仅含 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`），另在**沙箱外部**创建一个全新绝对路径目录 `<goose_root>` 作为 `GOOSE_PATH_ROOT`（**官方源码 `paths.rs` 要求必须为绝对路径，相对路径会被忽略**）。在 `<goose_root>/config/config.yaml` 中写入仅启用内置 `developer` 扩展的最小配置（不加载第三方 MCP、`memory` 或 `summon`）：
+每次挑战在仓库外部创建唯一临时根目录 `$RUN_DIR`（`mktemp -d` / GUID），在其下拆分互不嵌套的 `sandbox/`（仅含 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）、`goose-root/`（绝对路径作为 `GOOSE_PATH_ROOT`，**官方源码 `paths.rs` 要求必须为绝对路径，相对路径会被忽略**）与 `logs/` 目录。在 `goose-root/config/config.yaml` 中写入仅启用内置 `developer` 扩展的最小配置（不加载第三方 MCP、`memory` 或 `summon`）：
 
 ```yaml
 GOOSE_MODE: "auto"
@@ -34,15 +34,16 @@ extensions:
 - `GOOSE_DISABLE_SESSION_NAMING=true`：禁止自动发起后台 AI 会话命名请求（避免额外未计入或干扰性的模型调用）。
 - `CONTEXT_FILE_NAMES='[]'`：禁止自动加载 `.goosehints`、`AGENTS.md` 等上下文提示文件。
 - `GOOSE_TELEMETRY_ENABLED=false`：关闭匿名遥测。
-- `goose run --no-session --provider <provider> --model <model> --with-builtin developer --output-format json -i "$SANDBOX/prompt.txt"`：非交互读取题目文件执行、不写会话库，输出结构化 JSON 到沙箱外日志。
+- `goose run --no-session --provider <provider> --model <model> --with-builtin developer --output-format json -i "$SANDBOX/prompt.txt"`：非交互读取题目文件执行、不写会话库，输出结构化 JSON 到 `logs/` 路径。
 
 ### Linux / macOS（bash）
 
 ```bash
-SANDBOX="/tmp/ppm-sandbox"
-GOOSE_ROOT="/tmp/ppm-goose-root"
-RAW_LOG="/tmp/ppm-goose-raw.json"
-mkdir -p "$GOOSE_ROOT/config"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-goose-XXXXXX")"
+SANDBOX="$RUN_DIR/sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+GOOSE_ROOT="$RUN_DIR/goose-root"
+RAW_LOG="$RUN_DIR/logs/goose-raw.json"
+mkdir -p "$SANDBOX" "$GOOSE_ROOT/config" "$RUN_DIR/logs"
 
 cat > "$GOOSE_ROOT/config/config.yaml" <<'EOF'
 GOOSE_MODE: "auto"
@@ -57,7 +58,7 @@ extensions:
 EOF
 
 (
-  cd "$SANDBOX"
+  cd "$SANDBOX" || exit 1
   GOOSE_PATH_ROOT="$GOOSE_ROOT" \
   GOOSE_DISABLE_KEYRING=1 \
   GOOSE_MODE=auto \
@@ -78,10 +79,12 @@ EOF
 ### Windows（PowerShell）
 
 ```powershell
-$Sandbox   = Join-Path $env:TEMP "ppm-sandbox"
-$GooseRoot = Join-Path $env:TEMP "ppm-goose-root"
-$RawLog    = Join-Path $env:TEMP "ppm-goose-raw.json"
-New-Item -ItemType Directory -Force -Path (Join-Path $GooseRoot "config") | Out-Null
+$RunDir    = Join-Path $env:TEMP ("ppm-goose-" + [guid]::NewGuid().ToString("N"))
+$Sandbox   = Join-Path $RunDir "sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+$GooseRoot = Join-Path $RunDir "goose-root"
+$LogDir    = Join-Path $RunDir "logs"
+$RawLog    = Join-Path $LogDir "goose-raw.json"
+New-Item -ItemType Directory -Force -Path $Sandbox, (Join-Path $GooseRoot "config"), $LogDir | Out-Null
 
 @'
 GOOSE_MODE: "auto"
@@ -95,14 +98,25 @@ extensions:
     timeout: 300
 '@ | Out-File -FilePath (Join-Path $GooseRoot "config\config.yaml") -Encoding utf8
 
-$env:GOOSE_PATH_ROOT = $GooseRoot
-$env:GOOSE_DISABLE_KEYRING = "1"
-$env:GOOSE_MODE = "auto"
-$env:GOOSE_DISABLE_SESSION_NAMING = "true"
-$env:GOOSE_TELEMETRY_ENABLED = "false"
-$env:CONTEXT_FILE_NAMES = "[]"
-Push-Location $Sandbox
+$Overrides = @{
+  GOOSE_PATH_ROOT              = $GooseRoot
+  GOOSE_DISABLE_KEYRING        = "1"
+  GOOSE_MODE                   = "auto"
+  GOOSE_DISABLE_SESSION_NAMING = "true"
+  GOOSE_TELEMETRY_ENABLED      = "false"
+  CONTEXT_FILE_NAMES           = "[]"
+}
+$PrevEnv = @{}
+foreach ($k in $Overrides.Keys) {
+  $PrevEnv[$k] = [Environment]::GetEnvironmentVariable($k, "Process")
+}
+$pushed = $false
 try {
+  foreach ($k in $Overrides.Keys) {
+    [Environment]::SetEnvironmentVariable($k, $Overrides[$k], "Process")
+  }
+  Push-Location -LiteralPath $Sandbox -ErrorAction Stop
+  $pushed = $true
   goose run `
     --no-session `
     --provider anthropic `
@@ -112,8 +126,10 @@ try {
     -i (Join-Path $Sandbox "prompt.txt") `
     | Out-File -FilePath $RawLog -Encoding utf8
 } finally {
-  Pop-Location
-  Remove-Item Env:GOOSE_PATH_ROOT, Env:GOOSE_DISABLE_KEYRING, Env:GOOSE_MODE, Env:GOOSE_DISABLE_SESSION_NAMING, Env:GOOSE_TELEMETRY_ENABLED, Env:CONTEXT_FILE_NAMES -ErrorAction SilentlyContinue
+  if ($pushed) { Pop-Location }
+  foreach ($k in $PrevEnv.Keys) {
+    [Environment]::SetEnvironmentVariable($k, $PrevEnv[$k], "Process")
+  }
 }
 ```
 
@@ -165,13 +181,13 @@ Goose 源码（`crates/goose-cli/src/session/mod.rs`）中两种结构化格式�
 **官方源码实锤关键口径**（`crates/oi-kit-provider-types/src/conversation/token_usage.rs` 原文注释）：
 > `input_tokens` is the total input including cache read/write tokens; the cache fields are breakdown subsets of it. Parsers for providers that report cache tokens separately from input (e.g. Anthropic, Bedrock) must fold them into `input_tokens`.
 
-且官方 `environment-variables.md` 明确写明 `GOOSE_CACHE_TTL` 行为：**“Headless runs (`goose run`, subagents, scheduled recipes) always use `5m`”**（无头运行始终使用 5 分钟 Anthropic 缓存写，不会触发 1 小时缓存写！）。
+且官方 `environment-variables.md` 明确写明 `GOOSE_CACHE_TTL` 行为：**“Headless runs (`goose run`, subagents, scheduled recipes) always use `5m`”**（无头运行始终使用 5 分钟 Anthropic 缓存写，不会触发 1 小时缓存写，因此 `parse_usage.py` 对 `goose-cli` 保留正数 `cache_write_input_tokens` 为数值）。
 
 | PPM 字段 | 原始字段来源 | 处理规则 |
 | --- | --- | --- |
 | `input` | `input_tokens - cache_read_input_tokens - cache_write_input_tokens` | `input_tokens` **已折叠包含缓存读与缓存写，必须扣减**；若 `input_tokens` 缺失或提供方支持缓存却未上报拆分字段，记 `null` |
 | `cache_read` | `cache_read_input_tokens` | 直接取值；若字段缺失（`Option::None` 未序列化）记 `null`（明确确认该模型无缓存机制时才可记 `0`） |
-| `cache_write` | `cache_write_input_tokens` | 直接取值（headless `goose run` 固定为 5 分钟写）；无独立付费缓存写渠道且该字段缺失时记 `0`，无法确认时记 `null` |
+| `cache_write` | `cache_write_input_tokens` | 直接取值（headless `goose run` 官方实锤固定 5 分钟写，正数予以保留）；无独立付费缓存写渠道且该字段缺失时记 `0`，无法确认时记 `null` |
 | `output` | `output_tokens` | 直接取值 |
 
 去重规则：
@@ -180,11 +196,19 @@ Goose 源码（`crates/goose-cli/src/session/mod.rs`）中两种结构化格式�
 
 ### 使用 `parse_usage.py` 解析示例
 
+因 Goose 输出的 `metadata` / `complete` 不包含模型名称，建议解析时显式附带 `--model <model>`：
+
+Linux / macOS（bash）：
+
 ```bash
-python3 skills/ppm-submit/scripts/parse_usage.py --harness goose-cli /tmp/ppm-goose-raw.json
+python3 skills/ppm-submit/scripts/parse_usage.py --harness goose-cli --model claude-opus-5.5 "$RAW_LOG"
 ```
 
-Windows PowerShell 可将 `python3` 替换为 `python`。
+Windows（PowerShell）：
+
+```powershell
+python skills/ppm-submit/scripts/parse_usage.py --harness goose-cli --model claude-opus-5.5 $RawLog
+```
 
 ## 官方文档与注意事项
 

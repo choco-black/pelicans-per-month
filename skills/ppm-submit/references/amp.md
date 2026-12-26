@@ -12,7 +12,7 @@
 
 ## 纯净/非交互启动命令
 
-在仓库外部创建独立空沙箱目录 `<sandbox_dir>`（仅含 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`），在**沙箱外部**准备一份临时设置文件 `<clean-settings.json>`，用于拒绝全部 MCP server、关闭跨工具全局 skills 扫描，并禁用 `Task` 子代理与 `painter` 生图工具（守住不调用外挂生图/外部模型红线）：
+每次挑战在仓库外部创建唯一临时根目录 `$RUN_DIR`（`mktemp -d` / GUID），在其下拆分互不嵌套的 `sandbox/`（仅含 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）、`config/` 与 `logs/` 目录，在 `config/` 中写入临时设置文件，拒绝全部 MCP server、关闭跨工具全局 skills 扫描，并禁用 `Task` 子代理与 `painter` 生图工具（守住不调用外挂生图/外部模型红线）：
 
 ```json
 {
@@ -40,9 +40,11 @@
 ### Linux / macOS（bash）
 
 ```bash
-SANDBOX="/tmp/ppm-sandbox"
-CLEAN_CFG="/tmp/ppm-amp-settings.json"
-RAW_LOG="/tmp/ppm-amp-raw.jsonl"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-amp-XXXXXX")"
+SANDBOX="$RUN_DIR/sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+CLEAN_CFG="$RUN_DIR/config/amp-settings.json"
+RAW_LOG="$RUN_DIR/logs/amp-raw.jsonl"
+mkdir -p "$SANDBOX" "$RUN_DIR/config" "$RUN_DIR/logs"
 
 cat > "$CLEAN_CFG" <<'EOF'
 {
@@ -59,7 +61,7 @@ cat > "$CLEAN_CFG" <<'EOF'
 EOF
 
 (
-  cd "$SANDBOX"
+  cd "$SANDBOX" || exit 1
   AMP_IGNORE_GUIDANCE_FILES='*' \
   AMP_SKIP_UPDATE_CHECK=1 \
   amp -x \
@@ -75,9 +77,13 @@ EOF
 ### Windows（PowerShell）
 
 ```powershell
-$Sandbox  = Join-Path $env:TEMP "ppm-sandbox"
-$CleanCfg = Join-Path $env:TEMP "ppm-amp-settings.json"
-$RawLog   = Join-Path $env:TEMP "ppm-amp-raw.jsonl"
+$RunDir   = Join-Path $env:TEMP ("ppm-amp-" + [guid]::NewGuid().ToString("N"))
+$Sandbox  = Join-Path $RunDir "sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+$CfgDir   = Join-Path $RunDir "config"
+$LogDir   = Join-Path $RunDir "logs"
+$CleanCfg = Join-Path $CfgDir "amp-settings.json"
+$RawLog   = Join-Path $LogDir "amp-raw.jsonl"
+New-Item -ItemType Directory -Force -Path $Sandbox, $CfgDir, $LogDir | Out-Null
 
 @'
 {
@@ -93,10 +99,23 @@ $RawLog   = Join-Path $env:TEMP "ppm-amp-raw.jsonl"
 }
 '@ | Out-File -FilePath $CleanCfg -Encoding utf8
 
-$env:AMP_IGNORE_GUIDANCE_FILES = '*'
-$env:AMP_SKIP_UPDATE_CHECK = '1'
-Push-Location $Sandbox
+$Overrides = @{
+  AMP_IGNORE_GUIDANCE_FILES = "*"
+  AMP_SKIP_UPDATE_CHECK     = "1"
+}
+$PrevEnv = @{}
+foreach ($k in $Overrides.Keys) {
+  $PrevEnv[$k] = [Environment]::GetEnvironmentVariable($k, "Process")
+}
+$PrevOutputEncoding = $OutputEncoding
+$pushed = $false
 try {
+  foreach ($k in $Overrides.Keys) {
+    [Environment]::SetEnvironmentVariable($k, $Overrides[$k], "Process")
+  }
+  $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+  Push-Location -LiteralPath $Sandbox -ErrorAction Stop
+  $pushed = $true
   Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt") |
     amp -x `
       --settings-file $CleanCfg `
@@ -105,8 +124,11 @@ try {
       --stream-json `
     | Out-File -FilePath $RawLog -Encoding utf8
 } finally {
-  Pop-Location
-  Remove-Item Env:AMP_IGNORE_GUIDANCE_FILES, Env:AMP_SKIP_UPDATE_CHECK -ErrorAction SilentlyContinue
+  if ($pushed) { Pop-Location }
+  $OutputEncoding = $PrevOutputEncoding
+  foreach ($k in $PrevEnv.Keys) {
+    [Environment]::SetEnvironmentVariable($k, $PrevEnv[$k], "Process")
+  }
 }
 ```
 
@@ -129,22 +151,28 @@ try {
 | PPM 字段 | 原始字段来源 | 处理规则 |
 | --- | --- | --- |
 | `input` | `usage.input_tokens` | 官方多轮示例明确显示为 Anthropic 互斥口径（**不含**缓存读与缓存写），**直接取值，不要扣减** |
-| `cache_read` | `usage.cache_read_input_tokens` | 直接取值（缺省为 `0` 仅当 `cache_read_input_tokens` 显式为 `0`，缺失时按未知处理） |
-| `cache_write` | `usage.cache_creation.ephemeral_5m_input_tokens` / `usage.cache_creation_input_tokens` | **仅允许 5 分钟缓存写**；若检测到 `ephemeral_1h_input_tokens > 0`，必须置为 `null`；若无 `cache_creation` 细项但 `cache_creation_input_tokens > 0` 且确认仅用 5 分钟写则取值，否则置 `null` |
+| `cache_read` | `usage.cache_read_input_tokens` | 直接取值（显式 `0` 记 `0`，缺失时按未知记 `null`） |
+| `cache_write` | `usage.cache_creation.ephemeral_5m_input_tokens` / `usage.cache_creation_input_tokens` | **仅允许明确核实的 5 分钟缓存写**：若检测到 `ephemeral_1h_input_tokens > 0`，或正数 `cache_creation_input_tokens` 缺少 `cache_creation` 5 分钟明细（或与 `ephemeral_5m_input_tokens` 冲突），`parse_usage.py` 默认置为 `null` 并在 `notes` 保留原始写总量；显式 `0` 记 `0` |
 | `output` | `usage.output_tokens` | 直接取值（已含思考输出） |
 
 多轮累加与去重规则：
 
 1. 若末尾 `type == "result"` 事件携带了 `usage`（汇总口径），**只取该 `result.usage`**，不要再把前面 `assistant` 事件累加进去。
-2. 若末尾 `type == "result"` 未携带 `usage`（如官方多轮示例所示），则对每条 `type == "assistant"` 的 `message.usage` 按轮次累加（若存在重复 `message.id` 则以最后一条为准去重）。
+2. 若末尾 `type == "result"` 未携带 `usage`（如官方多轮示例所示），则对每条 `type == "assistant"` 按 `message.id` 先去重再累加 `message.usage`（若任一条 `assistant` 缺失 `message.usage`，缺失项记 `null` 并提示）。
 
 ### 使用 `parse_usage.py` 解析示例
 
+Linux / macOS（bash）：
+
 ```bash
-python3 skills/ppm-submit/scripts/parse_usage.py --harness amp-cli /tmp/ppm-amp-raw.jsonl
+python3 skills/ppm-submit/scripts/parse_usage.py --harness amp-cli "$RAW_LOG"
 ```
 
-Windows PowerShell 可将 `python3` 替换为 `python`。
+Windows（PowerShell）：
+
+```powershell
+python skills/ppm-submit/scripts/parse_usage.py --harness amp-cli $RawLog
+```
 
 ## 官方文档与注意事项
 
@@ -154,6 +182,6 @@ Windows PowerShell 可将 `python3` 替换为 `python`。
 - 设置项参考：[CLI Configuration](https://ampcode.com/docs/cli/settings)
 - 模型与思考档：[Model Selector](https://ampcode.com/docs/model-selector)
 - 忽略 `AGENTS.md`：[AGENTS.md](https://ampcode.com/docs/customize/agents-md)
-- **务必禁用 `painter` 与 `Task`**：Amp 默认工具集可能含 `painter`（外部生图模型）与 `Task`（可能调用不同模型或后台子代理），在 `<clean-settings.json>` 中禁用 `["Task", "painter"]` 可避免触碰公平红线。
+- **务必禁用 `painter` 与 `Task`**：Amp 默认工具集可能含 `painter`（外部生图模型）与 `Task`（可能调用不同模型或后台子代理），在临时设置文件中禁用 `["Task", "painter"]` 可避免触碰公平红线。
 - **诚实标注 `setup`**：运行前请检查 `~/.config/amp/skills/`、`~/.config/amp/plugins/` 以及网页端 Settings 中的个人/团队 Global `AGENTS.md` 与 Global Plugins；如有任何未关闭的全局指令、插件或企业 Managed Settings，请如实填 `"setup": "custom"`。
 - **单次会话不要切模型**：Amp 支持线程中途切换模型，但 PPM 要求单次挑战全程固定同一底层模型。

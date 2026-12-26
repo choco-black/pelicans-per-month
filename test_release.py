@@ -146,13 +146,14 @@ class ReleaseTests(unittest.TestCase):
         r = dict(group=['model', 'cli', 'low'], plan='<script>', ppm=120, usd=20,
                  per_usd=6, pph=40, n=5, authors=2, confidence='medium')
         entries = [
-            dict(batch(1)[0], sample='alice_20261226T091703Z', setup='clean'),
+            dict(batch(1)[0], author='alice', sample='alice_20261226T091703Z', setup='clean'),
             dict(batch(1)[0], author='bob', sample='bob_20261226T091704Z', setup='custom', reasons=['非纯净环境']),
         ]
         page = render(dict(ranked=[r], estimates=[]), entries, 'main')
         self.assertNotIn('<script>', page)
         self.assertIn('&lt;script&gt;', page)
         self.assertIn('120', page)
-        self.assertIn('纯净环境', page)
+        self.assertIn('cli · high · 纯净环境 · @alice', page)
+        self.assertIn('cli · high · 非纯净环境 · @bob', page)
         self.assertIn('仅展出 · 非纯净环境', page)
         self.assertIn('blob/main/submissions/', page)

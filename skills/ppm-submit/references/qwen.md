@@ -12,7 +12,7 @@
 
 ## 纯净沙箱启动命令
 
-先在仓库外部创建独立空沙箱目录 `<sandbox_dir>`（仅复制 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`，且上层目录无项目规则文件），切入该目录运行非交互会话，并将原始 JSON 输出保存到**沙箱目录之外**的日志路径。
+每次挑战在仓库外部创建唯一临时根目录 `$RUN_DIR`（`mktemp -d` / GUID），在其下拆分互不嵌套的 `sandbox/`（仅复制 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）与 `logs/` 目录，切入 `sandbox/` 运行非交互会话，并将原始 JSON 输出保存到 `logs/` 路径。
 
 关键隔离参数说明（均来自 `QwenLM/qwen-code` 官方源码与 Headless 文档）：
 
@@ -27,11 +27,13 @@
 ### Linux / macOS（bash）
 
 ```bash
-SANDBOX="/tmp/ppm-sandbox"
-RAW_LOG="/tmp/ppm-qwen-raw.json"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-qwen-XXXXXX")"
+SANDBOX="$RUN_DIR/sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+RAW_LOG="$RUN_DIR/logs/qwen-raw.json"
+mkdir -p "$SANDBOX" "$RUN_DIR/logs"
 
 (
-  cd "$SANDBOX"
+  cd "$SANDBOX" || exit 1
   qwen \
     --safe-mode \
     --approval-mode yolo \
@@ -48,11 +50,18 @@ RAW_LOG="/tmp/ppm-qwen-raw.json"
 ### Windows（PowerShell）
 
 ```powershell
-$Sandbox = Join-Path $env:TEMP "ppm-sandbox"
-$RawLog  = Join-Path $env:TEMP "ppm-qwen-raw.json"
+$RunDir  = Join-Path $env:TEMP ("ppm-qwen-" + [guid]::NewGuid().ToString("N"))
+$Sandbox = Join-Path $RunDir "sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+$LogDir  = Join-Path $RunDir "logs"
+$RawLog  = Join-Path $LogDir "qwen-raw.json"
+New-Item -ItemType Directory -Force -Path $Sandbox, $LogDir | Out-Null
 
-Push-Location $Sandbox
+$PrevOutputEncoding = $OutputEncoding
+$pushed = $false
 try {
+  $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+  Push-Location -LiteralPath $Sandbox -ErrorAction Stop
+  $pushed = $true
   Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt") |
     qwen `
       --safe-mode `
@@ -64,7 +73,8 @@ try {
       --output-format json `
     | Out-File -FilePath $RawLog -Encoding utf8
 } finally {
-  Pop-Location
+  if ($pushed) { Pop-Location }
+  $OutputEncoding = $PrevOutputEncoding
 }
 ```
 
@@ -125,8 +135,8 @@ try {
 | --- | --- | --- |
 | `input` | `sum(tokens.prompt) - sum(tokens.cached)` | `prompt`（及 `result.usage.input_tokens`）是完整输入总量，**必须扣除 `cached`**；若走 Anthropic 协议且存在未拆分的缓存写，`prompt` 同时折叠了缓存写，无法分离时填 `null` |
 | `cache_read` | `sum(tokens.cached)`（回退 `result.usage.cache_read_input_tokens`） | 直接取值；若使用 Qwen OAuth 等不返回缓存读计数的路线导致该字段缺失，未知项填 `null` |
-| `cache_write` | 协议相关 | Qwen / OpenAI / Gemini 等无独立付费缓存写渠道填 `0`；若经由 Anthropic 协议且有缓存写但 `stats.models` 未拆分 5 分钟写入量，填 `null` |
-| `output` | `sum(tokens.candidates) + sum(tokens.thoughts)` | **必须把 `thoughts` 计入输出**；若日志仅来自 `--output-format stream-json`（不含 `stats.models`）且模型开启了思考，单取 `result.usage.output_tokens` 会少算推理 Token，此时应对推理模型记 `null` 或改用 `--output-format json` |
+| `cache_write` | 协议相关 | Qwen / OpenAI / Gemini 等无独立付费缓存写渠道填 `0`；若经由 Anthropic 协议且有缓存写或缺少 5 分钟写明细，默认置 `null`（原始写总量记入 `notes`） |
+| `output` | `sum(tokens.candidates) + sum(tokens.thoughts)` | **必须把 `thoughts` 计入输出**；若日志仅来自 `--output-format stream-json`（无 `stats.models`，仅剩 `result.usage`），因无法证明 `thoughts == 0`，`parse_usage.py` 会将 `output` 置为 `null`（请务必使用 `--output-format json`） |
 
 去重与多模型说明：
 
@@ -135,11 +145,17 @@ try {
 
 ### 使用 `parse_usage.py` 解析示例
 
+Linux / macOS（bash）：
+
 ```bash
-python3 skills/ppm-submit/scripts/parse_usage.py --harness qwen-code /tmp/ppm-qwen-raw.json
+python3 skills/ppm-submit/scripts/parse_usage.py --harness qwen-code "$RAW_LOG"
 ```
 
-Windows PowerShell 可将 `python3` 替换为 `python`。
+Windows（PowerShell）：
+
+```powershell
+python skills/ppm-submit/scripts/parse_usage.py --harness qwen-code $RawLog
+```
 
 ## 官方文档与注意事项
 

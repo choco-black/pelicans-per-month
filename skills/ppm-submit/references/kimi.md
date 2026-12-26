@@ -14,11 +14,13 @@
 
 ## 纯净/非交互启动命令
 
-在仓库外部创建独立空沙箱目录 `<sandbox_dir>`（仅含 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`），另在**沙箱外部**准备：
-1. 一个空目录 `<empty_skills_dir>`（传给 `--skills-dir`，用于彻底替换自动发现的个人/项目/`~/.agents/skills/` 技能目录）；
-2. 一个独立的 `<kimi_home>` 目录作为 `KIMI_CODE_HOME`：
+每次挑战在仓库外部创建唯一临时根目录 `$RUN_DIR`（`mktemp -d` / GUID），在其下拆分互不嵌套的：
+1. `sandbox/`：仅含 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`；
+2. `empty-skills/`：空目录（传给 `--skills-dir`，用于彻底替换自动发现的个人/项目/`~/.agents/skills/` 技能目录）；
+3. `kimi-home/`：独立 `KIMI_CODE_HOME` 目录：
    - **订阅 / OAuth 登录**：先在独立目录执行一次 `KIMI_CODE_HOME="<kimi_home>" kimi login`（不安装任何插件、MCP 或 `AGENTS.md`）；
-   - **API Key 模式**：无需提前登录，直接通过 `KIMI_MODEL_NAME`、`KIMI_MODEL_API_KEY`（及可选 `KIMI_MODEL_BASE_URL`、`KIMI_MODEL_PROVIDER_TYPE`、`KIMI_MODEL_THINKING_EFFORT`）在内存中注入临时 Provider。
+   - **API Key 模式**：无需提前登录，直接通过 `KIMI_MODEL_NAME`、`KIMI_MODEL_API_KEY`（及可选 `KIMI_MODEL_BASE_URL`、`KIMI_MODEL_PROVIDER_TYPE`、`KIMI_MODEL_THINKING_EFFORT`）在内存中注入临时 Provider；
+4. `logs/`：保存 stdout JSONL。
 
 关键参数与环境变量说明（均来自 `MoonshotAI/kimi-code` 官方文档与 `apps/kimi-code/src/cli/options.ts` 源码）：
 
@@ -31,17 +33,18 @@
 ### Linux / macOS（bash）
 
 ```bash
-SANDBOX="/tmp/ppm-sandbox"
-KIMI_HOME="/tmp/ppm-kimi-home"
-EMPTY_SKILLS="/tmp/ppm-empty-skills"
-STDOUT_LOG="/tmp/ppm-kimi-stdout.jsonl"
-mkdir -p "$KIMI_HOME" "$EMPTY_SKILLS"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-kimi-XXXXXX")"
+SANDBOX="$RUN_DIR/sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+KIMI_HOME="$RUN_DIR/kimi-home"
+EMPTY_SKILLS="$RUN_DIR/empty-skills"
+STDOUT_LOG="$RUN_DIR/logs/kimi-stdout.jsonl"
+mkdir -p "$SANDBOX" "$KIMI_HOME" "$EMPTY_SKILLS" "$RUN_DIR/logs"
 
 # 若使用 OAuth 订阅，先一次性登录该纯净目录：
 # KIMI_CODE_HOME="$KIMI_HOME" kimi login
 
 (
-  cd "$SANDBOX"
+  cd "$SANDBOX" || exit 1
   KIMI_CODE_HOME="$KIMI_HOME" \
   KIMI_CODE_TOOLS_DISABLED="Agent,AgentSwarm,mcp__*" \
   KIMI_CODE_BUILTIN_PRODUCT_SKILLS=0 \
@@ -57,38 +60,62 @@ mkdir -p "$KIMI_HOME" "$EMPTY_SKILLS"
     > "$STDOUT_LOG"
 )
 
-# 从 stdout 末尾读取 session_id，定位精确用量所在的 wire.jsonl
-SID=$(python3 -c 'import json,sys
+# 严格校验 session_id 非空且仅匹配唯一 sessions/<workspaceId>/<sessionId>/agents/main/wire.jsonl
+SID="$(python3 -c 'import json,sys
+sid = ""
 for line in open(sys.argv[1], encoding="utf-8"):
     obj = json.loads(line)
-    if obj.get("type") == "session.resume_hint":
-        print(obj["session_id"])
-' "$STDOUT_LOG")
-WIRE_LOG=$(find "$KIMI_HOME/sessions" -path "*/$SID/agents/main/wire.jsonl" | head -n 1)
+    if obj.get("type") == "session.resume_hint" and obj.get("session_id"):
+        sid = str(obj["session_id"]).strip()
+if not sid:
+    raise SystemExit("Missing session_id in session.resume_hint")
+print(sid)
+' "$STDOUT_LOG")" || exit 1
+
+WIRE_LOG="$(python3 -c 'import pathlib,sys
+root, sid = pathlib.Path(sys.argv[1]) / "sessions", sys.argv[2]
+matches = [p for p in root.glob(f"*/{sid}/agents/main/wire.jsonl") if p.is_file()]
+if len(matches) != 1:
+    raise SystemExit(f"Expected exactly 1 wire.jsonl for {sid}, found {len(matches)}")
+print(matches[0])
+' "$KIMI_HOME" "$SID")" || exit 1
 echo "Wire log: $WIRE_LOG"
 ```
 
 ### Windows（PowerShell）
 
 ```powershell
-$Sandbox     = Join-Path $env:TEMP "ppm-sandbox"
-$KimiHome    = Join-Path $env:TEMP "ppm-kimi-home"
-$EmptySkills = Join-Path $env:TEMP "ppm-empty-skills"
-$StdoutLog   = Join-Path $env:TEMP "ppm-kimi-stdout.jsonl"
-New-Item -ItemType Directory -Force -Path $KimiHome, $EmptySkills | Out-Null
+$RunDir      = Join-Path $env:TEMP ("ppm-kimi-" + [guid]::NewGuid().ToString("N"))
+$Sandbox     = Join-Path $RunDir "sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+$KimiHome    = Join-Path $RunDir "kimi-home"
+$EmptySkills = Join-Path $RunDir "empty-skills"
+$LogDir      = Join-Path $RunDir "logs"
+$StdoutLog   = Join-Path $LogDir "kimi-stdout.jsonl"
+New-Item -ItemType Directory -Force -Path $Sandbox, $KimiHome, $EmptySkills, $LogDir | Out-Null
 
 # 若使用 OAuth 订阅，先一次性登录该纯净目录：
 # $env:KIMI_CODE_HOME = $KimiHome; kimi login
 
-$env:KIMI_CODE_HOME = $KimiHome
-$env:KIMI_CODE_TOOLS_DISABLED = "Agent,AgentSwarm,mcp__*"
-$env:KIMI_CODE_BUILTIN_PRODUCT_SKILLS = "0"
-$env:KIMI_DISABLE_TELEMETRY = "1"
-$env:KIMI_CODE_NO_AUTO_UPDATE = "1"
-$env:KIMI_CODE_TRUST_WORKSPACE = "1"
-$env:KIMI_MODEL_THINKING_EFFORT = "high"
-Push-Location $Sandbox
+$Overrides = @{
+  KIMI_CODE_HOME                   = $KimiHome
+  KIMI_CODE_TOOLS_DISABLED         = "Agent,AgentSwarm,mcp__*"
+  KIMI_CODE_BUILTIN_PRODUCT_SKILLS = "0"
+  KIMI_DISABLE_TELEMETRY           = "1"
+  KIMI_CODE_NO_AUTO_UPDATE         = "1"
+  KIMI_CODE_TRUST_WORKSPACE        = "1"
+  KIMI_MODEL_THINKING_EFFORT       = "high"
+}
+$PrevEnv = @{}
+foreach ($k in $Overrides.Keys) {
+  $PrevEnv[$k] = [Environment]::GetEnvironmentVariable($k, "Process")
+}
+$pushed = $false
 try {
+  foreach ($k in $Overrides.Keys) {
+    [Environment]::SetEnvironmentVariable($k, $Overrides[$k], "Process")
+  }
+  Push-Location -LiteralPath $Sandbox -ErrorAction Stop
+  $pushed = $true
   kimi -p `
     --file (Join-Path $Sandbox "prompt.txt") `
     --model kimi-code/k3 `
@@ -96,13 +123,21 @@ try {
     --output-format stream-json `
     | Out-File -FilePath $StdoutLog -Encoding utf8
 } finally {
-  Pop-Location
-  Remove-Item Env:KIMI_CODE_HOME, Env:KIMI_CODE_TOOLS_DISABLED, Env:KIMI_CODE_BUILTIN_PRODUCT_SKILLS, Env:KIMI_DISABLE_TELEMETRY, Env:KIMI_CODE_NO_AUTO_UPDATE, Env:KIMI_CODE_TRUST_WORKSPACE, Env:KIMI_MODEL_THINKING_EFFORT -ErrorAction SilentlyContinue
+  if ($pushed) { Pop-Location }
+  foreach ($k in $PrevEnv.Keys) {
+    [Environment]::SetEnvironmentVariable($k, $PrevEnv[$k], "Process")
+  }
 }
 
-# 定位会话 wire.jsonl
-$Sid = (Get-Content $StdoutLog | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.type -eq "session.resume_hint" } | Select-Object -Last 1).session_id
-$WireLog = (Get-ChildItem -Path (Join-Path $KimiHome "sessions") -Recurse -Filter "wire.jsonl" | Where-Object { $_.FullName -like "*$Sid*agents*main*wire.jsonl" } | Select-Object -First 1).FullName
+# 严格校验 $Sid 非空且精确匹配唯一 sessions/<workspaceId>/<sessionId>/agents/main/wire.jsonl
+$Sid = (Get-Content -LiteralPath $StdoutLog -Encoding utf8 | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.type -eq "session.resume_hint" -and $_.session_id } | Select-Object -Last 1).session_id
+if ([string]::IsNullOrWhiteSpace($Sid)) { throw "Missing session_id in session.resume_hint" }
+$WireMatches = @(Get-ChildItem -Path (Join-Path $KimiHome "sessions") -Directory | ForEach-Object {
+  $candidate = Join-Path $_.FullName (Join-Path $Sid "agents\main\wire.jsonl")
+  if (Test-Path -LiteralPath $candidate -PathType Leaf) { $candidate }
+})
+if ($WireMatches.Count -ne 1) { throw "Expected exactly 1 wire.jsonl for $Sid, found $($WireMatches.Count)" }
+$WireLog = $WireMatches[0]
 Write-Output "Wire log: $WireLog"
 ```
 
@@ -141,7 +176,7 @@ Write-Output "Wire log: $WireLog"
 | --- | --- | --- |
 | `input` | `sum(usage.inputOther)` | 已排除缓存读与缓存写，**直接累加，不要扣减** |
 | `cache_read` | `sum(usage.inputCacheRead)` | 仅当每条记录均上报了 `inputCacheRead`（且 `cacheReported !== false`）时累加；若任一轮缺失 `inputCacheRead`，记 `null` |
-| `cache_write` | `sum(usage.inputCacheCreation)` | Kimi / OpenAI 等无单独付费写渠道通常为 `0`；若通过 Anthropic 协议调用且无法确认全为 5 分钟缓存写，记 `null` |
+| `cache_write` | `sum(usage.inputCacheCreation)` | 显式 `0` 记 `0`（Kimi / OpenAI 等无单独付费写渠道通常为 `0`）；因 `wire.jsonl` 未区分 5 分钟与 1 小时缓存写，**当 `sum(inputCacheCreation) > 0` 且缺乏明确 5 分钟写证明时，`parse_usage.py` 默认将 `cache_write` 置为 `null` 并在 `notes` 保留原始写总量** |
 | `output` | `sum(usage.output)` | 直接累加（含思考输出） |
 
 去重与过滤规则：
@@ -152,11 +187,17 @@ Write-Output "Wire log: $WireLog"
 
 ### 使用 `parse_usage.py` 解析示例
 
+Linux / macOS（bash）：
+
 ```bash
 python3 skills/ppm-submit/scripts/parse_usage.py --harness kimi-code "$WIRE_LOG"
 ```
 
-Windows PowerShell 可将 `python3` 替换为 `python`。
+Windows（PowerShell）：
+
+```powershell
+python skills/ppm-submit/scripts/parse_usage.py --harness kimi-code $WireLog
+```
 
 ## 官方文档与注意事项
 

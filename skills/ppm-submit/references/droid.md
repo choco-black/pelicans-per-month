@@ -6,13 +6,13 @@
 | --- | --- |
 | 建议 `harness` ID | `factory-droid` |
 | 版本查看命令 | `droid --version`（或 `droid -v`，取纯版本号写入 `metadata.json` 的 `version`） |
-| 纯净隔离等级 | **条件纯净 / 需人工确认**（`--settings` 为合并覆盖而非替换 `~/.factory/`，且 `--disable-builtin-skills` 仅关闭内置 skills、不关闭个人 `~/.factory/skills/`、~/.agents/skills/ 与已装插件；确认本机无个人定制与外挂后才标 `"clean"`，否则标 `"custom"` 进展览馆） |
+| 纯净隔离等级 | **条件纯净 / 需人工确认**（`--settings` 为合并覆盖而非替换 `~/.factory/`，且 `--disable-builtin-skills` 仅关闭内置 skills、不关闭个人 `~/.factory/skills/`、`~/.agents/skills/` 与已装插件；确认本机无个人定制与外挂后才标 `"clean"`，否则标 `"custom"` 进展览馆） |
 | 推荐原始输出 | `droid exec -o json`（单条最终 JSON，含完整 `usage` 对象）或 `-o stream-json` |
 | 凭据与登录态 | 支持 `droid` 本地交互登录及 `FACTORY_API_KEY` 环境变量（CI/脚本推荐）；BYOK 自定义模型使用 `custom:<id>` |
 
 ## 纯净/非交互启动命令
 
-在仓库外部创建独立空沙箱目录 `<sandbox_dir>`（仅含 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`，且上层目录无 `AGENTS.md` / `.factory/`），另在**沙箱外部**准备一份临时隔离配置 `<clean-settings.json>`（用于关闭 hooks、云同步与自定义输出风格）：
+每次挑战在仓库外部创建唯一临时根目录 `$RUN_DIR`（`mktemp -d` / GUID），在其下拆分互不嵌套的 `sandbox/`（仅含 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`，且上层目录无 `AGENTS.md` / `.factory/`）、`config/` 与 `logs/` 目录，在 `config/` 中写入临时隔离配置（关闭 hooks、云同步与自定义输出风格）：
 
 ```json
 {
@@ -25,21 +25,23 @@
 关键参数说明（均来自 `docs.factory.com` 官方 `droid exec` 与 CLI Reference 文档）：
 
 - `droid exec`：一次性非交互无头执行模式，任务结束后自动退出。
-- `-f` / `--file <path>`：直接从文件读取提示词（传入 `<sandbox_dir>/prompt.txt`）。
-- `--cwd <abs_path>`：指定绝对路径工作目录为 `<sandbox_dir>`。
+- `-f` / `--file <path>`：直接从文件读取提示词（传入 `<sandbox>/prompt.txt`）。
+- `--cwd <abs_path>`：指定绝对路径工作目录为 `<sandbox>`。
 - `--auto medium`：默认 `droid exec` 为只读模式；`medium` 档允许在沙箱内编辑文件与运行本地测试（`python3 acceptance.py pelican.html`）。请勿随意在非容器环境使用 `--skip-permissions-unsafe`。
 - `--disable-builtin-skills`：关闭 Factory 预置内置 skills（注意：不会关闭用户/插件 skills，需另行核查）。
 - `--settings <path>`：本次运行叠加合并的设置文件（优先级高于项目与用户设置，可确保 `hooks.hooksDisabled: true` 生效）。
-- `--only-tools <ids>`：可选强约束，先运行 `droid exec --auto medium --list-tools` 查看当前模型可用的内置工具名，再显式只放行基础读写与命令工具（不包含任何 `MCP:*` 或自定义子代理工具），从而彻底阻断已配置的用户 MCP server。
+- `--only-tools <ids>`：可选强约束，先运行 `droid exec --auto medium --list-tools` 查看当前模型可用的内置工具名，再显式只放行基础读写与命令工具（不包含任何 `MCP:*` 或自定义子代理工具），从而阻断已配置的用户 MCP server（但仍须同步核实个人 skills/插件/组织策略均为空）。
 - `--no-telemetry`、`--no-cloud-sync`（需 CLI 1.29.0+）：关闭本次遥测与云端会话同步。
-- `-o json`（或 `--output-format json`）：输出单行结构化 JSON 结果到标准输出，并重定向至沙箱外日志路径。
+- `-o json`（或 `--output-format json`）：输出单行结构化 JSON 结果到标准输出，并重定向至 `logs/` 路径。
 
 ### Linux / macOS（bash）
 
 ```bash
-SANDBOX="/tmp/ppm-sandbox"
-CLEAN_CFG="/tmp/ppm-droid-settings.json"
-RAW_LOG="/tmp/ppm-droid-raw.json"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-droid-XXXXXX")"
+SANDBOX="$RUN_DIR/sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+CLEAN_CFG="$RUN_DIR/config/droid-settings.json"
+RAW_LOG="$RUN_DIR/logs/droid-raw.json"
+mkdir -p "$SANDBOX" "$RUN_DIR/config" "$RUN_DIR/logs"
 
 cat > "$CLEAN_CFG" <<'EOF'
 {
@@ -66,9 +68,13 @@ droid exec \
 ### Windows（PowerShell）
 
 ```powershell
-$Sandbox  = Join-Path $env:TEMP "ppm-sandbox"
-$CleanCfg = Join-Path $env:TEMP "ppm-droid-settings.json"
-$RawLog   = Join-Path $env:TEMP "ppm-droid-raw.json"
+$RunDir   = Join-Path $env:TEMP ("ppm-droid-" + [guid]::NewGuid().ToString("N"))
+$Sandbox  = Join-Path $RunDir "sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+$CfgDir   = Join-Path $RunDir "config"
+$LogDir   = Join-Path $RunDir "logs"
+$CleanCfg = Join-Path $CfgDir "droid-settings.json"
+$RawLog   = Join-Path $LogDir "droid-raw.json"
+New-Item -ItemType Directory -Force -Path $Sandbox, $CfgDir, $LogDir | Out-Null
 
 @'
 {
@@ -127,21 +133,27 @@ droid exec `
 | --- | --- | --- |
 | `input` | `usage.input_tokens` | 官方示例与文档表明 `input_tokens` **不含**缓存读与缓存写，**直接取值，不要扣减** |
 | `cache_read` | `usage.cache_read_input_tokens` | 直接取值；缺失时记 `null` |
-| `cache_write` | `usage.cache_creation_input_tokens` | 仅独立计费的 **5 分钟缓存写**可直接填入；若底层为 Anthropic 1 小时缓存写或无法确认全部为 5 分钟写，**必须记 `null`**；非缓存写模型且该值为 `0` 时填 `0` |
+| `cache_write` | `usage.cache_creation.ephemeral_5m_input_tokens` / `usage.cache_creation_input_tokens` | **仅当存在明确 5 分钟缓存写明细且 `ephemeral_1h_input_tokens == 0`（且与总额一致）时保留正数**；显式 `0` 记 `0`；若仅有正数 `cache_creation_input_tokens` 而无 `cache_creation` TTL 拆分（无法证明全为 5 分钟写），`parse_usage.py` 默认将 `cache_write` 置为 `null` 并在 `notes` 保留原始写总量 |
 | `output` | `usage.output_tokens` | 直接取值（`factory_credits` 为 Factory 平台积分，切勿混入 Token 计数） |
 
 去重规则：
 
 1. 使用 `-o json` 时直接读取唯一的顶层 `usage`；使用 `-o stream-json` 时仅读取最后一条 `type == "completion"`（或 `type == "result"`）事件的 `usage`，避免重复累加。
-2. 如日志中出现 `usage.cache_creation.ephemeral_1h_input_tokens > 0`，`cache_write` 一律置为 `null`。
+2. 如日志中出现 `usage.cache_creation.ephemeral_1h_input_tokens > 0`，或正数 `cache_creation_input_tokens` 缺少 5 分钟 TTL 证明，`cache_write` 一律置为 `null`。
 
 ### 使用 `parse_usage.py` 解析示例
 
+Linux / macOS（bash）：
+
 ```bash
-python3 skills/ppm-submit/scripts/parse_usage.py --harness factory-droid /tmp/ppm-droid-raw.json
+python3 skills/ppm-submit/scripts/parse_usage.py --harness factory-droid "$RAW_LOG"
 ```
 
-Windows PowerShell 可将 `python3` 替换为 `python`。
+Windows（PowerShell）：
+
+```powershell
+python skills/ppm-submit/scripts/parse_usage.py --harness factory-droid $RawLog
+```
 
 ## 官方文档与注意事项
 

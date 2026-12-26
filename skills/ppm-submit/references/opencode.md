@@ -12,11 +12,11 @@
 
 ## 纯净沙箱启动命令
 
-OpenCode 会分别读取 `XDG_CONFIG_HOME/opencode`（全局 `opencode.json` / `config.json` / `AGENTS.md`）、`OPENCODE_CONFIG_DIR`、父目录项目配置、Claude Code 兼容路径（`~/.claude/CLAUDE.md` 与 skills）以及外部技能目录（`~/.agents/skills`）。
+为每次运行创建唯一的临时根目录（内含互相独立的 `sandbox/`、`config/`、`logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）。
 
-通过以下环境变量与 CLI 参数组合，可在**不修改 `XDG_DATA_HOME`**（完整保留 `auth.json` 凭据）的前提下实现完全纯净隔离：
+OpenCode 会分别读取 `XDG_CONFIG_HOME/opencode`（全局 `opencode.json` / `config.json` / `AGENTS.md`）、`OPENCODE_CONFIG_DIR`、父目录项目配置、Claude Code 兼容路径（`~/.claude/CLAUDE.md` 与 skills）以及外部技能目录（`~/.agents/skills`）。通过以下环境变量与 CLI 参数组合，可在**不修改 `XDG_DATA_HOME`**（完整保留 `auth.json` 凭据）的前提下实现完全纯净隔离：
 
-- `XDG_CONFIG_HOME=<empty_cfg_dir>` 与 `OPENCODE_CONFIG_DIR=<empty_cfg_dir>`：同时将全局配置与指令目录重定向到新建空目录（**注意**：只设 `OPENCODE_CONFIG_DIR` 不会跳过 `~/.config/opencode/opencode.json`，必须同时设 `XDG_CONFIG_HOME`！）。
+- `XDG_CONFIG_HOME=<empty_cfg_dir>` 与 `OPENCODE_CONFIG_DIR=<empty_cfg_dir>`：同时将全局配置与指令目录重定向到本次新建的空目录（**注意**：只设 `OPENCODE_CONFIG_DIR` 不会跳过 `~/.config/opencode/opencode.json`，必须同时设 `XDG_CONFIG_HOME`！）。
 - `OPENCODE_DISABLE_CLAUDE_CODE=1`：禁用 `~/.claude/CLAUDE.md`、`CLAUDE.md` 与 `~/.claude/skills` 自动读取。
 - `OPENCODE_DISABLE_EXTERNAL_SKILLS=1`：禁用 `~/.agents/skills` 等外部技能扫描。
 - `OPENCODE_DISABLE_DEFAULT_PLUGINS=1`：关闭默认内置外部插件。
@@ -30,10 +30,12 @@ OpenCode 会分别读取 `XDG_CONFIG_HOME/opencode`（全局 `opencode.json` / `
 ### Linux / macOS（bash）
 
 ```bash
-SANDBOX="/tmp/ppm-sandbox"
-EMPTY_CFG="/tmp/ppm-opencode-cfg"
-RAW_LOG="/tmp/ppm-opencode-raw.jsonl"
-mkdir -p "$EMPTY_CFG"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-run-XXXXXX")"
+SANDBOX="$RUN_DIR/sandbox"
+EMPTY_CFG="$RUN_DIR/config"
+RAW_LOG="$RUN_DIR/logs/opencode-raw.jsonl"
+mkdir -p "$SANDBOX" "$EMPTY_CFG" "$RUN_DIR/logs"
+# 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 "$SANDBOX"
 
 PROMPT_TEXT="$(cat "$SANDBOX/prompt.txt")"
 
@@ -58,10 +60,13 @@ OPENCODE_CONFIG_CONTENT='{"mcp":{},"instructions":[],"permission":{"task":"deny"
 ### Windows（PowerShell）
 
 ```powershell
-$Sandbox  = Join-Path $env:TEMP "ppm-sandbox"
-$EmptyCfg = Join-Path $env:TEMP "ppm-opencode-cfg"
-$RawLog   = Join-Path $env:TEMP "ppm-opencode-raw.jsonl"
-New-Item -ItemType Directory -Force -Path $EmptyCfg | Out-Null
+$RunDir   = Join-Path $env:TEMP ("ppm-run-" + [guid]::NewGuid().ToString("N"))
+$Sandbox  = Join-Path $RunDir "sandbox"
+$EmptyCfg = Join-Path $RunDir "config"
+$LogsDir  = Join-Path $RunDir "logs"
+$RawLog   = Join-Path $LogsDir "opencode-raw.jsonl"
+New-Item -ItemType Directory -Force -Path $Sandbox, $EmptyCfg, $LogsDir | Out-Null
+# 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 $Sandbox
 
 $PromptText = Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt")
 
@@ -76,12 +81,11 @@ $overrides = @{
   OPENCODE_CONFIG_CONTENT          = '{"mcp":{},"instructions":[],"permission":{"task":"deny"}}'
 }
 
-foreach ($k in $overrides.Keys) {
-  $envBackup[$k] = [Environment]::GetEnvironmentVariable($k, "Process")
-  [Environment]::SetEnvironmentVariable($k, $overrides[$k], "Process")
-}
-
 try {
+  foreach ($k in $overrides.Keys) {
+    $envBackup[$k] = [Environment]::GetEnvironmentVariable($k, "Process")
+    [Environment]::SetEnvironmentVariable($k, $overrides[$k], "Process")
+  }
   opencode run `
     --pure `
     --format json `
@@ -92,7 +96,7 @@ try {
     $PromptText `
     | Out-File -FilePath $RawLog -Encoding utf8
 } finally {
-  foreach ($k in $overrides.Keys) {
+  foreach ($k in $envBackup.Keys) {
     [Environment]::SetEnvironmentVariable($k, $envBackup[$k], "Process")
   }
 }
@@ -141,7 +145,7 @@ OpenCode 内部在生成 `part.tokens` 时已经跨 Provider 做了统一拆分�
 | --- | --- | --- |
 | `input` | `part.tokens.input` | **已经扣除了 `cache.read` 与 `cache.write`**，直接按步骤累加，**切勿再次扣减** |
 | `cache_read` | `part.tokens.cache.read` | 按步骤累加 |
-| `cache_write` | `part.tokens.cache.write` | 按步骤累加；非 Anthropic / 无独立写费后端通常为 `0`。**注意**：若底层 Anthropic 网关启用了 1 小时缓存写，因 OpenCode 未在 `part.tokens.cache` 中区分 5m 与 1h TTL，无法确认纯 5 分钟写时必须置为 `null` |
+| `cache_write` | `part.tokens.cache.write` | 若各步累计显式为 `0`（如 OpenAI / Gemini 后端）则保持 **`0`**；**一旦累计 `cache.write > 0`**，因 OpenCode 未在 `part.tokens.cache` 中区分 5m 与 1h TTL，缺少 5m 专属证明，`parse_usage.py` 默认置为 **`null`** 并在 `notes` 保留原始写量 |
 | `output` | `part.tokens.output + part.tokens.reasoning` | **`part.tokens.output` 不含推理 token**，**必须把 `part.tokens.reasoning` 加回 `output`** 后按步骤累加 |
 
 多步去重与 `export` 注意事项：
@@ -151,15 +155,22 @@ OpenCode 内部在生成 `part.tokens` 时已经跨 Provider 做了统一拆分�
 
 ### 使用 `parse_usage.py` 解析示例
 
+Linux / macOS（bash）：
+
 ```bash
-python3 skills/ppm-submit/scripts/parse_usage.py --harness opencode /tmp/ppm-opencode-raw.jsonl
+python3 skills/ppm-submit/scripts/parse_usage.py --harness opencode "$RAW_LOG"
 ```
 
-Windows PowerShell 可将 `python3` 替换为 `python`。
+Windows（PowerShell）：
+
+```powershell
+python skills/ppm-submit/scripts/parse_usage.py --harness opencode $RawLog
+```
 
 ## 注意事项与常见坑
 
 - **必须同时覆盖 `XDG_CONFIG_HOME` 与 `OPENCODE_CONFIG_DIR`**：OpenCode 全局配置读取器使用 `XDG_CONFIG_HOME/opencode`，仅设 `OPENCODE_CONFIG_DIR` 仍会合并读取 `~/.config/opencode/opencode.json` 中的个人 MCP 与配置；同时设两个变量并保持 `XDG_DATA_HOME` 不变，才能既彻底清空全局配置又保留 `auth.json` 登录态。
 - **不要误减 `cache.read` 或漏加 `reasoning`**：与 Codex / AGY 相反，OpenCode 的 `part.tokens.input` 已经排除缓存，而 `part.tokens.output` 已经排除 `reasoning`。
+- **Anthropic 正值 `cache_write` 默认记 `null`**：因 OpenCode 的 `part.tokens.cache.write` 合并报告写量且无 5m/1h TTL 细分字段，正值写量在 `parse_usage.py` 中会安全置为 `null`（并在 `notes` 保留原值），避免将 1h 缓存写误按 5m 费率换算。
 - **企业远端配置提醒**：若当前账号绑定了自动下发远端配置的组织（org config）或 well-known 远端配置且注入了自定义 MCP / 规则，请核查后如实标注 `setup: "custom"`。
 - **禁止切回默认非 JSON 输出**：`--format default` 仅输出人类可读文本，不包含每步 `tokens` 统计；务必保持 `--format json`。

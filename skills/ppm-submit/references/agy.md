@@ -12,7 +12,7 @@
 
 ## 纯净沙箱启动命令
 
-先在沙箱目录之外准备一份临时设置覆盖文件 `clean-agy-settings.json`（`--settings` 仅对本次会话生效，不会写回 `~/.gemini/antigravity-cli/settings.json`）：
+为每次运行创建唯一的临时根目录（内含互相独立的 `sandbox/`、`config/`、`logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）。先在 `config/` 目录准备临时设置覆盖文件 `agy-clean.json`（`--settings` 仅对本次会话生效，不会写回 `~/.gemini/antigravity-cli/settings.json`）：
 
 ```json
 {
@@ -32,16 +32,19 @@
 - `--disable-slash-commands`：在 `-p` 无头模式下禁止斜杠命令与技能自动展开。
 - `--no-server`：启动独立的内置 language server，不附着本机共享常驻 CLI server，避免串会话状态。
 - `--sandbox`：启用 OS 原生终端沙箱（Linux namespaces / macOS seatbelt / Windows 11 24H2+ AppContainer；如宿主机不支持则自动回退无效果）。
-- `--settings <clean-agy-settings.json>`：通过 `permissions.deny: ["mcp(*)"]` 利用 `Deny > Ask > Allow` 最高优先级封锁全部本地与远程 MCP 工具调用（即使使用 `--dangerously-skip-permissions`，`deny` 规则依然生效）。
+- `--settings <agy-clean.json>`：通过 `permissions.deny: ["mcp(*)"]` 利用 `Deny > Ask > Allow` 最高优先级封锁全部本地与远程 MCP 工具调用（即使使用 `--dangerously-skip-permissions`，`deny` 规则依然生效）。
 - `--dangerously-skip-permissions`：当宿主机未具备终端沙箱或需要全自动完成沙箱内读写与 `acceptance.py` 自测时可附加此参数；在空沙箱目录下同时保留 `permissions.deny: ["mcp(*)"]`。
 - `--output-format json`：输出结构化单条 JSON（含完整 `usage` 统计）。
 
 ### Linux / macOS（bash）
 
 ```bash
-SANDBOX="/tmp/ppm-sandbox"
-CLEAN_CFG="/tmp/ppm-agy-clean.json"
-RAW_LOG="/tmp/ppm-agy-raw.json"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-run-XXXXXX")"
+SANDBOX="$RUN_DIR/sandbox"
+CLEAN_CFG="$RUN_DIR/config/agy-clean.json"
+RAW_LOG="$RUN_DIR/logs/agy-raw.json"
+mkdir -p "$SANDBOX" "$RUN_DIR/config" "$RUN_DIR/logs"
+# 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 "$SANDBOX"
 
 cat > "$CLEAN_CFG" <<'EOF'
 {
@@ -58,7 +61,7 @@ EOF
 
 PROMPT_TEXT="$(cat "$SANDBOX/prompt.txt")"
 (
-  cd "$SANDBOX"
+  cd "$SANDBOX" || exit 1
   agy -p "$PROMPT_TEXT" \
     --disable-slash-commands \
     --no-server \
@@ -75,9 +78,14 @@ PROMPT_TEXT="$(cat "$SANDBOX/prompt.txt")"
 ### Windows（PowerShell）
 
 ```powershell
-$Sandbox  = Join-Path $env:TEMP "ppm-sandbox"
-$CleanCfg = Join-Path $env:TEMP "ppm-agy-clean.json"
-$RawLog   = Join-Path $env:TEMP "ppm-agy-raw.json"
+$RunDir   = Join-Path $env:TEMP ("ppm-run-" + [guid]::NewGuid().ToString("N"))
+$Sandbox  = Join-Path $RunDir "sandbox"
+$CfgDir   = Join-Path $RunDir "config"
+$LogsDir  = Join-Path $RunDir "logs"
+$CleanCfg = Join-Path $CfgDir "agy-clean.json"
+$RawLog   = Join-Path $LogsDir "agy-raw.json"
+New-Item -ItemType Directory -Force -Path $Sandbox, $CfgDir, $LogsDir | Out-Null
+# 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 $Sandbox
 
 @'
 {
@@ -93,8 +101,10 @@ $RawLog   = Join-Path $env:TEMP "ppm-agy-raw.json"
 '@ | Set-Content -Path $CleanCfg -Encoding utf8
 
 $PromptText = Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt")
-Push-Location $Sandbox
+$pushed = $false
 try {
+  Push-Location -LiteralPath $Sandbox -ErrorAction Stop
+  $pushed = $true
   agy -p $PromptText `
     --disable-slash-commands `
     --no-server `
@@ -106,7 +116,7 @@ try {
     --output-format json `
     | Out-File -FilePath $RawLog -Encoding utf8
 } finally {
-  Pop-Location
+  if ($pushed) { Pop-Location }
 }
 ```
 
@@ -144,23 +154,31 @@ try {
 
 | PPM 字段 | 原始字段来源 | 处理规则 |
 | --- | --- | --- |
-| `input` | `usage.input_tokens - usage.cache_read_tokens` | `input_tokens` **已包含** `cache_read_tokens`，**必须扣减**：`max(0, input_tokens - cache_read_tokens)` |
+| `input` | `usage.input_tokens - usage.cache_read_tokens` | `input_tokens` **已包含** `cache_read_tokens`，**必须扣减**：`max(0, input_tokens - cache_read_tokens)`；若调用的是 Anthropic 模型且日志缺失 `cache_write_tokens`，因无法从 `input_tokens` 中拆分缓存写，**`input` 与 `cache_write` 均须置为 `null`** |
 | `cache_read` | `usage.cache_read_tokens` | 直接取值 |
-| `cache_write` | 无该字段 | Gemini 模型无独立缓存写费，填 **`0`**；若通过 `agy` 调用了带独立缓存写计费的第三方模型（如 Anthropic 模型），因输出未披露写量必须填 **`null`** |
+| `cache_write` | 无该字段 | Gemini 模型无独立缓存写费，传入 `--model <gemini-model>` 时填 **`0`**；若通过 `agy` 调用了带独立缓存写计费的 Anthropic 模型（或未传 `--model` 无法确认后端），因输出未披露写量必须填 **`null`** |
 | `output` | `usage.output_tokens` | `output_tokens` **已包含** `thinking_tokens`，**直接取 `output_tokens`，切勿再加 `thinking_tokens`** |
 
 去重规则：
 
-- 解析 `stream-json` 时，**只取末条 `event == "result"` 的 `result.usage`**；切勿把前面 `step_update` 里的分步 `usage` 与 `result.usage` 叠加。
+- 解析 `stream-json` 时，**只取末条 `event == "result"` 的 `result.usage`**；切勿把前面 `step_update` 里的分步 `usage` 与 `result.usage` 叠加（若流中缺少 `event == "result"`，解析器会直接报错而不会回退到不完整的 `step_update`）。
 - 若运行未正常完成（`status != "SUCCESS"`），需结合 `error` 字段排查原因。
 
 ### 使用 `parse_usage.py` 解析示例
 
+由于 `agy --output-format json` 的顶层 JSON 不包含实际模型名，调用 `parse_usage.py` 时请**务必传入 `--model <id>`**（例如 `--model gemini-4-neon`），以便准确判断 `cache_write` 口径（Gemini 为 `0`，Anthropic 缺缓存写明细时 `cache_write` 与未拆分 `input` 均为 `null`）。
+
+Linux / macOS（bash）：
+
 ```bash
-python3 skills/ppm-submit/scripts/parse_usage.py --harness agy-cli /tmp/ppm-agy-raw.json
+python3 skills/ppm-submit/scripts/parse_usage.py --harness agy-cli --model gemini-4-neon "$RAW_LOG"
 ```
 
-Windows PowerShell 可将 `python3` 替换为 `python`。
+Windows（PowerShell）：
+
+```powershell
+python skills/ppm-submit/scripts/parse_usage.py --harness agy-cli --model gemini-4-neon $RawLog
+```
 
 ## 注意事项与常见坑
 

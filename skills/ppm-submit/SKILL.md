@@ -25,13 +25,13 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
 | 底层 CLI | 建议 `harness` ID | 纯净隔离分级 | 推荐原始日志 | `parse_usage.py` | 配方文件 |
 | --- | --- | --- | --- | --- | --- |
 | Claude Code | `claude-code` | 原生 `clean`（`--safe-mode` 保留登录态；勿用 `--bare`） | `--output-format json` / `stream-json` | 支持 | [claude.md](references/claude.md) |
-| Codex CLI | `codex-cli` | `clean`（需核查全局 skills 目录无本题相关技能） | `codex exec --json` | 支持 | [codex.md](references/codex.md) |
+| Codex CLI | `codex-cli` | 条件 `clean`（须确认 `$CODEX_HOME/skills` 与 `~/.agents/skills` 无任何个人自定义技能，否则 `custom`） | `codex exec --json` | 支持 | [codex.md](references/codex.md) |
 | Gemini CLI | `gemini-cli` | `clean`（`GEMINI_CLI_SYSTEM_SETTINGS_PATH` + `-e none`） | **`-o json`**（勿用 `stream-json`） | 支持 | [gemini.md](references/gemini.md) |
 | Antigravity CLI | `agy-cli` | 条件 `clean`（需核查 `~/.gemini/config/` 无生效自定义规则/插件/Hooks，否则 `custom`） | `--output-format json` / `stream-json` | 支持 | [agy.md](references/agy.md) |
 | OpenCode | `opencode` | 原生 `clean`（同时覆盖 `XDG_CONFIG_HOME` 与 `OPENCODE_CONFIG_DIR`） | `opencode run --format json` / `export` | 支持 | [opencode.md](references/opencode.md) |
 | Devin CLI | `devin-cli` | 条件 `clean`（需核查原生全局 rules/skills 为空；Windows 原生无 `--sandbox`） | `--export <file.json>` (ATIF-v1.7) | 支持 | [devin.md](references/devin.md) |
 | Qwen Code | `qwen-code` | 原生 `clean`（`--safe-mode` 保留登录态） | `--output-format json`（`stats.models`） | 支持 | [qwen.md](references/qwen.md) |
-| Factory Droid CLI | `factory-droid` | 条件 `clean`（需核查 `~/.factory/` 与 `~/.agents/skills/` 或 `--only-tools`，否则 `custom`） | `droid exec -o json` / `stream-json` | 支持 | [droid.md](references/droid.md) |
+| Factory Droid CLI | `factory-droid` | 条件 `clean`（须确认 `~/.factory/`、`~/.agents/skills/` 无个人自定义技能/插件且无组织托管规则/hooks，并配合 `--only-tools` 或清空 MCP；否则 `custom`） | `droid exec -o json` / `stream-json` | 支持 | [droid.md](references/droid.md) |
 | Amp CLI | `amp-cli` | 条件 `clean`（需核查 `~/.config/amp/{skills,plugins}` 与网页端 Global 配置为空，否则 `custom`） | `amp -x --stream-json` | 支持 | [amp.md](references/amp.md) |
 | GitHub Copilot CLI | `copilot-cli` | 条件 `clean`（独立 `COPILOT_HOME` + `ignoredSkillsLocations`，复用 `~/.copilot` 标 `custom`） | `--output-format=json` / `events.jsonl` | 支持 | [copilot.md](references/copilot.md) |
 | Goose CLI | `goose-cli` | 原生 `clean`（绝对路径 `GOOSE_PATH_ROOT` + `--with-builtin developer`） | `goose run --output-format json` / `stream-json` | 支持 | [goose.md](references/goose.md) |
@@ -47,23 +47,22 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
 
 ### 第 1 步：准备与隔离
 
-1. **检查基础工具**：
+1. **检查基础工具与区分试跑/投稿**：
    - `python3 --version`（需 Python 3.11+）
    - `git --version`
-   - `gh auth status`（若仅本地试跑可跳过 GitHub 登录检查）
-   - 获取本人 GitHub 登录名并转小写：`gh api user --jq .login`
-2. **拉取仓库到临时目录 A（`repo_dir`）**：
+   - **正式提 PR**：检查 `gh auth status`，并用 `gh api user --jq .login` 获取本人 GitHub 登录名（转小写）。
+   - **仅本地试跑**：可跳过 `gh auth status`，临时使用合规的小写占位登录名（例如 `localtest`）命名目录以便运行 `python3 ppm.py`；若后续决定正式提交 PR，**必须**将投稿目录重命名为真实小写 GitHub 登录名 `<login>_<UTC>` 并重新执行第 5 步复测。
+2. **拉取仓库到独立目录 A（`repo_dir`）**：
    ```sh
    git clone --branch submissions https://github.com/klarkxy/pelicans-per-month.git <repo_dir>
    ```
    先阅读 `<repo_dir>/SPEC.md` 与 `<repo_dir>/CONTRIBUTING.md`。
-3. **创建独立空沙箱目录 B（`sandbox_dir`）**：
-   - `sandbox_dir` **必须与 `repo_dir` 互不嵌套**，且位于任何 Git 仓库、项目规则目录（如含 `AGENTS.md`/`CLAUDE.md`/`.cursor/` 的上层目录）之外（例如系统临时目录下的全新空目录）。
-   - **仅复制以下 4 个文件**到 `sandbox_dir`：
-     - `prompt.txt`
-     - `TASK.md`
-     - `acceptance.py`
-     - `ppm.py`
+3. **为本次运行创建唯一临时根目录与三套互不嵌套的子目录**：
+   - 在任何 Git 仓库和用户规则目录（如含 `AGENTS.md`/`CLAUDE.md`/`.cursor/` 的上层目录）之外，每次运行创建**独立且唯一**的临时根目录（Linux/macOS 用 `mktemp -d`，Windows PowerShell 用 `Join-Path $env:TEMP ("ppm-" + [guid]::NewGuid().ToString("N"))`），避免并发或重试时配置与日志互相覆盖。
+   - 在该临时根目录下划分三个互不嵌套的子目录：
+     - `sandbox/`（`sandbox_dir`）：**仅复制以下 4 个文件**——`prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`；
+     - `config/`（`config_dir`）：存放本次纯净启动生成的临时隔离配置文件或空配置目录；
+     - `logs/`（`log_dir`）：保存底层 CLI 的原始 stdout JSON/JSONL 或导出文件。
    - **严禁向干活的底层 CLI 透露 `repo_dir` 路径或既有 `submissions/` 内容！**
 4. **确认运行参数**：
    - 确认目标底层 CLI 及其版本（通过配方中的版本命令获取，写入 `metadata.json` 的 `version`）。
@@ -88,18 +87,22 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
 2. **在 `sandbox_dir` 启动单一独立非交互会话**：
    - 以配方中的纯净命令在 `sandbox_dir` 内拉起底层 CLI，直接交付 `prompt.txt` 原文（告知 `TASK.md`、`acceptance.py`、`ppm.py` 均在当前目录，最终成品保存为当前目录下的 `pelican.html`）。
    - **全程保持单一会话**：允许模型自主读题、写临时脚本、运行 `python3 acceptance.py pelican.html`、用客户端自带能力自检并多次返工；禁止跑多次独立尝试后只挑最省的一次交卷，禁止人工或表层 Agent 插手修改 `pelican.html`。
-   - **严格守住两条红线**：禁止通过 MCP 或子 Agent 调用其他外部 LLM/VLM/生图模型代打；禁止预置针对本题的专用外挂。
-   - **原始日志存沙箱外**：将完整 stdout（JSON/JSONL）或 CLI 导出文件重定向/写入到 **`sandbox_dir` 之外**的临时日志路径（如 `<log_dir>/raw.log`），既保留完整用量依据，又不污染沙箱。
+   - **严格守住两条红线**：禁止通过 MCP 或子 Agent 调用其他外部 LLM/VLM/生图模型代打；禁止预置针对本题的专用外挂。即便是标记 `"setup": "custom"`、仍保留部分日常工具或插件的运行，也须在会话说明中明确约束底层 CLI 不得调用任何外部 LLM/VLM/生图代理工具。
+   - **原始日志存 `logs/` 目录**：将完整 stdout（JSON/JSONL）或 CLI 导出文件重定向/写入到 **`sandbox/` 之外**的 `<log_dir>/raw.log`，既保留完整用量依据，又不污染沙箱。
 3. **立即停表计算 `duration_ms`**：
    - 当底层 CLI 会话结束（交付最终 `pelican.html` 并完成最后一轮自测）后，立即读取单调时钟，换算为正整数毫秒 `duration_ms`。
    - 计入全程读题、排队、推理、工具往返、视觉自查与返工；**严禁**把前期安装/克隆或后续解析、复测、打包和提 PR 的耗时计入 `duration_ms`。
 
-### 第 4 步：自动解析 Usage 与编写 `metadata.json`
+### 第 4 步：核查公平红线、自动解析 Usage 与编写 `metadata.json`
 
-1. **调用内置解析脚本归一化四栏 Token**：
+1. **先核查两条公平红线（一票否决）**：
+   - 复核原始会话日志，确认全程无外部 LLM/VLM/生图模型代打、无本题专用外挂/模板、无偷看既有投稿、无篡改测试、也未挑拣多次独立尝试中的最优结果。
+   - **一旦触碰任一红线，必须立即中止并作废本次运行，绝不允许改标 `"setup": "custom"` 蒙混投稿！**
+2. **调用内置解析脚本归一化四栏 Token**：
    ```sh
    python3 <repo_dir>/skills/ppm-submit/scripts/parse_usage.py --harness <id> <raw_log>
    ```
+   - 当原始日志本身不包含模型名时（例如 `agy-cli`、`goose-cli`、部分 `codex-cli` 输出），请追加 `--model <模型ID>`（如 `--model gemini-4-neon`），以便脚本按对应提供方准确判定 `cache_write` 口径。
    - 可用 `--list` 查看脚本支持的全部 `--harness` 名称与别名；也支持传入 `-` 从标准输入读取日志。
    - 脚本输出标准 JSON：
      ```json
@@ -110,10 +113,10 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
        "notes": ["..."]
      }
      ```
-2. **核对四栏与 `notes`**：
+3. **核对四栏与 `notes`**：
    - `input`、`cache_read`、`cache_write`（仅独立计费 5 分钟缓存写）、`output`（含推理/思考 Token）四栏严格互斥。
-   - **绝不把未知或缺失字段填成 `0`**；若日志缺失某项、存在无法分离的 Anthropic 1 小时缓存写、或该 CLI 仅输出文本汇总而无四栏明细，对应项必须填 `null`（作品照常进入展览馆）。
-3. **编写 `metadata.json`**：
+   - **绝不把未知或缺失字段填成 `0`**；除明确证实无 1h 写（例如显式 `ephemeral_1h_input_tokens == 0` 细分，或无头 `goose run` 固定 5m TTL）外，凡日志中未证明为纯 5 分钟 TTL 的正缓存写，`parse_usage.py` 均按 `SPEC.md` 保守原则将 `cache_write` 默认置为 `null` 并在 `notes` 中保留原始写量，避免 1h 缓存写混入 5m 统计（该作品照常进入展览馆）。
+4. **编写 `metadata.json`**：
    ```json
    {
      "spec": "v1",
@@ -127,7 +130,7 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
    }
    ```
    - `spec` 固定 `"v1"`。
-   - `setup` 仅在严格满足「独立空沙箱 + 官方纯净隔离 + 遵守两条红线」时填 `"clean"`，否则如实填 `"custom"`。
+   - `setup` 仅在遵守红线且严格满足「独立空沙箱 + 官方纯净隔离（无个人全局规则/自定义技能/第三方 MCP/插件）」时填 `"clean"`；遵守红线但未彻底隔离个人定制环境或使用 GUI 运行时，如实填 `"custom"`。
    - `model` 优先对齐上游 `Fei-Craft/real-api-pricing` `data/adopted.csv` 的 `served_model`；`model`、`harness`、`version`、`effort` 均须符合小写标识规范 `[a-z0-9][a-z0-9.+_-]{0,95}`。
 
 ### 第 5 步：使用原版验收器本地复测
@@ -141,9 +144,9 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
    python3 acceptance.py submissions/<login>_<UTC>/pelican.html
    python3 ppm.py
    ```
-   - `acceptance.py` 退出码为 `0` 表示 14 项全过；退出码为 `1`（0～13 项通过）时记录失败项，作品仍可进展览馆展出。
+   - `acceptance.py` 退出码为 `0` 表示 14 项全过；**仅当输出了完整的 14 项检查结果时**，退出码 `1` 才表示部分运动/几何项未通过（0～13/14，作品仍可进展览馆展出）；若 `acceptance.py` 因文件缺失、XML 语法错误或安全白名单违规而以退出码 `1` 报错，属于格式/安全不合格（`ppm.py` 也会拒收），必须停止或修复。
    - `python3 ppm.py` **必须退出码 0 通过**！若报 XML 安全白名单、体积、结构、`metadata.json` 格式或重复 HTML 错误，立即停止，严禁绕过检查。
-3. 若用户要求「仅本地试跑，不推送」，到此步即可停止并输出完整报告。
+3. 若用户要求「仅本地试跑，不推送」，到此步即可停止并输出完整报告（后续如需转正提 PR，请将临时占位目录重命名为真实 GitHub 登录名并重新运行本步检查）。
 
 ### 第 6 步：打包与提 PR
 

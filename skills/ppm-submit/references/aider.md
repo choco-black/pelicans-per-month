@@ -12,33 +12,37 @@
 
 ## 纯净/非交互启动命令
 
-在仓库外部创建独立空沙箱目录 `<sandbox_dir>`（仅含 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`），在**沙箱外部**创建一个空白配置文件 `<empty.yml>`，避免读取 `~/.aider.conf.yml`。同时在沙箱内预先创建空的 `pelican.html` 供 Aider 编辑，或按需启用 `--auto-test --test-cmd "python3 acceptance.py pelican.html"` 让 Aider 在单次运行内自主校验并返工。
+每次挑战在仓库外部创建唯一临时根目录 `$RUN_DIR`（`mktemp -d` / GUID），在其下拆分互不嵌套的 `sandbox/`（仅含 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）、`config/`（放空白 YAML 配置文件，避免读取 `~/.aider.conf.yml`）与 `logs/` 目录。同时在 `sandbox/` 内预先创建空的 `pelican.html` 供 Aider 编辑，并显式将 `--weak-model` 固定为与 `--model` 相同，防止长程 `--auto-test` 返工时触发历史摘要调用第二个辅助模型。
 
 关键参数说明（均来自 `Aider-AI/aider` 官方 `options.md`）：
 
 - `--config <empty.yml>`（简写 `-c`）：显式指定空配置文件，屏蔽主目录 `~/.aider.conf.yml`。
+- `--weak-model <MODEL>`：设为与 `--model` 完全相同，杜绝自动聊天摘要时偷偷混用弱模型。
 - `--message-file <path>`（简写 `-f`）：从文件读取单条提示词并非交互执行，处理完成后退出（关闭交互式聊天）。
 - `--yes-always`：自动确认全部提示，防止无头运行挂起。
 - `--no-git`、`--no-auto-commits`、`--no-dirty-commits`：禁止扫描外部 Git 仓库或自动提交。
 - `--no-restore-chat-history`、`--no-check-update`、`--no-show-release-notes`、`--analytics-disable`、`--disable-playwright`：禁用历史恢复、更新检查、遥测与浏览器安装提示。
-- `--no-pretty`、`--no-stream`：输出纯文本日志，便于保存到沙箱外日志文件。
+- `--no-pretty`、`--no-stream`：输出纯文本日志，便于保存到 `logs/` 路径。
 - `--read TASK.md --read acceptance.py --read ppm.py`：以只读上下文提供题面与验收脚本，`pelican.html` 作为可编辑目标文件。
 - `--auto-test --test-cmd "python3 acceptance.py pelican.html"`（可选）：允许 Aider 写入 `pelican.html` 后自动执行验收脚本并根据失败原因自主返工（Windows 将 `python3` 换为 `python`）。
 
 ### Linux / macOS（bash）
 
 ```bash
-SANDBOX="/tmp/ppm-sandbox"
-EMPTY_CFG="/tmp/ppm-aider-empty.yml"
-RAW_LOG="/tmp/ppm-aider-raw.log"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-aider-XXXXXX")"
+SANDBOX="$RUN_DIR/sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+EMPTY_CFG="$RUN_DIR/config/aider-empty.yml"
+RAW_LOG="$RUN_DIR/logs/aider-raw.log"
+mkdir -p "$SANDBOX" "$RUN_DIR/config" "$RUN_DIR/logs"
 : > "$EMPTY_CFG"
 touch "$SANDBOX/pelican.html"
 
 (
-  cd "$SANDBOX"
+  cd "$SANDBOX" || exit 1
   aider \
     --config "$EMPTY_CFG" \
     --model anthropic/claude-opus-5.5 \
+    --weak-model anthropic/claude-opus-5.5 \
     --reasoning-effort high \
     --yes-always \
     --no-git \
@@ -66,19 +70,26 @@ touch "$SANDBOX/pelican.html"
 ### Windows（PowerShell）
 
 ```powershell
-$Sandbox  = Join-Path $env:TEMP "ppm-sandbox"
-$EmptyCfg = Join-Path $env:TEMP "ppm-aider-empty.yml"
-$RawLog   = Join-Path $env:TEMP "ppm-aider-raw.log"
+$RunDir   = Join-Path $env:TEMP ("ppm-aider-" + [guid]::NewGuid().ToString("N"))
+$Sandbox  = Join-Path $RunDir "sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+$CfgDir   = Join-Path $RunDir "config"
+$LogDir   = Join-Path $RunDir "logs"
+$EmptyCfg = Join-Path $CfgDir "aider-empty.yml"
+$RawLog   = Join-Path $LogDir "aider-raw.log"
+New-Item -ItemType Directory -Force -Path $Sandbox, $CfgDir, $LogDir | Out-Null
 "" | Out-File -FilePath $EmptyCfg -Encoding utf8
-if (-not (Test-Path (Join-Path $Sandbox "pelican.html"))) {
+if (-not (Test-Path -LiteralPath (Join-Path $Sandbox "pelican.html"))) {
   "" | Out-File -FilePath (Join-Path $Sandbox "pelican.html") -Encoding utf8
 }
 
-Push-Location $Sandbox
+$pushed = $false
 try {
+  Push-Location -LiteralPath $Sandbox -ErrorAction Stop
+  $pushed = $true
   aider `
     --config $EmptyCfg `
     --model anthropic/claude-opus-5.5 `
+    --weak-model anthropic/claude-opus-5.5 `
     --reasoning-effort high `
     --yes-always `
     --no-git `
@@ -101,13 +112,13 @@ try {
     pelican.html `
     *> $RawLog
 } finally {
-  Pop-Location
+  if ($pushed) { Pop-Location }
 }
 ```
 
 ## 模型与思考档参数
 
-- **模型**：`--model <MODEL>`（例如 `openai/gpt-5.6-luna`、`anthropic/claude-opus-5.5`、`deepseek/deepseek-v4-pro`）。**切勿启用 `--architect` 搭配不同的 `--editor-model`**，且建议保持 `--weak-model` 与主模型一致或禁用自动摘要/提交，确保单次挑战只消耗单一模型。填写 `metadata.json` 的 `model` 时去掉提供方前缀并对齐上游 [Fei-Craft/real-api-pricing](https://github.com/Fei-Craft/real-api-pricing/blob/main/data/adopted.csv) 的 `served_model` 列。
+- **模型**：`--model <MODEL>`（例如 `openai/gpt-5.6-luna`、`anthropic/claude-opus-5.5`、`deepseek/deepseek-v4-pro`），并务必同时传 `--weak-model <同一 MODEL>`。**切勿启用 `--architect` 搭配不同的 `--editor-model`**，确保单次挑战只消耗单一模型。填写 `metadata.json` 的 `model` 时去掉提供方前缀并对齐上游 [Fei-Craft/real-api-pricing](https://github.com/Fei-Craft/real-api-pricing/blob/main/data/adopted.csv) 的 `served_model` 列。
 - **思考档**：`--reasoning-effort <LEVEL>`（如 `low`、`medium`、`high`）或 `--thinking-tokens <N>`（思考预算，传 `0` 关闭）。如实写入 `metadata.json` 的 `effort`，模型不支持或未指定时填 `default`。
 
 ## 原始 Usage 输出结构与 SPEC.md 四栏映射

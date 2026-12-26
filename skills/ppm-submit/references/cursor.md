@@ -14,7 +14,7 @@
 
 ## 纯净/非交互启动命令
 
-在仓库外部创建独立空沙箱目录 `<sandbox_dir>`（仅含 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`），并将原始 stdout 输出保存到**沙箱目录之外**的日志路径。
+每次挑战在仓库外部创建唯一临时根目录 `$RUN_DIR`（`mktemp -d` / GUID），在其下拆分互不嵌套的 `sandbox/`（仅含 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）、`config/`（作为隔离 `GROK_HOME`）与 `logs/` 目录，将原始 stdout 输出保存到 `logs/` 路径。
 
 关键参数与环境变量说明（均来自 `docs.grok.com/build` 官方 CLI Reference、Headless & Scripting 与 Settings Reference）：
 
@@ -30,10 +30,11 @@
 ### Linux / macOS（bash）
 
 ```bash
-SANDBOX="/tmp/ppm-sandbox"
-CLEAN_HOME="/tmp/ppm-grok-home"
-RAW_LOG="/tmp/ppm-cursor-raw.json"
-mkdir -p "$CLEAN_HOME"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-cursor-XXXXXX")"
+SANDBOX="$RUN_DIR/sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+CLEAN_HOME="$RUN_DIR/config"
+RAW_LOG="$RUN_DIR/logs/cursor-raw.json"
+mkdir -p "$SANDBOX" "$CLEAN_HOME" "$RUN_DIR/logs"
 
 PROMPT_TEXT="$(cat "$SANDBOX/prompt.txt")"
 
@@ -70,13 +71,15 @@ grok \
 ### Windows（PowerShell）
 
 ```powershell
-$Sandbox   = Join-Path $env:TEMP "ppm-sandbox"
-$CleanHome = Join-Path $env:TEMP "ppm-grok-home"
-$RawLog    = Join-Path $env:TEMP "ppm-cursor-raw.json"
-New-Item -ItemType Directory -Force -Path $CleanHome | Out-Null
+$RunDir    = Join-Path $env:TEMP ("ppm-cursor-" + [guid]::NewGuid().ToString("N"))
+$Sandbox   = Join-Path $RunDir "sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+$CleanHome = Join-Path $RunDir "config"
+$LogDir    = Join-Path $RunDir "logs"
+$RawLog    = Join-Path $LogDir "cursor-raw.json"
+New-Item -ItemType Directory -Force -Path $Sandbox, $CleanHome, $LogDir | Out-Null
 
 $PromptText = Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt")
-$EnvVars = @{
+$Overrides = @{
   GROK_HOME                  = $CleanHome
   GROK_DISABLE_AUTOUPDATER   = "1"
   GROK_CURSOR_SKILLS_ENABLED = "0"
@@ -90,8 +93,14 @@ $EnvVars = @{
   GROK_CLAUDE_MCPS_ENABLED   = "0"
   GROK_CLAUDE_HOOKS_ENABLED  = "0"
 }
-foreach ($k in $EnvVars.Keys) { Set-Item "Env:$k" $EnvVars[$k] }
+$PrevEnv = @{}
+foreach ($k in $Overrides.Keys) {
+  $PrevEnv[$k] = [Environment]::GetEnvironmentVariable($k, "Process")
+}
 try {
+  foreach ($k in $Overrides.Keys) {
+    [Environment]::SetEnvironmentVariable($k, $Overrides[$k], "Process")
+  }
   grok `
     --cwd $Sandbox `
     --no-auto-update `
@@ -106,7 +115,9 @@ try {
     -p $PromptText `
     | Out-File -FilePath $RawLog -Encoding utf8
 } finally {
-  foreach ($k in $EnvVars.Keys) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
+  foreach ($k in $PrevEnv.Keys) {
+    [Environment]::SetEnvironmentVariable($k, $PrevEnv[$k], "Process")
+  }
 }
 ```
 
@@ -121,7 +132,7 @@ try {
 
 - 官方 [Headless & Scripting](https://docs.grok.com/build/cli/headless-scripting) 文档确认了 `--output-format json` 与 `--output-format streaming-json`，但**未公布 CLI stdout JSON 的精确四栏 Token Usage Schema**（交互式 `/usage` 仅显示额度统计）。
 - 因此内置 `parse_usage.py` 暂不为该 CLI 预设猜测性的字段解析规则。
-- 运行结束后，请直接检查保存的 `$RAW_LOG` 原始 JSON：
+- 运行结束后，请直接检查保存的 `$RAW_LOG` / `$RawLog` 原始 JSON：
   1. 若当前版本的实际 JSON 输出中**明确包含**可核验的精确四栏 Token 计数（且能确认普通输入是否已含缓存读/写、输出是否含推理、无不可拆分的 1 小时缓存写），请按 `SPEC.md` 规则手工核算并在 PR 正文 `Usage` 行写明原始字段路径与换算方式。
   2. 若输出中**缺少 Token 明细**、仅有总计或无法拆分缓存读/写与普通输入，**必须将不可核实的栏位填 `null`**（切勿将未知项填 `0` 或按字符数估算）；作品仍可正常收录并在展览馆展示！
 

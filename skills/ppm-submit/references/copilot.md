@@ -12,7 +12,7 @@
 
 ## 纯净沙箱启动命令
 
-在仓库外部创建独立空沙箱目录 `<sandbox_dir>`（仅含 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`），再在**沙箱外部**准备一个干净的临时配置目录 `<clean_copilot_home>`，写入最小 `settings.json` 以排除跨工具全局技能目录 `~/.agents/skills`：
+每次挑战在仓库外部创建唯一临时根目录 `$RUN_DIR`（`mktemp -d` / GUID），在其下拆分互不嵌套的 `sandbox/`（仅含 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）、`config/`（作为隔离 `COPILOT_HOME`）与 `logs/` 目录，并在 `config/settings.json` 中排除跨工具全局技能目录 `~/.agents/skills`：
 
 ```json
 {
@@ -23,22 +23,23 @@
 关键参数与环境变量说明（均来自 `docs.github.com` 官方 Copilot CLI Command Reference 与 Programmatic Reference）：
 
 - `COPILOT_HOME=<clean_copilot_home>`：隔离用户配置目录（默认 `~/.copilot`），跳过个人 `mcp-config.json`、个人插件、个人技能与历史记忆；若本机使用系统凭据库或 `COPILOT_GITHUB_TOKEN`/`GH_TOKEN`，鉴权仍可正常工作（若无凭据库而把明文 token 存在 `~/.copilot/`，需改用环境变量鉴权或在该隔离目录重新 `copilot login`）。
-- `-C <sandbox_dir>`：启动前直接切换工作目录至独立沙箱。
+- `-C <sandbox>`：启动前直接切换工作目录至独立沙箱。
 - `-p <prompt>` / `--prompt=<prompt>`：非交互单次提示执行，完成后自动退出；配合 `--no-ask-user` 禁止中途向用户提问阻塞。
-- `--allow-all-tools`（搭配 `-C <sandbox_dir>` 且不传 `--allow-all-paths`）：自动放行沙箱内读写与本地命令执行，同时保持路径校验约束在沙箱内；附加 `--disallow-temp-dir` 禁止自动访问系统临时目录（若沙箱本身在系统临时目录下，则省略 `--disallow-temp-dir`）。
+- `--allow-all-tools`（搭配 `-C <sandbox>` 且不传 `--allow-all-paths`）：自动放行沙箱内读写与本地命令执行，同时保持路径校验约束在沙箱内；附加 `--disallow-temp-dir` 禁止自动访问系统临时目录（若沙箱本身位于系统临时目录下，则省略 `--disallow-temp-dir`）。
 - `--no-custom-instructions`：禁用 `AGENTS.md`、`CLAUDE.md`、`GEMINI.md`、`.github/copilot-instructions.md` 与 `.claude/rules/` 等全部自定义指令加载。
 - `--disable-builtin-mcps` 与 `--disable-mcp-server=computer-use`：禁用内置 GitHub/浏览器/WorkIQ MCP 与桌面控制 MCP。
 - `--excluded-tools=task,skill`：禁用子 Agent 委派（`task`）与自定义技能调用（`skill`）。
 - `--no-auto-update`、`--disable-client-telemetry`：禁止后台静默换版与客户端遥测。
-- `--output-format=json`：**切勿同时传 `-s` / `--silent`**（`-s` 会抑制统计与事件记录）；将完整 JSONL 重定向到沙箱外部日志文件。
+- `--output-format=json`：**切勿同时传 `-s` / `--silent`**（`-s` 会抑制统计与事件记录）；将完整 JSONL 重定向到 `logs/` 目录。
 
 ### Linux / macOS（bash）
 
 ```bash
-SANDBOX="/tmp/ppm-sandbox"
-CLEAN_HOME="/tmp/ppm-copilot-home"
-RAW_LOG="/tmp/ppm-copilot-raw.jsonl"
-mkdir -p "$CLEAN_HOME"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-copilot-XXXXXX")"
+SANDBOX="$RUN_DIR/sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+CLEAN_HOME="$RUN_DIR/config"
+RAW_LOG="$RUN_DIR/logs/copilot-raw.jsonl"
+mkdir -p "$SANDBOX" "$CLEAN_HOME" "$RUN_DIR/logs"
 
 cat > "$CLEAN_HOME/settings.json" <<'EOF'
 {
@@ -70,10 +71,12 @@ copilot \
 ### Windows（PowerShell）
 
 ```powershell
-$Sandbox   = Join-Path $env:TEMP "ppm-sandbox"
-$CleanHome = Join-Path $env:TEMP "ppm-copilot-home"
-$RawLog    = Join-Path $env:TEMP "ppm-copilot-raw.jsonl"
-New-Item -ItemType Directory -Force -Path $CleanHome | Out-Null
+$RunDir    = Join-Path $env:TEMP ("ppm-copilot-" + [guid]::NewGuid().ToString("N"))
+$Sandbox   = Join-Path $RunDir "sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+$CleanHome = Join-Path $RunDir "config"
+$LogDir    = Join-Path $RunDir "logs"
+$RawLog    = Join-Path $LogDir "copilot-raw.jsonl"
+New-Item -ItemType Directory -Force -Path $Sandbox, $CleanHome, $LogDir | Out-Null
 
 @'
 {
@@ -82,9 +85,18 @@ New-Item -ItemType Directory -Force -Path $CleanHome | Out-Null
 '@ | Out-File -FilePath (Join-Path $CleanHome "settings.json") -Encoding utf8
 
 $PromptText = Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt")
-$env:COPILOT_HOME = $CleanHome
-$env:COPILOT_AUTO_UPDATE = "false"
+$Overrides = @{
+  COPILOT_HOME        = $CleanHome
+  COPILOT_AUTO_UPDATE = "false"
+}
+$PrevEnv = @{}
+foreach ($k in $Overrides.Keys) {
+  $PrevEnv[$k] = [Environment]::GetEnvironmentVariable($k, "Process")
+}
 try {
+  foreach ($k in $Overrides.Keys) {
+    [Environment]::SetEnvironmentVariable($k, $Overrides[$k], "Process")
+  }
   copilot `
     -C $Sandbox `
     -p $PromptText `
@@ -101,7 +113,9 @@ try {
     --output-format=json `
     | Out-File -FilePath $RawLog -Encoding utf8
 } finally {
-  Remove-Item Env:COPILOT_HOME, Env:COPILOT_AUTO_UPDATE -ErrorAction SilentlyContinue
+  foreach ($k in $PrevEnv.Keys) {
+    [Environment]::SetEnvironmentVariable($k, $PrevEnv[$k], "Process")
+  }
 }
 ```
 
@@ -165,9 +179,9 @@ Copilot CLI 在 `--output-format=json`（以及会话持久化 `events.jsonl`）
 
 | PPM 字段 | 原始字段来源 | 处理规则 |
 | --- | --- | --- |
-| `input` | `inputTokens - cacheReadTokens - cacheWriteTokens` | **必须扣除缓存读与缓存写**；若任一调用缺失 `cacheReadTokens`（未上报）导致无法拆分普通输入，记 `null` |
+| `input` | `inputTokens - cacheReadTokens - cacheWriteTokens` | **必须扣除缓存读与缓存写**（即使下方 `cache_write` 因 TTL 未证置为 `null`，仍须用已知原始 `cacheWriteTokens` 扣除以保持 `input` 精确）；若任一调用缺失 `cacheReadTokens`（未上报）导致无法拆分普通输入，记 `null` |
 | `cache_read` | `cacheReadTokens` | 直接取值；缺省（未上报）时记 `null` |
-| `cache_write` | `cacheWriteTokens` | 直接取值（仅 5 分钟缓存写）；若确定存在不可拆分的 Anthropic 1 小时缓存写或缺失则记 `null` |
+| `cache_write` | `cacheWriteTokens` | 显式 `0` 记 `0`；因 Copilot 事件 Schema 不区分 5 分钟与 1 小时缓存写，**当 `cacheWriteTokens > 0` 且缺乏明确 5 分钟写证明时，`parse_usage.py` 默认将 `cache_write` 置为 `null` 并在 `notes` 保留原始写总量** |
 | `output` | `outputTokens` | **已包含 `reasoningTokens`**，直接取值，勿重复累加 |
 
 去重规则：
@@ -178,11 +192,17 @@ Copilot CLI 在 `--output-format=json`（以及会话持久化 `events.jsonl`）
 
 ### 使用 `parse_usage.py` 解析示例
 
+Linux / macOS（bash）：
+
 ```bash
-python3 skills/ppm-submit/scripts/parse_usage.py --harness copilot-cli /tmp/ppm-copilot-raw.jsonl
+python3 skills/ppm-submit/scripts/parse_usage.py --harness copilot-cli "$RAW_LOG"
 ```
 
-Windows PowerShell 可将 `python3` 替换为 `python`。
+Windows（PowerShell）：
+
+```powershell
+python skills/ppm-submit/scripts/parse_usage.py --harness copilot-cli $RawLog
+```
 
 ## 官方文档与注意事项
 

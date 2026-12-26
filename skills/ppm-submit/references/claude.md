@@ -12,7 +12,7 @@
 
 ## 纯净沙箱启动命令
 
-在进入独立空沙箱目录 `<sandbox_dir>`（位于仓库外部，仅含 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）后启动非交互会话，并将原始 JSON 输出保存到**沙箱目录之外**的日志路径。
+为每次运行创建唯一的临时根目录（内含互相独立的 `sandbox/` 与 `logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`），并将原始 JSON 输出保存到 `logs/` 目录下。
 
 关键隔离参数说明：
 
@@ -27,11 +27,14 @@
 ### Linux / macOS（bash）
 
 ```bash
-SANDBOX="/tmp/ppm-sandbox"
-RAW_LOG="/tmp/ppm-claude-raw.json"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-run-XXXXXX")"
+SANDBOX="$RUN_DIR/sandbox"
+RAW_LOG="$RUN_DIR/logs/claude-raw.json"
+mkdir -p "$SANDBOX" "$RUN_DIR/logs"
+# 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 "$SANDBOX"
 
 (
-  cd "$SANDBOX"
+  cd "$SANDBOX" || exit 1
   claude -p \
     --safe-mode \
     --strict-mcp-config \
@@ -51,11 +54,19 @@ RAW_LOG="/tmp/ppm-claude-raw.json"
 ### Windows（PowerShell）
 
 ```powershell
-$Sandbox = Join-Path $env:TEMP "ppm-sandbox"
-$RawLog  = Join-Path $env:TEMP "ppm-claude-raw.json"
+$RunDir  = Join-Path $env:TEMP ("ppm-run-" + [guid]::NewGuid().ToString("N"))
+$Sandbox = Join-Path $RunDir "sandbox"
+$LogsDir = Join-Path $RunDir "logs"
+$RawLog  = Join-Path $LogsDir "claude-raw.json"
+New-Item -ItemType Directory -Force -Path $Sandbox, $LogsDir | Out-Null
+# 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 $Sandbox
 
-Push-Location $Sandbox
+$pushed     = $false
+$prevOutEnc = $OutputEncoding
 try {
+  $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+  Push-Location -LiteralPath $Sandbox -ErrorAction Stop
+  $pushed = $true
   Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt") |
     claude -p `
       --safe-mode `
@@ -70,7 +81,8 @@ try {
       --output-format json `
     | Out-File -FilePath $RawLog -Encoding utf8
 } finally {
-  Pop-Location
+  if ($pushed) { Pop-Location }
+  $OutputEncoding = $prevOutEnc
 }
 ```
 
@@ -118,26 +130,32 @@ try {
 | --- | --- | --- |
 | `input` | `result.usage.input_tokens`（或单模型 `modelUsage.<model>.inputTokens`） | Anthropic 原生口径已排除缓存读与缓存写，**直接取值，不要扣减** |
 | `cache_read` | `result.usage.cache_read_input_tokens`（或 `modelUsage.<model>.cacheReadInputTokens`） | 直接取值 |
-| `cache_write` | `result.usage.cache_creation.ephemeral_5m_input_tokens` / `cache_creation_input_tokens` | **仅允许 5 分钟缓存写**；若 `ephemeral_1h_input_tokens > 0`（或检测到 `cache_creation_1h_input_tokens > 0`），因 1 小时写费率不同且 v1 不单独建模，必须置为 `null` |
+| `cache_write` | `result.usage.cache_creation.ephemeral_5m_input_tokens` / `cache_creation_input_tokens` | **仅当显式细分证实为纯 5 分钟写**（`ephemeral_1h_input_tokens == 0` 且 `ephemeral_5m_input_tokens` 与总写量一致）或显式为 `0` 时输出数值；若 `ephemeral_1h_input_tokens > 0`、`cacheCreation1hInputTokens > 0`、缺少 5m/1h 细分而 `cache_creation_input_tokens > 0` 或两者数值冲突，`parse_usage.py` 一律输出 `null` 并在 `notes` 保留原始写量 |
 | `output` | `result.usage.output_tokens`（或 `modelUsage.<model>.outputTokens`） | Anthropic `output_tokens` **已包含** extended thinking 推理 token，**不要重复相加** |
 
 多轮与流式去重规则：
 
 1. 使用 `--output-format stream-json --verbose` 时，**只取最后一条 `type == "result"` 事件**；切勿将流中所有 `type == "assistant"` 块直接相加（同一 `message.id` 会因流式更新反复出现，直接相加会严重重复计数）。
 2. 当 `modelUsage` 包含多个不同模型（例如内部辅助模型参与了压缩或标题生成）时，应核对各模型分桶与 `result.usage` 是否一致，并在 PR 的 `Usage` 行说明；单次挑战全程应固定同一主模型。
-3. 若会话触发了 Anthropic 1 小时缓存写（`ephemeral_1h_input_tokens > 0`），`cache_write` 必须记 `null`（该样本仅进入展览馆，避免按 5 分钟费率误算）。
+3. 若会话触发了 Anthropic 1 小时缓存写（`ephemeral_1h_input_tokens > 0`）或日志缺失 5m 细分证明，按 `SPEC.md` `cache_write` 记 `null`（仅进入展览馆，避免按 5 分钟费率误算）。
 
 ### 使用 `parse_usage.py` 解析示例
 
+Linux / macOS（bash）：
+
 ```bash
-python3 skills/ppm-submit/scripts/parse_usage.py --harness claude-code /tmp/ppm-claude-raw.json
+python3 skills/ppm-submit/scripts/parse_usage.py --harness claude-code "$RAW_LOG"
 ```
 
-Windows PowerShell 可将 `python3` 替换为 `python`。
+Windows（PowerShell）：
+
+```powershell
+python skills/ppm-submit/scripts/parse_usage.py --harness claude-code $RawLog
+```
 
 ## 注意事项与常见坑
 
 - **不要对订阅账号使用 `--bare`**：`--bare` 会跳过 OAuth 与 Keychain 读取，仅接受 `ANTHROPIC_API_KEY` 或 `apiKeyHelper`，导致 Pro / Max 订阅直接报未登录；订阅和 API Key 场景均应优先使用 `--safe-mode`。
 - **企业管理策略例外**：`claude --help` 说明管理员下发的策略（admin-managed policy settings）与托管插件 hooks 在 `--safe-mode` 下仍会生效；若宿主机存在会注入额外提示或外部工具的企业策略，请将 `metadata.json` 中的 `setup` 如实填为 `"custom"`。
-- **沙箱边界**：不要在已有 Git 仓库目录或含 `CLAUDE.md` 的父目录下启动；始终切入独立的临时空沙箱目录。
+- **沙箱边界**：不要在已有 Git 仓库目录或含 `CLAUDE.md` 的父目录下启动；始终切入本次新建的独立临时空沙箱目录。
 - **计时边界**：不要把 `--output-format json` 里的 `duration_api_ms` 当作 `duration_ms`；`SPEC.md` 要求 `duration_ms` 为本地单调时钟记录的端到端作画耗时（含本地自测与工具执行）。

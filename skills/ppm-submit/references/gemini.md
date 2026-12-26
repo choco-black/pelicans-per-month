@@ -12,7 +12,7 @@
 
 ## 纯净沙箱启动命令
 
-在独立空沙箱目录之外先生成一份临时系统覆盖配置 `clean-gemini-settings.json`（Gemini CLI 设置合并中 `System` 作用域优先级高于 `User` 与 `Workspace`）：
+为每次运行创建唯一的临时根目录（内含互相独立的 `sandbox/`、`config/`、`logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）。先在 `config/` 目录生成临时系统覆盖文件 `clean-gemini-settings.json`（Gemini CLI 设置合并中 `System` 作用域优先级高于 `User` 与 `Workspace`）：
 
 ```json
 {
@@ -39,9 +39,12 @@
 ### Linux / macOS（bash）
 
 ```bash
-SANDBOX="/tmp/ppm-sandbox"
-CLEAN_CFG="/tmp/ppm-gemini-clean.json"
-RAW_LOG="/tmp/ppm-gemini-raw.json"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-run-XXXXXX")"
+SANDBOX="$RUN_DIR/sandbox"
+CLEAN_CFG="$RUN_DIR/config/gemini-clean.json"
+RAW_LOG="$RUN_DIR/logs/gemini-raw.json"
+mkdir -p "$SANDBOX" "$RUN_DIR/config" "$RUN_DIR/logs"
+# 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 "$SANDBOX"
 
 cat > "$CLEAN_CFG" <<'EOF'
 {
@@ -57,7 +60,7 @@ cat > "$CLEAN_CFG" <<'EOF'
 EOF
 
 (
-  cd "$SANDBOX"
+  cd "$SANDBOX" || exit 1
   GEMINI_CLI_SYSTEM_SETTINGS_PATH="$CLEAN_CFG" \
     gemini \
       -e none \
@@ -75,9 +78,14 @@ EOF
 ### Windows（PowerShell）
 
 ```powershell
-$Sandbox  = Join-Path $env:TEMP "ppm-sandbox"
-$CleanCfg = Join-Path $env:TEMP "ppm-gemini-clean.json"
-$RawLog   = Join-Path $env:TEMP "ppm-gemini-raw.json"
+$RunDir   = Join-Path $env:TEMP ("ppm-run-" + [guid]::NewGuid().ToString("N"))
+$Sandbox  = Join-Path $RunDir "sandbox"
+$CfgDir   = Join-Path $RunDir "config"
+$LogsDir  = Join-Path $RunDir "logs"
+$CleanCfg = Join-Path $CfgDir "gemini-clean.json"
+$RawLog   = Join-Path $LogsDir "gemini-raw.json"
+New-Item -ItemType Directory -Force -Path $Sandbox, $CfgDir, $LogsDir | Out-Null
+# 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 $Sandbox
 
 @'
 {
@@ -92,10 +100,14 @@ $RawLog   = Join-Path $env:TEMP "ppm-gemini-raw.json"
 }
 '@ | Set-Content -Path $CleanCfg -Encoding utf8
 
-$prevSysCfg = $env:GEMINI_CLI_SYSTEM_SETTINGS_PATH
-$env:GEMINI_CLI_SYSTEM_SETTINGS_PATH = $CleanCfg
-Push-Location $Sandbox
+$pushed     = $false
+$prevOutEnc = $OutputEncoding
+$prevSysCfg = [Environment]::GetEnvironmentVariable("GEMINI_CLI_SYSTEM_SETTINGS_PATH", "Process")
 try {
+  $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+  [Environment]::SetEnvironmentVariable("GEMINI_CLI_SYSTEM_SETTINGS_PATH", $CleanCfg, "Process")
+  Push-Location -LiteralPath $Sandbox -ErrorAction Stop
+  $pushed = $true
   Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt") |
     gemini `
       -e none `
@@ -107,8 +119,9 @@ try {
       -p "" `
     | Out-File -FilePath $RawLog -Encoding utf8
 } finally {
-  Pop-Location
-  $env:GEMINI_CLI_SYSTEM_SETTINGS_PATH = $prevSysCfg
+  if ($pushed) { Pop-Location }
+  $OutputEncoding = $prevOutEnc
+  [Environment]::SetEnvironmentVariable("GEMINI_CLI_SYSTEM_SETTINGS_PATH", $prevSysCfg, "Process")
 }
 ```
 
@@ -155,7 +168,7 @@ try {
 
 | PPM 字段 | 原始字段来源（`stats.models.<model>.tokens`） | 处理规则 |
 | --- | --- | --- |
-| `input` | `tokens.input`（或当仅存在 `prompt` 与 `cached` 时取 `max(0, tokens.prompt - tokens.cached)`） | Gemini CLI 的 `tokens.prompt` 包含 `cached`，而 **`tokens.input` 已经计算过 `max(0, prompt - cached)`**，直接取 `tokens.input`，**切勿再次扣减 `cached`**！若 `tokens.tool > 0`（内置工具提示 token），并入输入核对并在说明中注明 |
+| `input` | `tokens.input`（或当仅存在 `prompt` 与 `cached` 时取 `max(0, tokens.prompt - tokens.cached)`）+ `tokens.tool` | Gemini CLI 的 `tokens.prompt` 包含 `cached`，而 **`tokens.input` 已经计算过 `max(0, prompt - cached)`**，直接取 `tokens.input`，**切勿再次扣减 `cached`**！`tokens.tool`（`toolUsePromptTokenCount`）独立于 `prompt`，非零时并入输入并在 `notes` 说明 |
 | `cache_read` | `tokens.cached` | 直接取值 |
 | `cache_write` | 无 | Gemini 隐式缓存无独立写费，按 `SPEC.md` 填 **`0`** |
 | `output` | `tokens.candidates + tokens.thoughts` | Gemini API 的 `candidates` **不含**思考 token，**必须把 `tokens.thoughts` 加回 `candidates`**！若某日志缺失 `thoughts` 字段且无法确认思考用量为零，应记 `null` |
@@ -167,11 +180,17 @@ try {
 
 ### 使用 `parse_usage.py` 解析示例
 
+Linux / macOS（bash）：
+
 ```bash
-python3 skills/ppm-submit/scripts/parse_usage.py --harness gemini-cli /tmp/ppm-gemini-raw.json
+python3 skills/ppm-submit/scripts/parse_usage.py --harness gemini-cli "$RAW_LOG"
 ```
 
-Windows PowerShell 可将 `python3` 替换为 `python`。
+Windows（PowerShell）：
+
+```powershell
+python skills/ppm-submit/scripts/parse_usage.py --harness gemini-cli $RawLog
+```
 
 ## 注意事项与常见坑
 

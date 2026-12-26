@@ -6,13 +6,13 @@
 | --- | --- |
 | 建议 `harness` ID | `codex-cli` |
 | 版本查看命令 | `codex --version`（输出形如 `codex-cli 0.179.0`，取版本号 `0.179.0` 写入 `metadata.json` 的 `version`） |
-| 纯净隔离等级 | **支持 `setup: "clean"`**（需配合配置/特性禁用参数，并在运行前确认全局 skills 目录无本题相关技能） |
+| 纯净隔离等级 | **有条件支持 `setup: "clean"`**（需配合配置/特性禁用参数，并在运行前确认 `$CODEX_HOME/skills` 与 `~/.agents/skills` 中无任何个人自定义技能） |
 | 推荐原始输出 | `codex exec --json`（stdout 输出 JSONL 事件流） |
 | 凭据与登录态 | `--ignore-user-config` 跳过 `$CODEX_HOME/config.toml`，同时保留 `$CODEX_HOME` 中的登录凭据 |
 
 ## 纯净沙箱启动命令
 
-在独立空沙箱目录 `<sandbox_dir>`（位于 Git 仓库外，仅含 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）上运行 `codex exec`，并将 JSONL 事件流写入沙箱目录之外的日志文件。
+为每次运行创建唯一的临时根目录（内含互相独立的 `sandbox/` 与 `logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`），并将 JSONL 事件流写入 `logs/` 目录下。
 
 关键隔离参数说明：
 
@@ -30,8 +30,11 @@
 ### Linux / macOS（bash）
 
 ```bash
-SANDBOX="/tmp/ppm-sandbox"
-RAW_LOG="/tmp/ppm-codex-raw.jsonl"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-run-XXXXXX")"
+SANDBOX="$RUN_DIR/sandbox"
+RAW_LOG="$RUN_DIR/logs/codex-raw.jsonl"
+mkdir -p "$SANDBOX" "$RUN_DIR/logs"
+# 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 "$SANDBOX"
 
 codex exec \
   --ignore-user-config \
@@ -57,28 +60,38 @@ codex exec \
 ### Windows（PowerShell）
 
 ```powershell
-$Sandbox = Join-Path $env:TEMP "ppm-sandbox"
-$RawLog  = Join-Path $env:TEMP "ppm-codex-raw.jsonl"
+$RunDir  = Join-Path $env:TEMP ("ppm-run-" + [guid]::NewGuid().ToString("N"))
+$Sandbox = Join-Path $RunDir "sandbox"
+$LogsDir = Join-Path $RunDir "logs"
+$RawLog  = Join-Path $LogsDir "codex-raw.jsonl"
+New-Item -ItemType Directory -Force -Path $Sandbox, $LogsDir | Out-Null
+# 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 $Sandbox
 
-Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt") |
-  codex exec `
-    --ignore-user-config `
-    --ignore-rules `
-    --no-subagents `
-    --disable multi_agent `
-    --disable plugins `
-    --disable hooks `
-    --disable apps `
-    -c project_doc_max_bytes=0 `
-    --skip-git-repo-check `
-    --ephemeral `
-    -s workspace-write `
-    -C $Sandbox `
-    -m gpt-5.4 `
-    -c model_reasoning_effort=high `
-    --json `
-    - `
-  | Out-File -FilePath $RawLog -Encoding utf8
+$prevOutEnc = $OutputEncoding
+try {
+  $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+  Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt") |
+    codex exec `
+      --ignore-user-config `
+      --ignore-rules `
+      --no-subagents `
+      --disable multi_agent `
+      --disable plugins `
+      --disable hooks `
+      --disable apps `
+      -c project_doc_max_bytes=0 `
+      --skip-git-repo-check `
+      --ephemeral `
+      -s workspace-write `
+      -C $Sandbox `
+      -m gpt-5.4 `
+      -c model_reasoning_effort=high `
+      --json `
+      - `
+    | Out-File -FilePath $RawLog -Encoding utf8
+} finally {
+  $OutputEncoding = $prevOutEnc
+}
 ```
 
 ## 模型与思考档参数
@@ -108,9 +121,9 @@ Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt") |
 
 | PPM 字段 | 原始字段来源 | 处理规则 |
 | --- | --- | --- |
-| `input` | `usage.input_tokens`、`usage.cached_input_tokens`（及可选 `usage.cache_write_input_tokens`） | OpenAI 口径中 `input_tokens` **已包含**缓存读取（及若存在的缓存写），**必须扣减**：`max(0, input_tokens - cached_input_tokens - cache_write_input_tokens)` |
+| `input` | `usage.input_tokens`、`usage.cached_input_tokens`（及可选 `usage.cache_write_input_tokens`） | OpenAI 口径中 `input_tokens` **已包含**缓存读取（及若存在的缓存写），**必须扣减**：`max(0, input_tokens - cached_input_tokens - cache_write_input_tokens)`；若通过代理接入 Anthropic 模型且缺少 `cache_write_input_tokens`，因无法拆分缓存写，`input` 亦记 `null` |
 | `cache_read` | `usage.cached_input_tokens` | 直接取值；若缺失则按 `SPEC.md` 记 `null` |
-| `cache_write` | `usage.cache_write_input_tokens`（可选） | OpenAI 原生模型无独立缓存写费，字段缺失时填 **`0`**；若存在显式非零值且确认为 5 分钟写则取该值，否则记 `null` |
+| `cache_write` | `usage.cache_write_input_tokens`（可选） | OpenAI 原生模型无独立缓存写费，字段缺失（或显式为 `0`）时填 **`0`**；若日志显式返回 `cache_write_input_tokens > 0`，因 `turn.completed` 无 5m/1h TTL 细分证明，`parse_usage.py` 默认置为 **`null`** 并在 `notes` 保留原始写量（同时仍从 `input` 中扣减该已知原始写量） |
 | `output` | `usage.output_tokens` | OpenAI Responses API 口径中 `output_tokens` **已包含** `reasoning_output_tokens`，**直接取 `output_tokens`，切勿再加 `reasoning_output_tokens`** |
 
 多轮去重规则：
@@ -119,15 +132,21 @@ Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt") |
 
 ### 使用 `parse_usage.py` 解析示例
 
+Linux / macOS（bash）：
+
 ```bash
-python3 skills/ppm-submit/scripts/parse_usage.py --harness codex-cli /tmp/ppm-codex-raw.jsonl
+python3 skills/ppm-submit/scripts/parse_usage.py --harness codex-cli --model gpt-5.4 "$RAW_LOG"
 ```
 
-Windows PowerShell 可将 `python3` 替换为 `python`。
+Windows（PowerShell）：
+
+```powershell
+python skills/ppm-submit/scripts/parse_usage.py --harness codex-cli --model gpt-5.4 $RawLog
+```
 
 ## 注意事项与常见坑
 
-- **宿主机全局 skills 核查**：`--ignore-user-config` 会跳过 `$CODEX_HOME/config.toml` 且 `-c project_doc_max_bytes=0` 可拦截 `$CODEX_HOME/AGENTS.md`，但宿主机全局 skills 目录（`$CODEX_HOME/skills`、`~/.agents/skills`）仍可能被扫描。运行前请确认宿主机未安装任何面向本题的自定义技能；如存在全局自定义技能介入，请据实将 `setup` 标为 `"custom"`。
+- **宿主机全局 skills 核查（决定 `clean` vs `custom`）**：`--ignore-user-config` 会跳过 `$CODEX_HOME/config.toml` 且 `-c project_doc_max_bytes=0` 可拦截 `$CODEX_HOME/AGENTS.md`，但宿主机全局 skills 目录（`$CODEX_HOME/skills`、`~/.agents/skills`）仍会被扫描。运行前必须确认这两个目录下**没有任何生效中的个人自定义技能**方可标 `"setup": "clean"`；若仍保留普通个人技能，请如实标 `"setup": "custom"`（仅展出）；若存在任何针对鹈鹕题的专用解题技能或模板，则违反公平红线，**禁止投稿**。
 - **不要误用 `-a` 传给 `codex exec`**：`-a/--ask-for-approval` 是顶层 `codex` 交互参数而非 `codex exec` 子命令参数；`codex exec` 非交互模式默认自主执行，不弹窗等待人工确认。
 - **Windows 沙箱说明**：Windows 上 `-s workspace-write` 使用受限令牌沙箱；若特定环境下沙箱初始化失败而不得不改用 `--dangerously-bypass-approvals-and-sandbox`，仍须严格留在空沙箱目录内运行并在 PR 的 `Method` 中说明实际参数。
 - **关于 `-c` 弃用提示**：部分版本会提示 `-c/--config` 为 legacy 覆盖方式，但在 `codex exec` 中仍是目前覆盖 `project_doc_max_bytes` 与 `model_reasoning_effort` 的有效参数。
