@@ -14,7 +14,7 @@
 
 ## 纯净/非交互启动命令
 
-每次挑战在仓库外部创建唯一临时根目录 `$RUN_DIR`（`mktemp -d` / GUID），在其下拆分互不嵌套的 `sandbox/`（仅含 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）、`config/`（作为隔离 `GROK_HOME`）与 `logs/` 目录，将原始 stdout 输出保存到 `logs/` 路径。
+复用 `SKILL.md` 第 1 步在仓库外部创建的唯一临时根目录 `$RUN_DIR` / `$RunDir`（其下 `sandbox/` 已仅复制 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`），将同级 `config/` 作为隔离 `GROK_HOME`，并将原始 stdout 输出保存到 `logs/` 路径。
 
 关键参数与环境变量说明（均来自 `docs.grok.com/build` 官方 CLI Reference、Headless & Scripting 与 Settings Reference）：
 
@@ -30,12 +30,15 @@
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-cursor-XXXXXX")" || exit 1
+: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制四个题目文件到 \$RUN_DIR/sandbox}"
 RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
-SANDBOX="$RUN_DIR/sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+SANDBOX="$RUN_DIR/sandbox"
 CLEAN_HOME="$RUN_DIR/config"
 RAW_LOG="$RUN_DIR/logs/cursor-raw.json"
-mkdir -p "$SANDBOX" "$CLEAN_HOME" "$RUN_DIR/logs" || exit 1
+mkdir -p "$CLEAN_HOME" "$RUN_DIR/logs" || exit 1
+for f in prompt.txt TASK.md acceptance.py ppm.py; do
+  [ -f "$SANDBOX/$f" ] || { echo "缺少 $SANDBOX/$f" >&2; exit 1; }
+done
 
 PROMPT_TEXT="$(cat "$SANDBOX/prompt.txt")"
 
@@ -76,14 +79,19 @@ PROMPT_TEXT="$(cat "$SANDBOX/prompt.txt")"
 ### Windows（PowerShell）
 
 ```powershell
-$RunDir    = Join-Path $env:TEMP ("ppm-cursor-" + [guid]::NewGuid().ToString("N"))
-$Sandbox   = Join-Path $RunDir "sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制四个题目文件到 `$RunDir\sandbox" }
+$RunDir    = (Resolve-Path -LiteralPath $RunDir -ErrorAction Stop).Path
+$Sandbox   = Join-Path $RunDir "sandbox"
 $CleanHome = Join-Path $RunDir "config"
 $LogDir    = Join-Path $RunDir "logs"
 $RawLog    = Join-Path $LogDir "cursor-raw.json"
-New-Item -ItemType Directory -Force -Path $Sandbox, $CleanHome, $LogDir | Out-Null
+New-Item -ItemType Directory -Force -Path $CleanHome, $LogDir | Out-Null
+foreach ($f in @("prompt.txt", "TASK.md", "acceptance.py", "ppm.py")) {
+  $p = Join-Path $Sandbox $f
+  if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "缺少 $p" }
+}
 
-$PromptText = Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt")
+$PromptText = Get-Content -Raw -Encoding utf8 -LiteralPath (Join-Path $Sandbox "prompt.txt")
 $Overrides = @{
   GROK_HOME                  = $CleanHome
   GROK_DISABLE_AUTOUPDATER   = "1"
@@ -123,7 +131,7 @@ try {
     --effort high `
     --output-format json `
     -p $PromptText `
-    | Out-File -FilePath $RawLog -Encoding utf8
+    | Out-File -LiteralPath $RawLog -Encoding utf8
 } finally {
   if ($pushed) { Pop-Location }
   [Console]::OutputEncoding = $PrevConsoleEncoding

@@ -12,7 +12,7 @@
 
 ## 纯净沙箱启动命令
 
-为每次运行创建唯一的临时根目录（内含互相独立的 `sandbox/`、`config/`、`logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）。先在 `config/` 目录生成临时系统覆盖文件 `clean-gemini-settings.json`（Gemini CLI 设置合并中 `System` 作用域优先级高于 `User` 与 `Workspace`）：
+复用 `SKILL.md` 第 1 步创建的独立临时目录 `$RUN_DIR`（Windows 为 `$RunDir`，内含 `sandbox/`、`config/`、`logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）。先在 `config/` 目录生成临时系统覆盖文件 `gemini-clean.json`（Gemini CLI 设置合并中 `System` 作用域优先级高于 `User` 与 `Workspace`）：
 
 ```json
 {
@@ -29,7 +29,8 @@
 
 关键隔离参数说明：
 
-- `GEMINI_CLI_SYSTEM_SETTINGS_PATH=<clean-gemini-settings.json>`：一次性关闭用户全局 Extensions、MCP、Skills（含 `~/.gemini/skills` 与 `~/.agents/skills`）、Hooks、Subagents，并把 `GEMINI.md` 上下文文件名改为不存在的占位名，同时完整保留 Google 订阅 OAuth 登录。
+- `GEMINI_CLI_SYSTEM_SETTINGS_PATH=<gemini-clean.json>`：一次性关闭用户全局 Extensions、MCP、Skills（含 `~/.gemini/skills` 与 `~/.agents/skills`）、Hooks、Subagents，并把 `GEMINI.md` 上下文文件名改为不存在的占位名，同时完整保留 Google 订阅 OAuth 登录。
+- 清除 `GEMINI_SYSTEM_MD`：防止宿主机继承的自定义系统提示环境变量泄漏进本次运行。
 - `-e none`：Gemini CLI 内置的专用魔术值，关闭所有已安装扩展且不报错。
 - `--allowed-mcp-server-names __none__`：传入不存在的占位服务名以双保险屏蔽所有 MCP 服务器（**注意**：不能传空值，原因见末尾常见坑）。
 - `--approval-mode yolo`：在独立空沙箱目录内自动批准文件写入与 `acceptance.py` 本地自测。
@@ -39,13 +40,15 @@
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-gemini-XXXXXX")" || exit 1
+: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制四个题目文件到 \$RUN_DIR/sandbox}"
 RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"
 CLEAN_CFG="$RUN_DIR/config/gemini-clean.json"
 RAW_LOG="$RUN_DIR/logs/gemini-raw.json"
-mkdir -p "$SANDBOX" "$RUN_DIR/config" "$RUN_DIR/logs" || exit 1
-# 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 "$SANDBOX"
+mkdir -p "$RUN_DIR/config" "$RUN_DIR/logs" || exit 1
+for f in prompt.txt TASK.md acceptance.py ppm.py; do
+  [ -f "$SANDBOX/$f" ] || { echo "缺少 $SANDBOX/$f" >&2; exit 1; }
+done
 
 cat > "$CLEAN_CFG" <<'EOF'
 {
@@ -62,7 +65,7 @@ EOF
 
 (
   cd "$SANDBOX" || exit 1
-  unset OLDPWD
+  unset OLDPWD GEMINI_SYSTEM_MD
   GEMINI_CLI_SYSTEM_SETTINGS_PATH="$CLEAN_CFG" \
     gemini \
       -e none \
@@ -80,14 +83,18 @@ EOF
 ### Windows（PowerShell）
 
 ```powershell
-$RunDir   = Join-Path $env:TEMP ("ppm-run-" + [guid]::NewGuid().ToString("N"))
+if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制四个题目文件到 `$RunDir\sandbox" }
+$RunDir   = (Resolve-Path -LiteralPath $RunDir).Path
 $Sandbox  = Join-Path $RunDir "sandbox"
 $CfgDir   = Join-Path $RunDir "config"
 $LogsDir  = Join-Path $RunDir "logs"
 $CleanCfg = Join-Path $CfgDir "gemini-clean.json"
 $RawLog   = Join-Path $LogsDir "gemini-raw.json"
-New-Item -ItemType Directory -Force -Path $Sandbox, $CfgDir, $LogsDir | Out-Null
-# 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 $Sandbox
+New-Item -ItemType Directory -Force -Path $CfgDir, $LogsDir | Out-Null
+foreach ($f in @("prompt.txt", "TASK.md", "acceptance.py", "ppm.py")) {
+  $p = Join-Path $Sandbox $f
+  if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "缺少 $p" }
+}
 
 @'
 {
@@ -100,20 +107,22 @@ New-Item -ItemType Directory -Force -Path $Sandbox, $CfgDir, $LogsDir | Out-Null
   "experimental": { "enableAgents": false },
   "context": { "fileName": "__PPM_NO_CONTEXT__.md" }
 }
-'@ | Set-Content -Path $CleanCfg -Encoding utf8
+'@ | Set-Content -LiteralPath $CleanCfg -Encoding utf8
 
 $pushed            = $false
 $prevOutEnc        = $OutputEncoding
 $prevConsoleOutEnc = [Console]::OutputEncoding
 $prevSysCfg        = [Environment]::GetEnvironmentVariable("GEMINI_CLI_SYSTEM_SETTINGS_PATH", "Process")
+$prevSysMd         = [Environment]::GetEnvironmentVariable("GEMINI_SYSTEM_MD", "Process")
 try {
   $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
   $OutputEncoding = $utf8NoBom
   [Console]::OutputEncoding = $utf8NoBom
   [Environment]::SetEnvironmentVariable("GEMINI_CLI_SYSTEM_SETTINGS_PATH", $CleanCfg, "Process")
+  [Environment]::SetEnvironmentVariable("GEMINI_SYSTEM_MD", $null, "Process")
   Push-Location -LiteralPath $Sandbox -ErrorAction Stop
   $pushed = $true
-  Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt") |
+  Get-Content -LiteralPath (Join-Path $Sandbox "prompt.txt") -Raw -Encoding utf8 |
     gemini `
       -e none `
       --allowed-mcp-server-names __none__ `
@@ -122,12 +131,13 @@ try {
       -m gemini-3.1-pro-preview `
       -o json `
       -p "" `
-    | Out-File -FilePath $RawLog -Encoding utf8
+    | Out-File -LiteralPath $RawLog -Encoding utf8
 } finally {
   if ($pushed) { Pop-Location }
   $OutputEncoding = $prevOutEnc
   [Console]::OutputEncoding = $prevConsoleOutEnc
   [Environment]::SetEnvironmentVariable("GEMINI_CLI_SYSTEM_SETTINGS_PATH", $prevSysCfg, "Process")
+  [Environment]::SetEnvironmentVariable("GEMINI_SYSTEM_MD", $prevSysMd, "Process")
 }
 ```
 

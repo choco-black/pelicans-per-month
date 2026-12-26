@@ -12,7 +12,7 @@
 
 ## 纯净沙箱启动命令
 
-每次挑战在仓库外部创建唯一临时根目录 `$RUN_DIR`（`mktemp -d` / GUID），在其下拆分互不嵌套的 `sandbox/`（仅含 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）、`goose-root/`（绝对路径作为 `GOOSE_PATH_ROOT`，**官方源码 `paths.rs` 要求必须为绝对路径，相对路径会被忽略**）与 `logs/` 目录。在 `goose-root/config/config.yaml` 中写入仅启用内置 `developer` 扩展的最小配置（不加载第三方 MCP、`memory` 或 `summon`）：
+复用 `SKILL.md` 第 1 步在仓库外部创建的唯一临时根目录 `$RUN_DIR` / `$RunDir`（其下 `sandbox/` 已仅复制 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`），将同级 `goose-root/` 绝对路径作为 `GOOSE_PATH_ROOT`（**官方源码 `paths.rs` 要求必须为绝对路径，相对路径会被忽略**）。在 `goose-root/config/config.yaml` 中写入仅启用内置 `developer` 扩展的最小配置（不加载第三方 MCP、`memory` 或 `summon`）：
 
 ```yaml
 GOOSE_MODE: "auto"
@@ -39,12 +39,15 @@ extensions:
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-goose-XXXXXX")" || exit 1
+: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制四个题目文件到 \$RUN_DIR/sandbox}"
 RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
-SANDBOX="$RUN_DIR/sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+SANDBOX="$RUN_DIR/sandbox"
 GOOSE_ROOT="$RUN_DIR/goose-root"
 RAW_LOG="$RUN_DIR/logs/goose-raw.json"
-mkdir -p "$SANDBOX" "$GOOSE_ROOT/config" "$RUN_DIR/logs" || exit 1
+mkdir -p "$GOOSE_ROOT/config" "$RUN_DIR/logs" || exit 1
+for f in prompt.txt TASK.md acceptance.py ppm.py; do
+  [ -f "$SANDBOX/$f" ] || { echo "缺少 $SANDBOX/$f" >&2; exit 1; }
+done
 
 cat > "$GOOSE_ROOT/config/config.yaml" <<'EOF'
 GOOSE_MODE: "auto"
@@ -81,12 +84,17 @@ EOF
 ### Windows（PowerShell）
 
 ```powershell
-$RunDir    = Join-Path $env:TEMP ("ppm-goose-" + [guid]::NewGuid().ToString("N"))
-$Sandbox   = Join-Path $RunDir "sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制四个题目文件到 `$RunDir\sandbox" }
+$RunDir    = (Resolve-Path -LiteralPath $RunDir -ErrorAction Stop).Path
+$Sandbox   = Join-Path $RunDir "sandbox"
 $GooseRoot = Join-Path $RunDir "goose-root"
 $LogDir    = Join-Path $RunDir "logs"
 $RawLog    = Join-Path $LogDir "goose-raw.json"
-New-Item -ItemType Directory -Force -Path $Sandbox, (Join-Path $GooseRoot "config"), $LogDir | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $GooseRoot "config"), $LogDir | Out-Null
+foreach ($f in @("prompt.txt", "TASK.md", "acceptance.py", "ppm.py")) {
+  $p = Join-Path $Sandbox $f
+  if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "缺少 $p" }
+}
 
 @'
 GOOSE_MODE: "auto"
@@ -98,7 +106,7 @@ extensions:
     enabled: true
     bundled: true
     timeout: 300
-'@ | Out-File -FilePath (Join-Path $GooseRoot "config\config.yaml") -Encoding utf8
+'@ | Out-File -LiteralPath (Join-Path $GooseRoot "config\config.yaml") -Encoding utf8
 
 $Overrides = @{
   GOOSE_PATH_ROOT              = $GooseRoot
@@ -128,7 +136,7 @@ try {
     --with-builtin developer `
     --output-format json `
     -i (Join-Path $Sandbox "prompt.txt") `
-    | Out-File -FilePath $RawLog -Encoding utf8
+    | Out-File -LiteralPath $RawLog -Encoding utf8
 } finally {
   if ($pushed) { Pop-Location }
   [Console]::OutputEncoding = $PrevConsoleEncoding

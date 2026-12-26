@@ -12,7 +12,7 @@
 
 ## 纯净沙箱启动命令
 
-为每次运行创建唯一的临时根目录（内含互相独立的 `sandbox/` 与 `logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`），并将 JSONL 事件流写入 `logs/` 目录下。
+复用 `SKILL.md` 第 1 步创建的独立临时目录 `$RUN_DIR`（Windows 为 `$RunDir`，内含 `sandbox/` 与 `logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`），并将 JSONL 事件流写入 `logs/` 目录下。
 
 关键隔离参数说明：
 
@@ -30,12 +30,14 @@
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-codex-XXXXXX")" || exit 1
+: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制四个题目文件到 \$RUN_DIR/sandbox}"
 RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"
 RAW_LOG="$RUN_DIR/logs/codex-raw.jsonl"
-mkdir -p "$SANDBOX" "$RUN_DIR/logs" || exit 1
-# 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 "$SANDBOX"
+mkdir -p "$RUN_DIR/logs" || exit 1
+for f in prompt.txt TASK.md acceptance.py ppm.py; do
+  [ -f "$SANDBOX/$f" ] || { echo "缺少 $SANDBOX/$f" >&2; exit 1; }
+done
 
 (
   cd "$RUN_DIR" || exit 1
@@ -65,12 +67,16 @@ mkdir -p "$SANDBOX" "$RUN_DIR/logs" || exit 1
 ### Windows（PowerShell）
 
 ```powershell
-$RunDir  = Join-Path $env:TEMP ("ppm-run-" + [guid]::NewGuid().ToString("N"))
+if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制四个题目文件到 `$RunDir\sandbox" }
+$RunDir  = (Resolve-Path -LiteralPath $RunDir).Path
 $Sandbox = Join-Path $RunDir "sandbox"
 $LogsDir = Join-Path $RunDir "logs"
 $RawLog  = Join-Path $LogsDir "codex-raw.jsonl"
-New-Item -ItemType Directory -Force -Path $Sandbox, $LogsDir | Out-Null
-# 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 $Sandbox
+New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
+foreach ($f in @("prompt.txt", "TASK.md", "acceptance.py", "ppm.py")) {
+  $p = Join-Path $Sandbox $f
+  if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "缺少 $p" }
+}
 
 $pushed            = $false
 $prevOutEnc        = $OutputEncoding
@@ -81,7 +87,7 @@ try {
   [Console]::OutputEncoding = $utf8NoBom
   Push-Location -LiteralPath $RunDir -ErrorAction Stop
   $pushed = $true
-  Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt") |
+  Get-Content -LiteralPath (Join-Path $Sandbox "prompt.txt") -Raw -Encoding utf8 |
     codex exec `
       --ignore-user-config `
       --ignore-rules `
@@ -99,7 +105,7 @@ try {
       -c model_reasoning_effort=high `
       --json `
       - `
-    | Out-File -FilePath $RawLog -Encoding utf8
+    | Out-File -LiteralPath $RawLog -Encoding utf8
 } finally {
   if ($pushed) { Pop-Location }
   $OutputEncoding = $prevOutEnc

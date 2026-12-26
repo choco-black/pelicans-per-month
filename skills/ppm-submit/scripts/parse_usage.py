@@ -108,10 +108,11 @@ def _load_json_records(text: str) -> tuple[Any, list[dict[str, Any]], int]:
     if isinstance(parsed, dict):
         return parsed, [parsed], 0
     if isinstance(parsed, list):
-        dicts = [item for item in parsed if isinstance(item, dict)]
-        if not dicts:
-            raise ValueError("JSON 数组中不包含任何对象记录")
-        return parsed, dicts, 0
+        if not parsed:
+            raise ValueError("JSON 数组为空，不包含任何对象记录")
+        if any(not isinstance(item, dict) for item in parsed):
+            raise ValueError("JSON 数组包含非对象元素，日志格式异常")
+        return parsed, parsed, 0
 
     raw_lines = text.split("\n")
     line_starts: list[int] = []
@@ -158,13 +159,9 @@ def _load_json_records(text: str) -> tuple[Any, list[dict[str, Any]], int]:
                 if isinstance(obj, dict):
                     records.append(obj)
                 elif isinstance(obj, list):
-                    dicts = [item for item in obj if isinstance(item, dict)]
-                    if dicts:
-                        records.extend(dicts)
-                    elif records:
-                        raise ValueError(f"第 {i + 1} 行出现不含对象的 JSON 数组，日志格式异常")
-                    else:
-                        skipped += 1
+                    if not obj or any(not isinstance(item, dict) for item in obj):
+                        raise ValueError(f"第 {i + 1} 行 JSON 数组为空或包含非对象元素，日志格式异常")
+                    records.extend(obj)
                 elif records:
                     raise ValueError(f"第 {i + 1} 行在结构化记录后出现非对象 JSON 值")
                 else:
@@ -183,13 +180,9 @@ def _load_json_records(text: str) -> tuple[Any, list[dict[str, Any]], int]:
         if isinstance(obj, dict):
             records.append(obj)
         elif isinstance(obj, list):
-            dicts = [item for item in obj if isinstance(item, dict)]
-            if dicts:
-                records.extend(dicts)
-            elif records:
-                raise ValueError(f"第 {i + 1} 行出现不含对象的 JSON 数组，日志格式异常")
-            else:
-                skipped += 1
+            if not obj or any(not isinstance(item, dict) for item in obj):
+                raise ValueError(f"第 {i + 1} 行 JSON 数组为空或包含非对象元素，日志格式异常")
+            records.extend(obj)
         elif records:
             raise ValueError(f"第 {i + 1} 行在结构化记录后出现非对象 JSON 值")
         else:
@@ -280,6 +273,12 @@ def _extract_anthropic_cache_write(
     total_cw = _as_nonneg_int(usage.get("cache_creation_input_tokens"))
     c1h_flat = _as_nonneg_int(usage.get("cache_creation_1h_input_tokens"))
     if c1h_flat is not None and c1h_flat > 0:
+        if total_cw is not None and c1h_flat > total_cw:
+            notes.append(
+                f"cache_creation_1h_input_tokens ({c1h_flat}) 大于 cache_creation_input_tokens ({total_cw})，"
+                "字段冲突，cache_write 已置为 null。"
+            )
+            return None, None, True
         notes.append(
             f"检测到 Anthropic 1h 缓存写 (cache_creation_1h_input_tokens={c1h_flat}"
             + (f"，总写量={total_cw}" if total_cw is not None else "")
@@ -297,9 +296,11 @@ def _extract_anthropic_cache_write(
             else ((e5m + e1h) if (e5m is not None and e1h is not None) else None)
         )
         if e1h is not None and e1h > 0:
-            if total_cw is not None and e5m is not None and total_cw != e5m + e1h:
+            if total_cw is not None and (
+                e1h > total_cw or (e5m is not None and total_cw != e5m + e1h)
+            ):
                 notes.append(
-                    f"cache_creation_input_tokens ({total_cw}) 与 ephemeral_5m ({e5m}) + ephemeral_1h ({e1h}) 不一致，"
+                    f"cache_creation_input_tokens ({total_cw}) 与 ephemeral 1h/5m 细分字段冲突，"
                     "cache_write 已置为 null。"
                 )
                 return None, None, True
@@ -877,7 +878,15 @@ def _parse_agy(
     v_out = _as_nonneg_int(usage.get("output_tokens"))
     v_think = _as_nonneg_int(usage.get("thinking_tokens"))
 
-    has_cw = "cache_write_tokens" in usage or "cache_creation_input_tokens" in usage or "cache_creation" in usage
+    has_cw = any(
+        k in usage
+        for k in (
+            "cache_write_tokens",
+            "cache_creation_input_tokens",
+            "cache_creation",
+            "cache_creation_1h_input_tokens",
+        )
+    )
     cw_raw: int | None = None
     cw: int | None = None
     unseparated_anthropic_cw = False
@@ -1185,36 +1194,40 @@ def _parse_devin(
             # Conflict or incomplete breakdown in final_metrics.extra — never reset to 0!
             fm_cw_conflict = True
     elif agent_steps:
-        step_cws: list[int | None] = []
+        step_raw_cws: list[int | None] = []
         step_verified_5m_all = True
         step_verified_sum = 0
         steps_with_key = 0
+        step_cw_conflict = False
         for st in agent_steps:
             m = st.get("metrics")
             if not isinstance(m, dict):
                 continue
             ex = m.get("extra") if isinstance(m.get("extra"), dict) else {}
-            if "cache_creation_input_tokens" in ex:
+            if any(
+                k in ex
+                for k in (
+                    "cache_creation_input_tokens",
+                    "cache_creation",
+                    "cache_creation_1h_input_tokens",
+                )
+            ):
                 steps_with_key += 1
-                v_cw = _as_nonneg_int(ex.get("cache_creation_input_tokens"))
-                step_cws.append(v_cw)
-                if v_cw is None:
+                st_ver, st_raw, st_unver = _extract_anthropic_cache_write(ex, notes)
+                step_raw_cws.append(st_raw)
+                if st_unver and st_raw is None:
+                    step_cw_conflict = True
                     step_verified_5m_all = False
-                elif v_cw == 0:
-                    pass
+                elif st_ver is not None and not st_unver:
+                    step_verified_sum += st_ver
                 else:
-                    cc = ex.get("cache_creation")
-                    if (
-                        isinstance(cc, dict)
-                        and _as_nonneg_int(cc.get("ephemeral_1h_input_tokens")) == 0
-                        and _as_nonneg_int(cc.get("ephemeral_5m_input_tokens")) == v_cw
-                    ):
-                        step_verified_sum += v_cw
-                    else:
-                        step_verified_5m_all = False
+                    step_verified_5m_all = False
 
-        if steps_with_key > 0:
-            if steps_with_key < len(agent_steps) or any(v is None for v in step_cws):
+        if step_cw_conflict:
+            fm_cw_conflict = True
+            raw_cw = None
+        elif steps_with_key > 0:
+            if steps_with_key < len(agent_steps) or any(v is None for v in step_raw_cws):
                 partial_step_cw = True
                 raw_cw = None
                 notes.append(
@@ -1222,7 +1235,7 @@ def _parse_devin(
                     "无法确认其余步骤写量，cache_write 置为 null。"
                 )
             else:
-                raw_cw = sum(v for v in step_cws if v is not None)
+                raw_cw = sum(v for v in step_raw_cws if v is not None)
                 if raw_cw == 0:
                     verified_5m_cw = 0
                 elif step_verified_5m_all:
@@ -1776,6 +1789,15 @@ def _parse_goose(
     top: Any, records: list[dict[str, Any]], model_hint: str | None
 ) -> dict[str, Any]:
     notes: list[str] = []
+    export_docs = [
+        r for r in records
+        if isinstance(r.get("messages"), list) and isinstance(r.get("metadata"), dict)
+    ]
+    if len(export_docs) > 1:
+        raise ValueError(
+            f"Goose 日志包含 {len(export_docs)} 份完整导出文档，请仅传入单次独立会话的日志"
+        )
+
     src: dict[str, Any] | None = None
     log_model: str | None = None
 

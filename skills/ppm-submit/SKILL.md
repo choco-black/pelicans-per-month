@@ -57,12 +57,25 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
    git clone --branch submissions https://github.com/klarkxy/pelicans-per-month.git <repo_dir>
    ```
    先阅读 `<repo_dir>/SPEC.md` 与 `<repo_dir>/CONTRIBUTING.md`。
-3. **为本次运行创建唯一临时根目录与三套互不嵌套的子目录**：
-   - 在任何 Git 仓库和用户规则目录（如含 `AGENTS.md`/`CLAUDE.md`/`.cursor/` 的上层目录）之外，每次运行创建**独立且唯一**的临时根目录（Linux/macOS 用 `mktemp -d`，Windows PowerShell 用 `Join-Path $env:TEMP ("ppm-" + [guid]::NewGuid().ToString("N"))`），避免并发或重试时配置与日志互相覆盖。
-   - 在该临时根目录下划分三个互不嵌套的子目录：
-     - `sandbox/`（`sandbox_dir`）：**仅复制以下 4 个文件**——`prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`；
-     - `config/`（`config_dir`）：存放本次纯净启动生成的临时隔离配置文件或空配置目录；
-     - `logs/`（`log_dir`）：保存底层 CLI 的原始 stdout JSON/JSONL 或导出文件。
+3. **为本次运行创建唯一临时根目录 `$RUN_DIR`（供全部配方直接复用）**：
+   - 在任何 Git 仓库和用户规则目录（如含 `AGENTS.md`/`CLAUDE.md`/`.cursor/` 的上层目录）之外，每次运行创建**独立且唯一**的临时根目录并划分三个互不嵌套的子目录：`sandbox/`（仅含 4 个题目文件）、`config/`（临时隔离配置）、`logs/`（原始日志）。
+   - **Linux / macOS（bash）**：
+     ```bash
+     RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-run-XXXXXX")" || exit 1
+     RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
+     mkdir -p "$RUN_DIR/sandbox" "$RUN_DIR/config" "$RUN_DIR/logs" || exit 1
+     cp "$REPO_DIR/prompt.txt" "$REPO_DIR/TASK.md" "$REPO_DIR/acceptance.py" "$REPO_DIR/ppm.py" "$RUN_DIR/sandbox/" || exit 1
+     ```
+   - **Windows（PowerShell）**：
+     ```powershell
+     $RunDir = Join-Path $env:TEMP ("ppm-run-" + [guid]::NewGuid().ToString("N"))
+     New-Item -ItemType Directory -Force -Path (Join-Path $RunDir "sandbox"), (Join-Path $RunDir "config"), (Join-Path $RunDir "logs") | Out-Null
+     $RunDir = (Resolve-Path -LiteralPath $RunDir).Path
+     foreach ($f in @("prompt.txt", "TASK.md", "acceptance.py", "ppm.py")) {
+       Copy-Item -LiteralPath (Join-Path $RepoDir $f) -Destination (Join-Path $RunDir "sandbox") -Force
+     }
+     ```
+   - 后续各 `references/<cli>.md` 配方均直接复用这里的 `$RUN_DIR` / `$RunDir`（其中 `$SANDBOX="$RUN_DIR/sandbox"`），**切勿**在启动前再另建第二个空沙箱。
    - **严禁向干活的底层 CLI 透露 `repo_dir` 路径或既有 `submissions/` 内容！** 启动底层 CLI 前务必离开 `repo_dir` 并在 Bash 中执行 `unset OLDPWD`（PowerShell 中切离 `repo_dir` 后再拉起），防止 `repo_dir` 路径通过 `OLDPWD` 或 `PWD` 环境变量泄露给工作进程。
 4. **确认运行参数**：
    - 确认目标底层 CLI 及其版本（通过配方中的版本命令获取，写入 `metadata.json` 的 `version`）。
@@ -103,21 +116,23 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
      - **流式/轨迹导出格式**（`stream-json`、`codex exec --json`、`opencode run --format json` / `export`、`devin --export`、`amp -x --stream-json`、`copilot --output-format=json`、`kimi wire.jsonl`）：保留逐轮工具调用事件，考官应直接核查日志中是否出现外部模型/生图调用或越界路径访问。
      - **仅终态汇总格式**（`claude --output-format json`、`gemini -o json`、`agy --output-format json`、`droid exec -o json`、`qwen --output-format json`、`goose run --output-format json`）：**仅含最终回复与累计用量，不包含逐次工具调用轨迹**，因此合规性主要依靠第 1～3 步的事前纯净隔离与事后沙箱文件完整性核查；若需要完整工具调用审计（尤其是保留了外部工具的 `setup: "custom"` 运行），优先选用对应 CLI 的流式/轨迹导出格式（注意 `gemini` 与 `qwen` 核算用量时仍必须用 `-o json` 获取 `thoughts`）。
    - **一旦触碰任一红线，必须立即中止并作废本次运行，绝不允许改标 `"setup": "custom"` 蒙混投稿！**
-2. **调用内置解析脚本归一化四栏 Token**：
-   ```sh
-   python3 <repo_dir>/skills/ppm-submit/scripts/parse_usage.py --harness <id> <raw_log>
-   ```
-   - 当原始日志本身不包含模型名时（例如 `agy-cli`、`goose-cli`、部分 `codex-cli` 输出），请务必追加 `--model <模型ID>`（如 `--model gemini-4-neon`、`--model gpt-5.4`），以便脚本按对应提供方准确判定 `cache_write` 与折叠输入拆分口径。
-   - 可用 `--list` 查看脚本支持的全部 `--harness` 名称与别名；也支持传入 `-` 从标准输入读取日志。
-   - 脚本输出标准 JSON：
-     ```json
-     {
-       "harness": "...",
-       "model": "...",
-       "usage": {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0},
-       "notes": ["..."]
-     }
+2. **按支持清单分流解析 Usage**：
+   - **在 `parse_usage.py --list`（及上方清单）支持范围内的 CLI**：调用内置解析脚本归一化四栏 Token：
+     ```sh
+     python3 <repo_dir>/skills/ppm-submit/scripts/parse_usage.py --harness <id> <raw_log>
      ```
+     - 当原始日志本身不包含模型名时（例如 `agy-cli`、`goose-cli`、部分 `codex-cli` 输出），请务必追加 `--model <模型ID>`（如 `--model gemini-4-neon`、`--model gpt-5.4`），以便脚本按对应提供方准确判定 `cache_write` 与折叠输入拆分口径。
+     - 可用 `--list` 查看脚本支持的全部 `--harness` 名称与别名；也支持传入 `-` 从标准输入读取日志。
+     - 脚本输出标准 JSON：
+       ```json
+       {
+         "harness": "...",
+         "model": "...",
+         "usage": {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0},
+         "notes": ["..."]
+       }
+       ```
+   - **不在 `parse_usage.py --list` 中的 CLI（如 `cursor-cli`、`aider` 或未预置的新 CLI）**：跳过 `parse_usage.py`，直接按对应 `references/<cli>.md` 与 [SPEC.md](../../SPEC.md) 手工核算原始日志；凡无法核实的精确整数项或无法拆分的缓存项，一律填 `null`（作品仍可进入展览馆，切勿猜填 `0` 或把舍入文本当整数）。
 3. **核对四栏与 `notes`**：
    - `input`、`cache_read`、`cache_write`（仅独立计费 5 分钟缓存写）、`output`（含推理/思考 Token）四栏严格互斥。
    - **绝不把未知或缺失字段填成 `0`**；除明确证实无 1h 写（例如显式 `ephemeral_1h_input_tokens == 0` 细分，或无头 `goose run` 固定 5m TTL）外，凡日志中未证明为纯 5 分钟 TTL 的正缓存写，`parse_usage.py` 均按 `SPEC.md` 保守原则将 `cache_write` 默认置为 `null` 并在 `notes` 中保留原始写量，避免 1h 缓存写混入 5m 统计（该作品照常进入展览馆）。
@@ -169,7 +184,7 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
    - 首行为 PR 标题（严格格式：`Pelican: <model> / <harness> / <effort>`）。
    - 余下为 PR 正文模板，已自动填入与 `metadata.json` 一致的 `Spec`、`Version`、`Setup`、`Duration-ms`。
 3. **补全正文并保存到仓库外临时文件**：
-   - `- Method:` 写一行，交代实际启动方式（脱敏）、沙箱与纯净隔离方式、是否进行视觉自查、调试轮次与计时起止点。**切勿在 `- Method:` 或 `- Usage:` 中写字面尖括号重定向或占位符**（例如 `< prompt.txt > raw.log` 或 `<sandbox>`），因为 `check_submission.py` 会把 `<...>` 判定为未替换的模板占位符而拒收——请改用自然语言描述（如「标准输入传入 prompt.txt，标准输出保存到沙箱外日志」）。
+   - `- Method:` 写一行，交代实际启动方式（脱敏）、沙箱与纯净隔离方式、是否进行视觉自查、调试轮次与计时起止点（对于仅终态汇总的 `-o json` 运行，若无工具轨迹可核实，视觉自查与调试轮次请如实写「终态日志未记录，无法核实」，切勿猜测）。**切勿在 `- Method:` 或 `- Usage:` 中写字面尖括号重定向或占位符**（例如 `< prompt.txt > raw.log` 或 `<sandbox>`），因为 `check_submission.py` 会把 `<...>` 判定为未替换的模板占位符而拒收——请改用自然语言描述（如「标准输入传入 prompt.txt，标准输出保存到沙箱外日志」）。
    - `- Usage:` 写一行，交代是否通过 `parse_usage.py` 归一化、缓存扣重与推理含入情况，以及任何 `null` 缺项原因。
    - 替换掉模板中全部尖括号占位符。
    - 确认原创、无外部模型代打且计量真实后，勾选 `- [x] Original work: no copied answer or fabricated usage`。

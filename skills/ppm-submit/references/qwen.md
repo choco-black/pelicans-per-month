@@ -12,7 +12,7 @@
 
 ## 纯净沙箱启动命令
 
-每次挑战在仓库外部创建唯一临时根目录 `$RUN_DIR`（`mktemp -d` / GUID），在其下拆分互不嵌套的 `sandbox/`（仅复制 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）与 `logs/` 目录，切入 `sandbox/` 运行非交互会话，并将原始 JSON 输出保存到 `logs/` 路径。
+复用 `SKILL.md` 第 1 步在仓库外部创建的唯一临时根目录 `$RUN_DIR` / `$RunDir`（其下 `sandbox/` 已仅复制 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`），切入 `sandbox/` 运行非交互会话，并将原始 JSON 输出保存到互不嵌套的 `logs/` 路径。
 
 关键隔离参数说明（均来自 `QwenLM/qwen-code` 官方源码与 Headless 文档）：
 
@@ -27,11 +27,14 @@
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-qwen-XXXXXX")" || exit 1
+: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制四个题目文件到 \$RUN_DIR/sandbox}"
 RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
-SANDBOX="$RUN_DIR/sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+SANDBOX="$RUN_DIR/sandbox"
 RAW_LOG="$RUN_DIR/logs/qwen-raw.json"
-mkdir -p "$SANDBOX" "$RUN_DIR/logs" || exit 1
+mkdir -p "$RUN_DIR/logs" || exit 1
+for f in prompt.txt TASK.md acceptance.py ppm.py; do
+  [ -f "$SANDBOX/$f" ] || { echo "缺少 $SANDBOX/$f" >&2; exit 1; }
+done
 
 (
   cd "$SANDBOX" || exit 1
@@ -52,11 +55,16 @@ mkdir -p "$SANDBOX" "$RUN_DIR/logs" || exit 1
 ### Windows（PowerShell）
 
 ```powershell
-$RunDir  = Join-Path $env:TEMP ("ppm-qwen-" + [guid]::NewGuid().ToString("N"))
-$Sandbox = Join-Path $RunDir "sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制四个题目文件到 `$RunDir\sandbox" }
+$RunDir  = (Resolve-Path -LiteralPath $RunDir -ErrorAction Stop).Path
+$Sandbox = Join-Path $RunDir "sandbox"
 $LogDir  = Join-Path $RunDir "logs"
 $RawLog  = Join-Path $LogDir "qwen-raw.json"
-New-Item -ItemType Directory -Force -Path $Sandbox, $LogDir | Out-Null
+New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+foreach ($f in @("prompt.txt", "TASK.md", "acceptance.py", "ppm.py")) {
+  $p = Join-Path $Sandbox $f
+  if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "缺少 $p" }
+}
 
 $PrevOutputEncoding = $OutputEncoding
 $PrevConsoleEncoding = [Console]::OutputEncoding
@@ -67,7 +75,7 @@ try {
   [Console]::OutputEncoding = $utf8NoBom
   Push-Location -LiteralPath $Sandbox -ErrorAction Stop
   $pushed = $true
-  Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt") |
+  Get-Content -Raw -Encoding utf8 -LiteralPath (Join-Path $Sandbox "prompt.txt") |
     qwen `
       --safe-mode `
       --approval-mode yolo `
@@ -76,7 +84,7 @@ try {
       --chat-recording false `
       --model qwen3.8-max `
       --output-format json `
-    | Out-File -FilePath $RawLog -Encoding utf8
+    | Out-File -LiteralPath $RawLog -Encoding utf8
 } finally {
   if ($pushed) { Pop-Location }
   $OutputEncoding = $PrevOutputEncoding

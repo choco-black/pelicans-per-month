@@ -233,7 +233,7 @@ def report(entries,root):
     result['works'] = []
     for s in entries:
         result['works'].append(s)
-        if not s.get('qualified') or s.get('setup', 'clean') != 'clean' or None in s['usage'].values():
+        if not s.get('qualified') or s.get('setup') != 'clean' or None in s['usage'].values():
             result['gallery'].append(s['sample'])
         else:
             groups[tuple(s[k] for k in GROUP)].append(s)

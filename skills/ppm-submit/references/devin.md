@@ -12,7 +12,7 @@
 
 ## 纯净沙箱启动命令
 
-为每次运行创建唯一的临时根目录（内含互相独立的 `sandbox/`、`config/`、`logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）。先在 `config/` 目录创建临时纯净配置文件 `devin-clean.json`（务必显式将全部 `read_config_from` 来源置为 `false`，否则 Devin 默认会自动导入 Claude Code / Cursor / Windsurf / Codex / Copilot / OpenCode / Zed / Devin Cloud 的规则、技能、Hooks 与 MCP！）：
+复用 `SKILL.md` 第 1 步创建的独立临时目录 `$RUN_DIR`（Windows 为 `$RunDir`，内含 `sandbox/`、`config/`、`logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）。先在 `config/` 目录创建临时纯净配置文件 `devin-clean.json`（务必显式将全部 `read_config_from` 来源置为 `false`，否则 Devin 默认会自动导入 Claude Code / Cursor / Windsurf / Codex / Copilot / OpenCode / Zed / Devin Cloud 的规则、技能、Hooks 与 MCP！）：
 
 ```json
 {
@@ -48,13 +48,15 @@
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-devin-XXXXXX")" || exit 1
+: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制四个题目文件到 \$RUN_DIR/sandbox}"
 RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"
 CLEAN_CFG="$RUN_DIR/config/devin-clean.json"
 EXPORT_FILE="$RUN_DIR/logs/devin-export.json"
-mkdir -p "$SANDBOX" "$RUN_DIR/config" "$RUN_DIR/logs" || exit 1
-# 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 "$SANDBOX"
+mkdir -p "$RUN_DIR/config" "$RUN_DIR/logs" || exit 1
+for f in prompt.txt TASK.md acceptance.py ppm.py; do
+  [ -f "$SANDBOX/$f" ] || { echo "缺少 $SANDBOX/$f" >&2; exit 1; }
+done
 
 cat > "$CLEAN_CFG" <<'EOF'
 {
@@ -100,14 +102,18 @@ EOF
 > **Windows 沙箱提示**：`devin sandbox setup` 明确提示 Windows 上 `--sandbox` 仅支持在 WSL 2 内运行，Windows 原生终端传入 `--sandbox` 或 `--permission-mode autonomous` 会直接拒绝启动。因此在原生 Windows 上请使用 `--permission-mode dangerous` 配合独立空沙箱目录，或改在 WSL 2 中执行上述 Linux 命令。
 
 ```powershell
-$RunDir     = Join-Path $env:TEMP ("ppm-run-" + [guid]::NewGuid().ToString("N"))
+if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制四个题目文件到 `$RunDir\sandbox" }
+$RunDir     = (Resolve-Path -LiteralPath $RunDir).Path
 $Sandbox    = Join-Path $RunDir "sandbox"
 $CfgDir     = Join-Path $RunDir "config"
 $LogsDir    = Join-Path $RunDir "logs"
 $CleanCfg   = Join-Path $CfgDir "devin-clean.json"
 $ExportFile = Join-Path $LogsDir "devin-export.json"
-New-Item -ItemType Directory -Force -Path $Sandbox, $CfgDir, $LogsDir | Out-Null
-# 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 $Sandbox
+New-Item -ItemType Directory -Force -Path $CfgDir, $LogsDir | Out-Null
+foreach ($f in @("prompt.txt", "TASK.md", "acceptance.py", "ppm.py")) {
+  $p = Join-Path $Sandbox $f
+  if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "缺少 $p" }
+}
 
 @'
 {
@@ -128,7 +134,7 @@ New-Item -ItemType Directory -Force -Path $Sandbox, $CfgDir, $LogsDir | Out-Null
   "subagents_enabled": false,
   "permission_mode": "dangerous"
 }
-'@ | Set-Content -Path $CleanCfg -Encoding utf8
+'@ | Set-Content -LiteralPath $CleanCfg -Encoding utf8
 
 $pushed         = $false
 $prevPluginDisc = [Environment]::GetEnvironmentVariable("DEVIN_PLUGIN_DISCOVERY", "Process")

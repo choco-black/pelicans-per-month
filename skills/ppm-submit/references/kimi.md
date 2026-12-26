@@ -14,8 +14,8 @@
 
 ## 纯净/非交互启动命令
 
-每次挑战在仓库外部创建唯一临时根目录 `$RUN_DIR`（`mktemp -d` / GUID），在其下拆分互不嵌套的：
-1. `sandbox/`：仅含 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`；
+复用 `SKILL.md` 第 1 步在仓库外部创建的唯一临时根目录 `$RUN_DIR` / `$RunDir`，在其下使用互不嵌套的目录：
+1. `sandbox/`：已仅复制 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`；
 2. `empty-skills/`：空目录（传给 `--skills-dir`，用于彻底替换自动发现的个人/项目/`~/.agents/skills/` 技能目录）；
 3. `kimi-home/`：独立 `KIMI_CODE_HOME` 目录：
    - **订阅 / OAuth 登录**：先在独立目录执行一次 `KIMI_CODE_HOME="<kimi_home>" kimi login`（不安装任何插件、MCP 或 `AGENTS.md`）；
@@ -33,13 +33,16 @@
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-kimi-XXXXXX")" || exit 1
+: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制四个题目文件到 \$RUN_DIR/sandbox}"
 RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
-SANDBOX="$RUN_DIR/sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+SANDBOX="$RUN_DIR/sandbox"
 KIMI_HOME="$RUN_DIR/kimi-home"
 EMPTY_SKILLS="$RUN_DIR/empty-skills"
 STDOUT_LOG="$RUN_DIR/logs/kimi-stdout.jsonl"
-mkdir -p "$SANDBOX" "$KIMI_HOME" "$EMPTY_SKILLS" "$RUN_DIR/logs" || exit 1
+mkdir -p "$KIMI_HOME" "$EMPTY_SKILLS" "$RUN_DIR/logs" || exit 1
+for f in prompt.txt TASK.md acceptance.py ppm.py; do
+  [ -f "$SANDBOX/$f" ] || { echo "缺少 $SANDBOX/$f" >&2; exit 1; }
+done
 
 # 若使用 OAuth 订阅，先一次性登录该纯净目录：
 # KIMI_CODE_HOME="$KIMI_HOME" kimi login
@@ -61,6 +64,11 @@ mkdir -p "$SANDBOX" "$KIMI_HOME" "$EMPTY_SKILLS" "$RUN_DIR/logs" || exit 1
     --output-format stream-json \
     > "$STDOUT_LOG"
 )
+KIMI_EXIT=$?
+if [ "$KIMI_EXIT" -ne 0 ]; then
+  echo "kimi -p 退出失败 (exit=$KIMI_EXIT)" >&2
+  exit "$KIMI_EXIT"
+fi
 
 # 严格校验 session_id 非空且仅匹配唯一 sessions/<workspaceId>/<sessionId>/agents/main/wire.jsonl
 SID="$(python3 -c 'import json,sys
@@ -87,13 +95,18 @@ echo "Wire log: $WIRE_LOG"
 ### Windows（PowerShell）
 
 ```powershell
-$RunDir      = Join-Path $env:TEMP ("ppm-kimi-" + [guid]::NewGuid().ToString("N"))
-$Sandbox     = Join-Path $RunDir "sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
+if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制四个题目文件到 `$RunDir\sandbox" }
+$RunDir      = (Resolve-Path -LiteralPath $RunDir -ErrorAction Stop).Path
+$Sandbox     = Join-Path $RunDir "sandbox"
 $KimiHome    = Join-Path $RunDir "kimi-home"
 $EmptySkills = Join-Path $RunDir "empty-skills"
 $LogDir      = Join-Path $RunDir "logs"
 $StdoutLog   = Join-Path $LogDir "kimi-stdout.jsonl"
-New-Item -ItemType Directory -Force -Path $Sandbox, $KimiHome, $EmptySkills, $LogDir | Out-Null
+New-Item -ItemType Directory -Force -Path $KimiHome, $EmptySkills, $LogDir | Out-Null
+foreach ($f in @("prompt.txt", "TASK.md", "acceptance.py", "ppm.py")) {
+  $p = Join-Path $Sandbox $f
+  if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "缺少 $p" }
+}
 
 $Overrides = @{
   KIMI_CODE_HOME                   = $KimiHome
@@ -124,7 +137,9 @@ try {
     --model kimi-code/k3 `
     --skills-dir $EmptySkills `
     --output-format stream-json `
-    | Out-File -FilePath $StdoutLog -Encoding utf8
+    | Out-File -LiteralPath $StdoutLog -Encoding utf8
+  $KimiExit = $LASTEXITCODE
+  if ($KimiExit -ne 0) { throw "kimi -p 退出失败 (exit=$KimiExit)" }
 } finally {
   if ($pushed) { Pop-Location }
   [Console]::OutputEncoding = $PrevConsoleEncoding
@@ -136,7 +151,7 @@ try {
 # 严格校验 $Sid 非空且精确匹配唯一 sessions/<workspaceId>/<sessionId>/agents/main/wire.jsonl
 $Sid = (Get-Content -LiteralPath $StdoutLog -Encoding utf8 | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.type -eq "session.resume_hint" -and $_.session_id } | Select-Object -Last 1).session_id
 if ([string]::IsNullOrWhiteSpace($Sid)) { throw "Missing session_id in session.resume_hint" }
-$WireMatches = @(Get-ChildItem -Path (Join-Path $KimiHome "sessions") -Directory | ForEach-Object {
+$WireMatches = @(Get-ChildItem -LiteralPath (Join-Path $KimiHome "sessions") -Directory | ForEach-Object {
   $candidate = Join-Path $_.FullName (Join-Path $Sid "agents\main\wire.jsonl")
   if (Test-Path -LiteralPath $candidate -PathType Leaf) { $candidate }
 })

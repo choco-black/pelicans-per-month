@@ -61,7 +61,7 @@ def card(s,report,preview_dir=None):
             image = f'<img loading="lazy" alt="作品预览" src="{preview(path.read_bytes())}">'
     group = tuple(s[k] for k in ('model','harness','effort'))
     reasons = list(s.get('reasons',[]))
-    if 'setup' in s and s['setup'] != 'clean' and '非纯净环境' not in reasons:
+    if s.get('setup') != 'clean' and '非纯净环境' not in reasons:
         reasons.append('非纯净环境')
     group_ranked = [r for r in report['ranked'] if tuple(r['group'])==group]
     group_estimates = [r for r in report['estimates'] if tuple(r['group'])==group]
@@ -86,10 +86,9 @@ def card(s,report,preview_dir=None):
         for k,name in zip(('input','cache_read','cache_write','output'),('输入','缓存读','缓存写','输出'))
     )
     duration = f"{s['duration_ms']/1000:.2f} 秒" if s['duration_ms'] is not None else '耗时未知'
-    meta = [escape(s['harness']), escape(s['effort'])]
-    if 'setup' in s:
-        meta.append('纯净环境' if s['setup'] == 'clean' else '非纯净环境')
-    meta.append(f"@{escape(s['author'])}")
+    meta = [escape(s['harness']), escape(s['effort']),
+            '纯净环境' if s.get('setup') == 'clean' else '非纯净环境',
+            f"@{escape(s['author'])}"]
     return f"""<article class="entry">{image}<strong>{escape(s['model'])}</strong>
       <small>{' · '.join(meta)}</small>
       <p>{escape(status)}</p><small>{usage}<br>{duration}</small>

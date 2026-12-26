@@ -475,6 +475,20 @@ class ParseUsageTests(unittest.TestCase):
         self.assertIsNone(out_no_model["usage"]["cache_write"])
         self.assertEqual(out_no_model["usage"]["input"], 2302)
 
+        # Standalone cache_creation_1h_input_tokens in AGY -> cache_write=None AND input=None
+        payload_1h_only = {
+            "status": "SUCCESS",
+            "usage": {
+                "input_tokens": 10000,
+                "output_tokens": 500,
+                "cache_read_tokens": 6000,
+                "cache_creation_1h_input_tokens": 1200,
+            },
+        }
+        out_1h = parse_usage.parse_log("agy-cli", json.dumps(payload_1h_only), model_hint="gemini-4-neon")
+        self.assertIsNone(out_1h["usage"]["cache_write"])
+        self.assertIsNone(out_1h["usage"]["input"])
+
         out_claude = parse_usage.parse_log("agy-cli", json.dumps(payload), model_hint="claude-opus-5.5")
         self.assertIsNone(out_claude["usage"]["cache_write"])
         self.assertIsNone(out_claude["usage"]["input"])
@@ -640,6 +654,30 @@ class ParseUsageTests(unittest.TestCase):
         out_conf = parse_usage.parse_log("devin-cli", json.dumps(atif_conflict))
         self.assertIsNone(out_conf["usage"]["cache_write"])
         self.assertIsNone(out_conf["usage"]["input"])
+
+        # Step-level conflict (cache_creation_input_tokens=0 vs ephemeral_5m=100) -> cache_write=None & input=None
+        atif_step_conflict = {
+            "agent": {"model_name": "gpt-5.4"},
+            "steps": [
+                {
+                    "step_id": 1,
+                    "source": "agent",
+                    "metrics": {
+                        "prompt_tokens": 5000,
+                        "completion_tokens": 200,
+                        "cached_tokens": 3000,
+                        "extra": {
+                            "cache_creation_input_tokens": 0,
+                            "cache_creation": {"ephemeral_5m_input_tokens": 100, "ephemeral_1h_input_tokens": 0},
+                        },
+                    },
+                }
+            ],
+            "final_metrics": {"total_prompt_tokens": 5000, "total_completion_tokens": 200, "total_cached_tokens": 3000},
+        }
+        out_sc = parse_usage.parse_log("devin-cli", json.dumps(atif_step_conflict))
+        self.assertIsNone(out_sc["usage"]["cache_write"])
+        self.assertIsNone(out_sc["usage"]["input"])
 
         # Step with None cache_creation_input_tokens and None ephemeral_5m MUST NOT crash with TypeError!
         atif_none_cw = {
@@ -1054,6 +1092,11 @@ class ParseUsageTests(unittest.TestCase):
         self.assertIsNone(out3["usage"]["cache_write"])
         self.assertIsNone(out3["usage"]["input"])
 
+        # >1 complete Goose export document in one log MUST raise ValueError
+        with self.assertRaises(ValueError) as ctx_g:
+            parse_usage.parse_log("goose-cli", json.dumps(doc) + "\n" + json.dumps(doc))
+        self.assertIn("完整导出文档", str(ctx_g.exception))
+
     # 12. Kimi Code CLI
     def test_kimi_wire_jsonl_filters_prediction_and_nulls_unverified_positive_cw(self):
         lines = [
@@ -1174,6 +1217,39 @@ class ParseUsageTests(unittest.TestCase):
         with self.assertRaises(ValueError) as ctx4:
             parse_usage.parse_log("claude-code", huge_in)
         self.assertIn("10^12", str(ctx4.exception))
+
+        # Non-dict elements inside JSON arrays MUST raise ValueError (not silently filtered)
+        with self.assertRaises(ValueError):
+            parse_usage.parse_log("qwen-code", json.dumps([123, {"type": "result", "usage": {"input_tokens": 10, "output_tokens": 5}}]))
+
+        # Flat/nested 1h write exceeding total_cw -> both cache_write and raw_cw become None (input null on inclusive)
+        exceed_1h = json.dumps({
+            "type": "result",
+            "usage": {
+                "input_tokens": 10000,
+                "cache_read_input_tokens": 6000,
+                "cache_creation_input_tokens": 500,
+                "cache_creation_1h_input_tokens": 900,
+                "output_tokens": 300,
+            },
+        })
+        out_ex1 = parse_usage.parse_log("qwen-code", exceed_1h, model_hint="claude-opus-5.5")
+        self.assertIsNone(out_ex1["usage"]["cache_write"])
+        self.assertIsNone(out_ex1["usage"]["input"])
+
+        exceed_nested_1h = json.dumps({
+            "type": "result",
+            "usage": {
+                "input_tokens": 10000,
+                "cache_read_input_tokens": 6000,
+                "cache_creation_input_tokens": 500,
+                "cache_creation": {"ephemeral_1h_input_tokens": 900},
+                "output_tokens": 300,
+            },
+        })
+        out_ex2 = parse_usage.parse_log("qwen-code", exceed_nested_1h, model_hint="claude-opus-5.5")
+        self.assertIsNone(out_ex2["usage"]["cache_write"])
+        self.assertIsNone(out_ex2["usage"]["input"])
 
         # Boundary regex: studio3-pro must NOT match o3; openai/o3-mini MUST match
         self.assertFalse(parse_usage._is_no_cache_write_model("studio3-pro"))

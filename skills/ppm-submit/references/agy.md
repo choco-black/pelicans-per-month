@@ -12,7 +12,7 @@
 
 ## 纯净沙箱启动命令
 
-为每次运行创建唯一的临时根目录（内含互相独立的 `sandbox/`、`config/`、`logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）。先在 `config/` 目录准备临时设置覆盖文件 `agy-clean.json`（`--settings` 仅对本次会话生效，不会写回 `~/.gemini/antigravity-cli/settings.json`）：
+复用 `SKILL.md` 第 1 步创建的独立临时目录 `$RUN_DIR`（Windows 为 `$RunDir`，内含 `sandbox/`、`config/`、`logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）。先在 `config/` 目录准备临时设置覆盖文件 `agy-clean.json`（`--settings` 仅对本次会话生效，不会写回 `~/.gemini/antigravity-cli/settings.json`）：
 
 ```json
 {
@@ -39,13 +39,15 @@
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-agy-XXXXXX")" || exit 1
+: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制四个题目文件到 \$RUN_DIR/sandbox}"
 RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"
 CLEAN_CFG="$RUN_DIR/config/agy-clean.json"
 RAW_LOG="$RUN_DIR/logs/agy-raw.json"
-mkdir -p "$SANDBOX" "$RUN_DIR/config" "$RUN_DIR/logs" || exit 1
-# 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 "$SANDBOX"
+mkdir -p "$RUN_DIR/config" "$RUN_DIR/logs" || exit 1
+for f in prompt.txt TASK.md acceptance.py ppm.py; do
+  [ -f "$SANDBOX/$f" ] || { echo "缺少 $SANDBOX/$f" >&2; exit 1; }
+done
 
 cat > "$CLEAN_CFG" <<'EOF'
 {
@@ -80,14 +82,18 @@ PROMPT_TEXT="$(cat "$SANDBOX/prompt.txt")"
 ### Windows（PowerShell）
 
 ```powershell
-$RunDir   = Join-Path $env:TEMP ("ppm-run-" + [guid]::NewGuid().ToString("N"))
+if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制四个题目文件到 `$RunDir\sandbox" }
+$RunDir   = (Resolve-Path -LiteralPath $RunDir).Path
 $Sandbox  = Join-Path $RunDir "sandbox"
 $CfgDir   = Join-Path $RunDir "config"
 $LogsDir  = Join-Path $RunDir "logs"
 $CleanCfg = Join-Path $CfgDir "agy-clean.json"
 $RawLog   = Join-Path $LogsDir "agy-raw.json"
-New-Item -ItemType Directory -Force -Path $Sandbox, $CfgDir, $LogsDir | Out-Null
-# 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 $Sandbox
+New-Item -ItemType Directory -Force -Path $CfgDir, $LogsDir | Out-Null
+foreach ($f in @("prompt.txt", "TASK.md", "acceptance.py", "ppm.py")) {
+  $p = Join-Path $Sandbox $f
+  if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "缺少 $p" }
+}
 
 @'
 {
@@ -100,9 +106,9 @@ New-Item -ItemType Directory -Force -Path $Sandbox, $CfgDir, $LogsDir | Out-Null
     "deny": ["mcp(*)"]
   }
 }
-'@ | Set-Content -Path $CleanCfg -Encoding utf8
+'@ | Set-Content -LiteralPath $CleanCfg -Encoding utf8
 
-$PromptText        = Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt")
+$PromptText        = Get-Content -LiteralPath (Join-Path $Sandbox "prompt.txt") -Raw -Encoding utf8
 $pushed            = $false
 $prevConsoleOutEnc = [Console]::OutputEncoding
 try {
@@ -118,7 +124,7 @@ try {
     --model gemini-4-neon `
     --effort high `
     --output-format json `
-    | Out-File -FilePath $RawLog -Encoding utf8
+    | Out-File -LiteralPath $RawLog -Encoding utf8
 } finally {
   if ($pushed) { Pop-Location }
   [Console]::OutputEncoding = $prevConsoleOutEnc
