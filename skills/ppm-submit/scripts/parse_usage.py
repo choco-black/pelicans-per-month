@@ -5,7 +5,8 @@ Python 3.11+, standard library only. Strictly follows SPEC.md normalization:
 - Four mutually exclusive non-negative integer columns: input, cache_read,
   cache_write (5-minute cache write only), output (including reasoning/thinking).
 - Deduplicates streaming / repeated / cumulative events.
-- Rejects multi-session logs and truncated/corrupt JSON lines.
+- Rejects multi-session / multi-thread logs, truncated/corrupt JSON lines, and
+  counts outside ppm.py bounds (output == 0 or any field >= 10**12).
 - Subtracts cache tokens from input ONLY for inclusive providers/CLIs.
 - Adds reasoning/thinking tokens into output ONLY where output excludes them.
 - Defaults positive cache_write to null whenever 5m-only TTL is not explicitly
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 FIELDS = ("input", "cache_read", "cache_write", "output")
+MAX_TOKEN_BOUND = 10**12
 
 _ANTHROPIC_RE = re.compile(r"(?:^|[/._-])(?:claude|anthropic)(?:$|[/._-])")
 _NO_CACHE_WRITE_RE = re.compile(
@@ -90,7 +92,8 @@ def _load_json_records(text: str) -> tuple[Any, list[dict[str, Any]], int]:
 
     - Splits lines ONLY on physical LF (stripping trailing CR) so U+2028/U+2029
       inside JSON string literals never split records.
-    - Supports banner lines preceding single or multi-line JSON objects/arrays.
+    - Allows non-JSON banner lines ONLY before the first parsed JSON record;
+      once structured records begin, any non-empty unparseable line raises ValueError.
     - Raises ValueError on truncated or corrupt JSON lines starting with '{'/'['.
     """
     stripped = text.strip()
@@ -110,7 +113,6 @@ def _load_json_records(text: str) -> tuple[Any, list[dict[str, Any]], int]:
             raise ValueError("JSON 数组中不包含任何对象记录")
         return parsed, dicts, 0
 
-    # Split strictly on physical LF, tracking exact character offsets in text
     raw_lines = text.split("\n")
     line_starts: list[int] = []
     pos = 0
@@ -143,7 +145,6 @@ def _load_json_records(text: str) -> tuple[Any, list[dict[str, Any]], int]:
                     raise ValueError(
                         f"第 {i + 1} 行 JSON 损坏或截断，无法解析: {exc.msg}"
                     ) from exc
-                # Find the physical line containing end_offset - 1
                 end_line = i
                 while end_line + 1 < num_lines and line_starts[end_line + 1] <= end_offset - 1:
                     end_line += 1
@@ -157,12 +158,24 @@ def _load_json_records(text: str) -> tuple[Any, list[dict[str, Any]], int]:
                 if isinstance(obj, dict):
                     records.append(obj)
                 elif isinstance(obj, list):
-                    records.extend(item for item in obj if isinstance(item, dict))
+                    dicts = [item for item in obj if isinstance(item, dict)]
+                    if dicts:
+                        records.extend(dicts)
+                    elif records:
+                        raise ValueError(f"第 {i + 1} 行出现不含对象的 JSON 数组，日志格式异常")
+                    else:
+                        skipped += 1
+                elif records:
+                    raise ValueError(f"第 {i + 1} 行在结构化记录后出现非对象 JSON 值")
                 else:
                     skipped += 1
                 i = end_line + 1
                 continue
 
+            if records:
+                raise ValueError(
+                    f"第 {i + 1} 行在结构化 JSON 记录之后出现无法解析的内容（可能缺前导 '{{'、含多余 BOM 或日志损坏）"
+                )
             skipped += 1
             i += 1
             continue
@@ -170,7 +183,15 @@ def _load_json_records(text: str) -> tuple[Any, list[dict[str, Any]], int]:
         if isinstance(obj, dict):
             records.append(obj)
         elif isinstance(obj, list):
-            records.extend(item for item in obj if isinstance(item, dict))
+            dicts = [item for item in obj if isinstance(item, dict)]
+            if dicts:
+                records.extend(dicts)
+            elif records:
+                raise ValueError(f"第 {i + 1} 行出现不含对象的 JSON 数组，日志格式异常")
+            else:
+                skipped += 1
+        elif records:
+            raise ValueError(f"第 {i + 1} 行在结构化记录后出现非对象 JSON 值")
         else:
             skipped += 1
         i += 1
@@ -194,22 +215,29 @@ def _check_single_session(top: Any, records: list[dict[str, Any]]) -> None:
             if isinstance(val, str) and val.strip():
                 session_ids.add(val.strip())
 
-    for r in records:
-        _collect(r)
+    def _inspect_container(obj: Any) -> None:
+        if not isinstance(obj, dict):
+            return
+        _collect(obj)
         for subkey in ("data", "part", "result", "info", "metadata"):
-            sub = r.get(subkey)
+            sub = obj.get(subkey)
             if isinstance(sub, dict):
                 _collect(sub)
+        msgs = obj.get("messages")
+        if isinstance(msgs, list):
+            for msg in msgs:
+                if not isinstance(msg, dict):
+                    continue
+                _collect(msg)
+                _collect(msg.get("info"))
+                if isinstance(msg.get("parts"), list):
+                    for p in msg["parts"]:
+                        _collect(p)
 
-    if isinstance(top, dict) and isinstance(top.get("messages"), list):
-        for msg in top["messages"]:
-            if not isinstance(msg, dict):
-                continue
-            _collect(msg)
-            _collect(msg.get("info"))
-            if isinstance(msg.get("parts"), list):
-                for p in msg["parts"]:
-                    _collect(p)
+    for r in records:
+        _inspect_container(r)
+    if isinstance(top, dict) and all(top is not r for r in records):
+        _inspect_container(top)
 
     if len(session_ids) > 1:
         ids_str = ", ".join(sorted(session_ids))
@@ -218,17 +246,36 @@ def _check_single_session(top: Any, records: list[dict[str, Any]]) -> None:
         )
 
 
+def _validate_ppm_bounds(out: dict[str, Any]) -> None:
+    """Validate final non-None usage values against ppm.py acceptance bounds."""
+    usage = out["usage"]
+    for k in FIELDS:
+        v = usage[k]
+        if v is None:
+            continue
+        if type(v) is not int or v < 0 or v >= MAX_TOKEN_BOUND:
+            raise ValueError(
+                f"解析得到的 usage.{k}={v!r} 超出 PPM v1 合法整数范围 [0, 10^12)，请核查原始日志"
+            )
+    if usage["output"] == 0:
+        raise ValueError(
+            "解析得到的 usage.output=0，PPM v1 (ppm.py) 拒收 output==0 的样本；"
+            "请确认底层 CLI 是否正常产出了回复，或检查原始日志是否不完整"
+        )
+
+
 def _extract_anthropic_cache_write(
     usage: dict[str, Any], notes: list[str]
 ) -> tuple[int | None, int | None, bool]:
     """Extract verified 5-minute cache write from Anthropic-style usage dict.
 
-    Returns (verified_5m_cw, raw_cw, has_unverified_or_1h).
+    Returns (verified_5m_cw, raw_cw, has_unverified_or_1h_or_conflict).
     - Explicit 0 stays 0.
     - Positive cache_write stays numeric ONLY when explicit 5m breakdown confirms
       ephemeral_1h_input_tokens == 0 and matches cache_creation_input_tokens (if present).
-    - Unverified positive cache_write or 1h cache_write returns (None, raw_cw, True)
-      with raw count recorded in notes.
+    - raw_cw is numeric ONLY when total_cw is known (and not conflicting) OR
+      both e5m and e1h are known; otherwise raw_cw is None so inclusive-input
+      callers never subtract an incomplete or conflicting write count.
     """
     total_cw = _as_nonneg_int(usage.get("cache_creation_input_tokens"))
     c1h_flat = _as_nonneg_int(usage.get("cache_creation_1h_input_tokens"))
@@ -247,13 +294,15 @@ def _extract_anthropic_cache_write(
         raw_from_cc = (
             total_cw
             if total_cw is not None
-            else (
-                (e5m + e1h)
-                if (e5m is not None and e1h is not None)
-                else e5m
-            )
+            else ((e5m + e1h) if (e5m is not None and e1h is not None) else None)
         )
         if e1h is not None and e1h > 0:
+            if total_cw is not None and e5m is not None and total_cw != e5m + e1h:
+                notes.append(
+                    f"cache_creation_input_tokens ({total_cw}) 与 ephemeral_5m ({e5m}) + ephemeral_1h ({e1h}) 不一致，"
+                    "cache_write 已置为 null。"
+                )
+                return None, None, True
             notes.append(
                 f"检测到 Anthropic 1h 缓存写 (ephemeral_1h_input_tokens={e1h}"
                 + (f"，总写量={raw_from_cc}" if raw_from_cc is not None else "")
@@ -267,18 +316,22 @@ def _extract_anthropic_cache_write(
                     f"cache_creation_input_tokens ({total_cw}) 与 ephemeral_5m_input_tokens ({e5m}) 不一致，"
                     "存在冲突或非 5m 缓存写，cache_write 已置为 null。"
                 )
-                return None, total_cw, True
+                return None, None, True
             if e5m == 0:
-                if e1h in (None, 0):
+                if total_cw == 0 or e1h == 0:
                     return 0, 0, False
-            else:
-                if e1h == 0:
-                    return e5m, e5m, False
                 notes.append(
-                    f"检测到正缓存写 (ephemeral_5m_input_tokens={e5m}) 但缺少 ephemeral_1h_input_tokens=0 确认，"
-                    "按 SPEC.md 保守原则已将 cache_write 置为 null。"
+                    "cache_creation 仅含 ephemeral_5m_input_tokens=0 但缺少 total 与 ephemeral_1h_input_tokens，"
+                    "无法确认无 1h 缓存写，cache_write 已置为 null。"
                 )
-                return None, raw_from_cc, True
+                return None, None, True
+            if e1h == 0:
+                return e5m, e5m, False
+            notes.append(
+                f"检测到正缓存写 (ephemeral_5m_input_tokens={e5m}) 但缺少 ephemeral_1h_input_tokens=0 确认，"
+                "按 SPEC.md 保守原则已将 cache_write 置为 null。"
+            )
+            return None, total_cw, True
 
     if total_cw is not None:
         if total_cw == 0:
@@ -332,7 +385,6 @@ def _parse_claude(
     usage = res.get("usage") if isinstance(res.get("usage"), dict) else None
     model_usage = res.get("modelUsage") if isinstance(res.get("modelUsage"), dict) else None
 
-    # Extract log model BEFORE falling back to model_hint
     log_model: str | None = None
     if model_usage:
         models = list(model_usage.keys())
@@ -368,7 +420,6 @@ def _parse_claude(
                     break
     model = _resolve_model(log_model, model_hint, notes)
 
-    # Check ALL modelUsage entries for 1h writes BEFORE any single-model return path
     has_1h_in_model_usage = False
     if model_usage:
         for m_name, entry in model_usage.items():
@@ -382,9 +433,10 @@ def _parse_claude(
                 notes.append(f"modelUsage[{m_name}] 检测到 1h 缓存写，cache_write 已置为 null。")
 
     cw_verified_usage: int | None = None
+    raw_cw_usage: int | None = None
     cw_unverified_or_1h = False
     if usage is not None:
-        cw_verified_usage, _, cw_unverified_or_1h = _extract_anthropic_cache_write(usage, notes)
+        cw_verified_usage, raw_cw_usage, cw_unverified_or_1h = _extract_anthropic_cache_write(usage, notes)
 
     if model_usage and len(model_usage) > 1:
         inp_sum = cr_sum = cw_sum = out_sum = 0
@@ -436,12 +488,30 @@ def _parse_claude(
         cr = _as_nonneg_int(usage.get("cache_read_input_tokens"))
         cw = None if (has_1h_in_model_usage or cw_unverified_or_1h) else cw_verified_usage
         out = _as_nonneg_int(usage.get("output_tokens"))
+
+        # Single-model cross-check: result.usage raw cache_creation vs modelUsage[m].cacheCreationInputTokens
+        if model_usage and len(model_usage) == 1:
+            m_key, entry = next(iter(model_usage.items()))
+            if isinstance(entry, dict):
+                mu_cw = _as_nonneg_int(entry.get("cacheCreationInputTokens"))
+                cmp_usage_cw = (
+                    _as_nonneg_int(usage.get("cache_creation_input_tokens"))
+                    if "cache_creation_input_tokens" in usage
+                    else raw_cw_usage
+                )
+                if mu_cw is not None and cmp_usage_cw is not None and cmp_usage_cw != mu_cw:
+                    cw = None
+                    notes.append(
+                        f"result.usage 缓存写 ({cmp_usage_cw}) 与 modelUsage[{m_key}].cacheCreationInputTokens ({mu_cw}) 不一致，"
+                        "cache_write 已置为 null。"
+                    )
+
         if inp is None:
             notes.append("result.usage 缺少 input_tokens，input 记 null。")
         if cr is None:
             notes.append("result.usage 缺少 cache_read_input_tokens，cache_read 记 null。")
         if cw is None and not has_1h_in_model_usage and not cw_unverified_or_1h:
-            notes.append("result.usage 缺少 cache_creation_input_tokens，cache_write 记 null。")
+            notes.append("result.usage 缺少或存在冲突的 cache_creation_input_tokens，cache_write 记 null。")
         if out is None:
             notes.append("result.usage 缺少 output_tokens，output 记 null。")
         return _result("claude-code", model, inp, cr, cw, out, notes)
@@ -473,14 +543,30 @@ def _parse_codex(
     top: Any, records: list[dict[str, Any]], model_hint: str | None
 ) -> dict[str, Any]:
     notes: list[str] = []
+
+    # Reject logs containing >1 distinct thread.started.thread_id
+    thread_ids: set[str] = set()
+    for r in records:
+        if r.get("type") == "thread.started":
+            tid = r.get("thread_id")
+            if isinstance(tid, str) and tid.strip():
+                thread_ids.add(tid.strip())
+    if len(thread_ids) > 1:
+        raise ValueError(
+            f"Codex 日志包含多个不同 thread_id ({', '.join(sorted(thread_ids))})，请仅传入单次独立会话的日志"
+        )
+
     log_model: str | None = None
     for r in records:
         if isinstance(r.get("model"), str) and r["model"]:
             log_model = r["model"]
     model = _resolve_model(log_model, model_hint, notes)
 
+    started_count = sum(1 for r in records if r.get("type") == "turn.started")
+    failed_turns = [r for r in records if r.get("type") == "turn.failed"]
     raw_turns = [r for r in records if r.get("type") == "turn.completed"]
-    if not raw_turns:
+
+    if not raw_turns and not failed_turns and started_count == 0:
         raise ValueError("未找到 Codex CLI type='turn.completed' 事件")
 
     turns: list[dict[str, Any]] = []
@@ -495,6 +581,15 @@ def _parse_codex(
                 turns.append(ev)
         else:
             turns.append(ev)
+
+    if failed_turns or started_count > len(turns):
+        if failed_turns:
+            notes.append(f"检测到 {len(failed_turns)} 条 turn.failed 事件，部分失败轮次可能未上报完整用量，用量记 null。")
+        if started_count > len(turns):
+            notes.append(
+                f"turn.started ({started_count}) 多于 turn.completed ({len(turns)})，存在未完成或丢失用量的轮次，用量记 null。"
+            )
+        return _result("codex-cli", model, None, None, None, None, notes)
 
     inp_sum = cr_sum = cw_sum = out_sum = 0
     inp_ok = cr_ok = out_ok = True
@@ -566,9 +661,15 @@ def _parse_codex(
                 "已从 input 中扣减该数值，按 SPEC.md 保守原则 cache_write 置为 null。"
             )
     else:
-        # cache_write_input_tokens absent on all turns
-        if model is None or _is_no_cache_write_model(model):
+        if _is_no_cache_write_model(model):
             cw = 0
+        elif model is None:
+            cw = None
+            inp_ok = False
+            notes.append(
+                "Codex 日志未包含模型名且缺少 cache_write_input_tokens，无法确认无缓存写费；"
+                "若所测为 OpenAI 等无独立缓存写费模型，请追加 --model <模型ID>（如 --model gpt-5.4）以置 cache_write=0 并计算 input。"
+            )
         elif _is_anthropic_model(model):
             cw = None
             inp_ok = False
@@ -615,17 +716,24 @@ def _parse_gemini(
 ) -> dict[str, Any]:
     notes: list[str] = []
 
-    target: dict[str, Any] | None = None
+    # Select ONLY the LAST authoritative stats/result record (never skip a degraded final result!)
+    last_stats_rec: dict[str, Any] | None = None
     if isinstance(top, dict) and isinstance(top.get("stats"), dict):
-        target = top
+        last_stats_rec = top
     else:
         for r in reversed(records):
-            if isinstance(r.get("stats"), dict) and isinstance(r["stats"].get("models"), dict):
-                target = r
+            if isinstance(r.get("stats"), dict) and (
+                isinstance(r["stats"].get("models"), dict) or r.get("type") == "result"
+            ):
+                last_stats_rec = r
                 break
 
-    if target is not None and isinstance(target["stats"].get("models"), dict):
-        models_dict = target["stats"]["models"]
+    if last_stats_rec is None:
+        raise ValueError("未找到 Gemini CLI stats.models（-o json）或 result.stats（-o stream-json）结构")
+
+    stats = last_stats_rec["stats"]
+    if isinstance(stats.get("models"), dict):
+        models_dict = stats["models"]
         if not models_dict:
             notes.append("stats.models 为空，无法提取 Token 用量。")
             return _result("gemini-cli", model_hint, None, None, 0, None, notes)
@@ -651,19 +759,31 @@ def _parse_gemini(
                 continue
             v_cr = _as_nonneg_int(tokens.get("cached"))
             v_inp = _as_nonneg_int(tokens.get("input"))
-            if v_inp is None:
-                v_prompt = _as_nonneg_int(tokens.get("prompt"))
+            v_prompt = _as_nonneg_int(tokens.get("prompt"))
+
+            if v_inp is not None and v_prompt is not None and v_cr is not None:
+                if v_prompt < v_cr or v_inp != v_prompt - v_cr:
+                    notes.append(
+                        f"模型 {m_name} 的 tokens.input ({v_inp}) 与 prompt ({v_prompt}) - cached ({v_cr}) 不一致，input 置为 null。"
+                    )
+                    v_inp = None
+            elif v_inp is None:
                 if v_prompt is not None and v_cr is not None:
                     diff = v_prompt - v_cr
                     if diff >= 0:
                         v_inp = diff
                     else:
                         notes.append(f"模型 {m_name} prompt ({v_prompt}) 小于 cached ({v_cr})，input 置为 null。")
-            v_tool = _as_nonneg_int(tokens.get("tool"))
-            if v_tool is not None and v_tool > 0:
-                tool_sum += v_tool
-                if v_inp is not None:
-                    v_inp += v_tool
+
+            if "tool" in tokens:
+                v_tool = _as_nonneg_int(tokens.get("tool"))
+                if v_tool is None:
+                    notes.append(f"模型 {m_name} 的 tokens.tool 字段值非法 ({tokens.get('tool')!r})，input 置为 null。")
+                    v_inp = None
+                elif v_tool > 0:
+                    tool_sum += v_tool
+                    if v_inp is not None:
+                        v_inp += v_tool
 
             v_cand = _as_nonneg_int(tokens.get("candidates"))
             v_thoughts = _as_nonneg_int(tokens.get("thoughts"))
@@ -695,24 +815,18 @@ def _parse_gemini(
             notes,
         )
 
-    stream_results = [
-        r for r in records if r.get("type") == "result" and isinstance(r.get("stats"), dict)
-    ]
-    if stream_results:
-        st = stream_results[-1]["stats"]
-        cr = _as_nonneg_int(st.get("cached"))
-        inp = _as_nonneg_int(st.get("input"))
-        if inp is None:
-            in_all = _as_nonneg_int(st.get("input_tokens"))
-            if in_all is not None and cr is not None and in_all >= cr:
-                inp = in_all - cr
-        notes.append(
-            "检测到 gemini -o stream-json 输出：result.stats 丢弃了 thoughts 思考 token，"
-            "无法还原含推理的 output，已将 output 置为 null；请改用 gemini -o json 重新导出。"
-        )
-        return _result("gemini-cli", model_hint, inp, cr, 0, None, notes)
-
-    raise ValueError("未找到 Gemini CLI stats.models（-o json）或 result.stats（-o stream-json）结构")
+    # Degraded final result (e.g. -o stream-json without stats.models)
+    cr = _as_nonneg_int(stats.get("cached"))
+    inp = _as_nonneg_int(stats.get("input"))
+    if inp is None:
+        in_all = _as_nonneg_int(stats.get("input_tokens"))
+        if in_all is not None and cr is not None and in_all >= cr:
+            inp = in_all - cr
+    notes.append(
+        "检测到 gemini -o stream-json 输出：result.stats 丢弃了 thoughts 思考 token，"
+        "无法还原含推理的 output，已将 output 置为 null；请改用 gemini -o json 重新导出。"
+    )
+    return _result("gemini-cli", model_hint, inp, cr, 0, None, notes)
 
 
 def _parse_agy(
@@ -763,7 +877,7 @@ def _parse_agy(
     v_out = _as_nonneg_int(usage.get("output_tokens"))
     v_think = _as_nonneg_int(usage.get("thinking_tokens"))
 
-    has_cw = "cache_write_tokens" in usage or "cache_creation_input_tokens" in usage
+    has_cw = "cache_write_tokens" in usage or "cache_creation_input_tokens" in usage or "cache_creation" in usage
     cw_raw: int | None = None
     cw: int | None = None
     unseparated_anthropic_cw = False
@@ -989,7 +1103,6 @@ def _parse_devin(
     if len(step_models) > 1:
         notes.append(f"steps 中出现多个模型 ({', '.join(step_models)})，注意单次挑战须固定单一模型。")
 
-    # Include ALL source=="agent" steps (even if metrics missing!) plus any step carrying metrics
     agent_steps = [
         st for st in steps
         if isinstance(st, dict) and (st.get("source") == "agent" or "metrics" in st)
@@ -1021,7 +1134,6 @@ def _parse_devin(
     if total_cached is None:
         total_cached = _sum_step_field("cached_tokens")
 
-    # Validate per-step underflow BEFORE summing
     step_underflow = False
     for st in agent_steps:
         m = st.get("metrics")
@@ -1058,13 +1170,20 @@ def _parse_devin(
         if isinstance(m, dict) and _check_extra_1h(m.get("extra")):
             has_1h = True
 
-    # Extract cache_creation_input_tokens without double counting final_metrics and steps
     raw_cw: int | None = None
     verified_5m_cw: int | None = None
     partial_step_cw = False
+    fm_cw_conflict = False
 
-    if "cache_creation_input_tokens" in fm_extra:
-        verified_5m_cw, raw_cw, _ = _extract_anthropic_cache_write(fm_extra, notes)
+    if (
+        "cache_creation_input_tokens" in fm_extra
+        or "cache_creation" in fm_extra
+        or "cache_creation_1h_input_tokens" in fm_extra
+    ):
+        verified_5m_cw, raw_cw, fm_cw_unverified = _extract_anthropic_cache_write(fm_extra, notes)
+        if fm_cw_unverified and raw_cw is None:
+            # Conflict or incomplete breakdown in final_metrics.extra — never reset to 0!
+            fm_cw_conflict = True
     elif agent_steps:
         step_cws: list[int | None] = []
         step_verified_5m_all = True
@@ -1079,7 +1198,9 @@ def _parse_devin(
                 steps_with_key += 1
                 v_cw = _as_nonneg_int(ex.get("cache_creation_input_tokens"))
                 step_cws.append(v_cw)
-                if v_cw == 0:
+                if v_cw is None:
+                    step_verified_5m_all = False
+                elif v_cw == 0:
                     pass
                 else:
                     cc = ex.get("cache_creation")
@@ -1110,7 +1231,7 @@ def _parse_devin(
     if has_1h:
         cache_write: int | None = None
         notes.append("ATIF 导出检测到 Anthropic 1h 缓存写，cache_write 已置为 null。")
-    elif partial_step_cw:
+    elif fm_cw_conflict or partial_step_cw:
         cache_write = None
     elif verified_5m_cw is not None:
         cache_write = verified_5m_cw
@@ -1130,8 +1251,10 @@ def _parse_devin(
         notes.append("ATIF 导出未包含 cache_creation_input_tokens，对 Anthropic 或未知模型 cache_write 记 null。")
 
     inp: int | None
-    if step_underflow:
+    if step_underflow or fm_cw_conflict:
         inp = None
+        if fm_cw_conflict:
+            notes.append("final_metrics.extra 缓存写字段存在冲突或不完整，无法安全拆分 input，已置为 null。")
     elif total_prompt is None or total_cached is None:
         inp = None
         notes.append("ATIF 缺少 total_prompt_tokens 或 total_cached_tokens，无法扣减缓存读，input 记 null。")
@@ -1224,7 +1347,6 @@ def _parse_qwen(
                 cand_sum += v_cand
                 thoughts_sum += v_th
 
-        # Per-field fallback to result.usage.cache_read_input_tokens when stats.models omits cached
         if not cached_ok and res_usage is not None:
             fb_cr = _as_nonneg_int(res_usage.get("cache_read_input_tokens"))
             if fb_cr is not None:
@@ -1234,9 +1356,37 @@ def _parse_qwen(
 
         any_anthropic = any(_is_anthropic_model(m) for m in model_names)
         if any_anthropic:
+            # If result.usage matches prompt_sum and explicitly gives cache_creation info, use it!
+            res_in = _as_nonneg_int(res_usage.get("input_tokens")) if res_usage is not None else None
+            if (
+                prompt_ok
+                and cached_ok
+                and not per_model_underflow
+                and res_usage is not None
+                and res_in == prompt_sum
+                and raw_cw_usage is not None
+            ):
+                net = prompt_sum - cached_sum - raw_cw_usage
+                anth_inp = net if net >= 0 else None
+                if anth_inp is None:
+                    notes.append(
+                        f"prompt ({prompt_sum}) 小于 cached ({cached_sum}) + cache_write ({raw_cw_usage})，input 置为 null。"
+                    )
+                anth_cw = None if has_1h_usage else cw_verified_usage
+                notes.append("已结合与 stats.models 一致的 result.usage 拆分 Anthropic 缓存写并合并 thoughts。")
+                return _result(
+                    "qwen-code",
+                    model,
+                    anth_inp,
+                    cached_sum,
+                    anth_cw,
+                    (cand_sum + thoughts_sum) if out_ok else None,
+                    notes,
+                )
+
             notes.append(
                 "检测到 Anthropic 模型：Qwen Code stats.models 未拆分 cache_creation_input_tokens（折叠在 prompt 中），"
-                "input 与 cache_write 已置为 null。"
+                "且 result.usage 未提供一致的缓存写明细，input 与 cache_write 已置为 null。"
             )
             return _result(
                 "qwen-code",
@@ -1278,7 +1428,6 @@ def _parse_qwen(
             notes,
         )
 
-    # Fallback: result.usage only (e.g., stream-json without stats.models)
     if res_usage is not None:
         model = _resolve_model(sys_model, model_hint, notes)
         v_in = _as_nonneg_int(res_usage.get("input_tokens"))
@@ -1358,6 +1507,12 @@ def _parse_amp(
     top: Any, records: list[dict[str, Any]], model_hint: str | None
 ) -> dict[str, Any]:
     notes: list[str] = []
+
+    # Require at least one terminal type == "result" event (reject truncated streams!)
+    results = [r for r in records if r.get("type") == "result"]
+    if not results:
+        raise ValueError("未找到 Amp CLI 末条 type='result' 结束事件（流可能已截断），禁止仅用不完整的 assistant 消息汇总")
+
     detected_models: list[str] = []
 
     def _add_model(m: Any) -> None:
@@ -1378,8 +1533,7 @@ def _parse_amp(
         notes.append(f"会话中检测到多个模型 ({', '.join(detected_models)})，注意单次挑战须固定单一模型。")
 
     # Rule 1: if final type == "result" carries usage dict, use ONLY result.usage
-    results = [r for r in records if r.get("type") == "result"]
-    if results and isinstance(results[-1].get("usage"), dict) and results[-1]["usage"]:
+    if isinstance(results[-1].get("usage"), dict) and results[-1]["usage"]:
         u = results[-1]["usage"]
         inp = _as_nonneg_int(u.get("input_tokens"))
         cr = _as_nonneg_int(u.get("cache_read_input_tokens"))
@@ -1408,7 +1562,7 @@ def _parse_amp(
             deduped_msgs.append(usage_dict)
 
     if not deduped_msgs:
-        raise ValueError("未找到 Amp CLI result.usage 或 assistant 事件")
+        raise ValueError("Amp CLI result 未携带 usage 且日志中缺少 assistant 事件")
 
     if any(u is None for u in deduped_msgs):
         notes.append("存在缺少 message.usage 的 assistant 消息，无法保证多轮累加完整，用量记 null。")
@@ -1465,7 +1619,6 @@ def _parse_copilot(
 ) -> dict[str, Any]:
     notes: list[str] = []
 
-    # Inspect ONLY the LAST session.shutdown (never fall back to earlier shutdown!)
     all_shutdowns = [r for r in records if r.get("type") == "session.shutdown"]
     entries: list[tuple[str | None, dict[str, Any] | None]] = []
     preferred_model: str | None = None
@@ -1566,7 +1719,6 @@ def _parse_copilot(
         else:
             out_sum += v_out
 
-        # Compute net input per entry with per-entry model & underflow check BEFORE summing
         if v_in is None or v_cr is None:
             inp_ok = False
         elif v_cw is None:
@@ -1869,6 +2021,7 @@ def parse_log(harness: str, text: str, model_hint: str | None = None) -> dict[st
     out = parser_fn(top, records, model_hint)
     if skipped > 0:
         out["notes"].append(f"已忽略 {skipped} 行非 JSON 日志输出。")
+    _validate_ppm_bounds(out)
     return out
 
 

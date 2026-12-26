@@ -29,16 +29,18 @@
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-aider-XXXXXX")"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-aider-XXXXXX")" || exit 1
+RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
 EMPTY_CFG="$RUN_DIR/config/aider-empty.yml"
 RAW_LOG="$RUN_DIR/logs/aider-raw.log"
-mkdir -p "$SANDBOX" "$RUN_DIR/config" "$RUN_DIR/logs"
+mkdir -p "$SANDBOX" "$RUN_DIR/config" "$RUN_DIR/logs" || exit 1
 : > "$EMPTY_CFG"
 touch "$SANDBOX/pelican.html"
 
 (
   cd "$SANDBOX" || exit 1
+  unset OLDPWD
   aider \
     --config "$EMPTY_CFG" \
     --model anthropic/claude-opus-5.5 \
@@ -82,8 +84,10 @@ if (-not (Test-Path -LiteralPath (Join-Path $Sandbox "pelican.html"))) {
   "" | Out-File -FilePath (Join-Path $Sandbox "pelican.html") -Encoding utf8
 }
 
+$PrevConsoleEncoding = [Console]::OutputEncoding
 $pushed = $false
 try {
+  [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
   Push-Location -LiteralPath $Sandbox -ErrorAction Stop
   $pushed = $true
   aider `
@@ -113,6 +117,7 @@ try {
     *> $RawLog
 } finally {
   if ($pushed) { Pop-Location }
+  [Console]::OutputEncoding = $PrevConsoleEncoding
 }
 ```
 

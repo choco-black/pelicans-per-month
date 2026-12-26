@@ -30,31 +30,36 @@
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-run-XXXXXX")"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-codex-XXXXXX")" || exit 1
+RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"
 RAW_LOG="$RUN_DIR/logs/codex-raw.jsonl"
-mkdir -p "$SANDBOX" "$RUN_DIR/logs"
+mkdir -p "$SANDBOX" "$RUN_DIR/logs" || exit 1
 # 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 "$SANDBOX"
 
-codex exec \
-  --ignore-user-config \
-  --ignore-rules \
-  --no-subagents \
-  --disable multi_agent \
-  --disable plugins \
-  --disable hooks \
-  --disable apps \
-  -c project_doc_max_bytes=0 \
-  --skip-git-repo-check \
-  --ephemeral \
-  -s workspace-write \
-  -C "$SANDBOX" \
-  -m gpt-5.4 \
-  -c model_reasoning_effort=high \
-  --json \
-  - \
-  < "$SANDBOX/prompt.txt" \
-  > "$RAW_LOG"
+(
+  cd "$RUN_DIR" || exit 1
+  unset OLDPWD
+  codex exec \
+    --ignore-user-config \
+    --ignore-rules \
+    --no-subagents \
+    --disable multi_agent \
+    --disable plugins \
+    --disable hooks \
+    --disable apps \
+    -c project_doc_max_bytes=0 \
+    --skip-git-repo-check \
+    --ephemeral \
+    -s workspace-write \
+    -C "$SANDBOX" \
+    -m gpt-5.4 \
+    -c model_reasoning_effort=high \
+    --json \
+    - \
+    < "$SANDBOX/prompt.txt" \
+    > "$RAW_LOG"
+)
 ```
 
 ### Windows（PowerShell）
@@ -67,9 +72,15 @@ $RawLog  = Join-Path $LogsDir "codex-raw.jsonl"
 New-Item -ItemType Directory -Force -Path $Sandbox, $LogsDir | Out-Null
 # 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 $Sandbox
 
-$prevOutEnc = $OutputEncoding
+$pushed            = $false
+$prevOutEnc        = $OutputEncoding
+$prevConsoleOutEnc = [Console]::OutputEncoding
 try {
-  $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+  $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+  $OutputEncoding = $utf8NoBom
+  [Console]::OutputEncoding = $utf8NoBom
+  Push-Location -LiteralPath $RunDir -ErrorAction Stop
+  $pushed = $true
   Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt") |
     codex exec `
       --ignore-user-config `
@@ -90,7 +101,9 @@ try {
       - `
     | Out-File -FilePath $RawLog -Encoding utf8
 } finally {
+  if ($pushed) { Pop-Location }
   $OutputEncoding = $prevOutEnc
+  [Console]::OutputEncoding = $prevConsoleOutEnc
 }
 ```
 
@@ -131,6 +144,8 @@ try {
 - 每条 `turn.completed` 事件代表单个完整用户轮次的汇总用量。常规单次 `codex exec` 仅产生 1 条；若日志中存在多条 `turn.completed`，应**逐条累加**各 `turn.completed.usage`，切勿再把 `item.*` 事件中的局部计数重复相加。
 
 ### 使用 `parse_usage.py` 解析示例
+
+由于 `codex exec --json` 的 `turn.completed` 事件不包含模型名，调用 `parse_usage.py` 时请**务必传入 `--model <id>`**（例如 `--model gpt-5.4`），以便确认当前模型无独立缓存写费（未传 `--model` 且日志不含 `cache_write_input_tokens` 时，`parse_usage.py` 会保守将 `cache_write` 与 `input` 置为 `null`）。
 
 Linux / macOS（bash）：
 

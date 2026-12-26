@@ -39,11 +39,12 @@ extensions:
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-goose-XXXXXX")"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-goose-XXXXXX")" || exit 1
+RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
 GOOSE_ROOT="$RUN_DIR/goose-root"
 RAW_LOG="$RUN_DIR/logs/goose-raw.json"
-mkdir -p "$SANDBOX" "$GOOSE_ROOT/config" "$RUN_DIR/logs"
+mkdir -p "$SANDBOX" "$GOOSE_ROOT/config" "$RUN_DIR/logs" || exit 1
 
 cat > "$GOOSE_ROOT/config/config.yaml" <<'EOF'
 GOOSE_MODE: "auto"
@@ -59,6 +60,7 @@ EOF
 
 (
   cd "$SANDBOX" || exit 1
+  unset OLDPWD
   GOOSE_PATH_ROOT="$GOOSE_ROOT" \
   GOOSE_DISABLE_KEYRING=1 \
   GOOSE_MODE=auto \
@@ -110,11 +112,13 @@ $PrevEnv = @{}
 foreach ($k in $Overrides.Keys) {
   $PrevEnv[$k] = [Environment]::GetEnvironmentVariable($k, "Process")
 }
+$PrevConsoleEncoding = [Console]::OutputEncoding
 $pushed = $false
 try {
   foreach ($k in $Overrides.Keys) {
     [Environment]::SetEnvironmentVariable($k, $Overrides[$k], "Process")
   }
+  [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
   Push-Location -LiteralPath $Sandbox -ErrorAction Stop
   $pushed = $true
   goose run `
@@ -127,6 +131,7 @@ try {
     | Out-File -FilePath $RawLog -Encoding utf8
 } finally {
   if ($pushed) { Pop-Location }
+  [Console]::OutputEncoding = $PrevConsoleEncoding
   foreach ($k in $PrevEnv.Keys) {
     [Environment]::SetEnvironmentVariable($k, $PrevEnv[$k], "Process")
   }

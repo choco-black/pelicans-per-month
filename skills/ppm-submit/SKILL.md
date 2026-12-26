@@ -63,7 +63,7 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
      - `sandbox/`（`sandbox_dir`）：**仅复制以下 4 个文件**——`prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`；
      - `config/`（`config_dir`）：存放本次纯净启动生成的临时隔离配置文件或空配置目录；
      - `logs/`（`log_dir`）：保存底层 CLI 的原始 stdout JSON/JSONL 或导出文件。
-   - **严禁向干活的底层 CLI 透露 `repo_dir` 路径或既有 `submissions/` 内容！**
+   - **严禁向干活的底层 CLI 透露 `repo_dir` 路径或既有 `submissions/` 内容！** 启动底层 CLI 前务必离开 `repo_dir` 并在 Bash 中执行 `unset OLDPWD`（PowerShell 中切离 `repo_dir` 后再拉起），防止 `repo_dir` 路径通过 `OLDPWD` 或 `PWD` 环境变量泄露给工作进程。
 4. **确认运行参数**：
    - 确认目标底层 CLI 及其版本（通过配方中的版本命令获取，写入 `metadata.json` 的 `version`）。
    - 确认目标模型（`model` 尽量对齐上游 [Fei-Craft/real-api-pricing](https://github.com/Fei-Craft/real-api-pricing/blob/main/data/adopted.csv) 的 `data/adopted.csv` 中 `served_model` 列，如 `claude-opus-5.5`、`gemini-4-neon`、`gpt-5.6-luna`、`deepseek-v4-pro`；上游未收录时使用服务实际返回的小写规范 ID）。
@@ -85,9 +85,12 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
    - **开始 UTC 时间**（精确到秒，格式 `YYYYMMDDTHHMMSSZ`，用于最终投稿目录名 `<login>_<UTC>`）。
    - **高精度单调时钟**（例如 Python `time.monotonic()` 或 `time.perf_counter()`），避免系统校时干扰。
 2. **在 `sandbox_dir` 启动单一独立非交互会话**：
-   - 以配方中的纯净命令在 `sandbox_dir` 内拉起底层 CLI，直接交付 `prompt.txt` 原文（告知 `TASK.md`、`acceptance.py`、`ppm.py` 均在当前目录，最终成品保存为当前目录下的 `pelican.html`）。
+   - 从 `repo_dir` 之外启动（Bash 中在 `cd "$SANDBOX" || exit 1` 后执行 `unset OLDPWD`，防止 `repo_dir` 经 `OLDPWD`/`PWD` 泄露），以配方中的纯净命令在 `sandbox_dir` 内拉起底层 CLI。
+   - **按 `clean` 与 `custom` 区分提示词交付方式**：
+     - **`setup: "clean"` 模式**：外部 MCP、个人插件、自定义技能与子 Agent 已在启动参数/配置层技术禁用，**直接原样交付 `sandbox/prompt.txt`**（不要改写 `prompt.txt` 原文）。
+     - **`setup: "custom"` 模式**（保留了日常工具、插件或 MCP）：不要修改 `sandbox/prompt.txt`，而是在 `config/` 目录下生成 `$CONFIG_DIR/prompt-custom.txt`（内容为 `prompt.txt` 原文 + 末尾追加一行明确约束：“严禁调用任何外部 LLM/VLM/视觉评审或生图模型代理工具”），并将该临时文件传给底层 CLI。
    - **全程保持单一会话**：允许模型自主读题、写临时脚本、运行 `python3 acceptance.py pelican.html`、用客户端自带能力自检并多次返工；禁止跑多次独立尝试后只挑最省的一次交卷，禁止人工或表层 Agent 插手修改 `pelican.html`。
-   - **严格守住两条红线**：禁止通过 MCP 或子 Agent 调用其他外部 LLM/VLM/生图模型代打；禁止预置针对本题的专用外挂。即便是标记 `"setup": "custom"`、仍保留部分日常工具或插件的运行，也须在会话说明中明确约束底层 CLI 不得调用任何外部 LLM/VLM/生图代理工具。
+   - **严格守住两条红线**：禁止通过 MCP 或子 Agent 调用其他外部 LLM/VLM/生图模型代打；禁止预置针对本题的专用外挂。
    - **原始日志存 `logs/` 目录**：将完整 stdout（JSON/JSONL）或 CLI 导出文件重定向/写入到 **`sandbox/` 之外**的 `<log_dir>/raw.log`，既保留完整用量依据，又不污染沙箱。
 3. **立即停表计算 `duration_ms`**：
    - 当底层 CLI 会话结束（交付最终 `pelican.html` 并完成最后一轮自测）后，立即读取单调时钟，换算为正整数毫秒 `duration_ms`。
@@ -96,13 +99,15 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
 ### 第 4 步：核查公平红线、自动解析 Usage 与编写 `metadata.json`
 
 1. **先核查两条公平红线（一票否决）**：
-   - 复核原始会话日志，确认全程无外部 LLM/VLM/生图模型代打、无本题专用外挂/模板、无偷看既有投稿、无篡改测试、也未挑拣多次独立尝试中的最优结果。
+   - 按日志类型区分可审计范围，确认全程无外部 LLM/VLM/生图模型代打、无本题专用外挂/模板、无偷看既有投稿、无篡改测试、也未挑拣多次独立尝试中的最优结果：
+     - **流式/轨迹导出格式**（`stream-json`、`codex exec --json`、`opencode run --format json` / `export`、`devin --export`、`amp -x --stream-json`、`copilot --output-format=json`、`kimi wire.jsonl`）：保留逐轮工具调用事件，考官应直接核查日志中是否出现外部模型/生图调用或越界路径访问。
+     - **仅终态汇总格式**（`claude --output-format json`、`gemini -o json`、`agy --output-format json`、`droid exec -o json`、`qwen --output-format json`、`goose run --output-format json`）：**仅含最终回复与累计用量，不包含逐次工具调用轨迹**，因此合规性主要依靠第 1～3 步的事前纯净隔离与事后沙箱文件完整性核查；若需要完整工具调用审计（尤其是保留了外部工具的 `setup: "custom"` 运行），优先选用对应 CLI 的流式/轨迹导出格式（注意 `gemini` 与 `qwen` 核算用量时仍必须用 `-o json` 获取 `thoughts`）。
    - **一旦触碰任一红线，必须立即中止并作废本次运行，绝不允许改标 `"setup": "custom"` 蒙混投稿！**
 2. **调用内置解析脚本归一化四栏 Token**：
    ```sh
    python3 <repo_dir>/skills/ppm-submit/scripts/parse_usage.py --harness <id> <raw_log>
    ```
-   - 当原始日志本身不包含模型名时（例如 `agy-cli`、`goose-cli`、部分 `codex-cli` 输出），请追加 `--model <模型ID>`（如 `--model gemini-4-neon`），以便脚本按对应提供方准确判定 `cache_write` 口径。
+   - 当原始日志本身不包含模型名时（例如 `agy-cli`、`goose-cli`、部分 `codex-cli` 输出），请务必追加 `--model <模型ID>`（如 `--model gemini-4-neon`、`--model gpt-5.4`），以便脚本按对应提供方准确判定 `cache_write` 与折叠输入拆分口径。
    - 可用 `--list` 查看脚本支持的全部 `--harness` 名称与别名；也支持传入 `-` 从标准输入读取日志。
    - 脚本输出标准 JSON：
      ```json
@@ -164,9 +169,9 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
    - 首行为 PR 标题（严格格式：`Pelican: <model> / <harness> / <effort>`）。
    - 余下为 PR 正文模板，已自动填入与 `metadata.json` 一致的 `Spec`、`Version`、`Setup`、`Duration-ms`。
 3. **补全正文并保存到仓库外临时文件**：
-   - `- Method:` 写一行，交代实际启动命令（脱敏）、沙箱与纯净隔离方式、是否进行视觉自查、调试轮次与计时起止点。
+   - `- Method:` 写一行，交代实际启动方式（脱敏）、沙箱与纯净隔离方式、是否进行视觉自查、调试轮次与计时起止点。**切勿在 `- Method:` 或 `- Usage:` 中写字面尖括号重定向或占位符**（例如 `< prompt.txt > raw.log` 或 `<sandbox>`），因为 `check_submission.py` 会把 `<...>` 判定为未替换的模板占位符而拒收——请改用自然语言描述（如「标准输入传入 prompt.txt，标准输出保存到沙箱外日志」）。
    - `- Usage:` 写一行，交代是否通过 `parse_usage.py` 归一化、缓存扣重与推理含入情况，以及任何 `null` 缺项原因。
-   - 替换掉全部 `<...>` 尖括号占位符。
+   - 替换掉模板中全部尖括号占位符。
    - 确认原创、无外部模型代打且计量真实后，勾选 `- [x] Original work: no copied answer or fabricated usage`。
 4. **推送到个人 fork 并创建 PR 到 `klarkxy/pelicans-per-month:submissions`**：
    - 若尚未 fork，运行 `gh repo fork klarkxy/pelicans-per-month --clone=false --remote=false`。

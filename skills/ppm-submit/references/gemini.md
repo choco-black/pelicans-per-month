@@ -39,11 +39,12 @@
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-run-XXXXXX")"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-gemini-XXXXXX")" || exit 1
+RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"
 CLEAN_CFG="$RUN_DIR/config/gemini-clean.json"
 RAW_LOG="$RUN_DIR/logs/gemini-raw.json"
-mkdir -p "$SANDBOX" "$RUN_DIR/config" "$RUN_DIR/logs"
+mkdir -p "$SANDBOX" "$RUN_DIR/config" "$RUN_DIR/logs" || exit 1
 # 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 "$SANDBOX"
 
 cat > "$CLEAN_CFG" <<'EOF'
@@ -61,6 +62,7 @@ EOF
 
 (
   cd "$SANDBOX" || exit 1
+  unset OLDPWD
   GEMINI_CLI_SYSTEM_SETTINGS_PATH="$CLEAN_CFG" \
     gemini \
       -e none \
@@ -100,11 +102,14 @@ New-Item -ItemType Directory -Force -Path $Sandbox, $CfgDir, $LogsDir | Out-Null
 }
 '@ | Set-Content -Path $CleanCfg -Encoding utf8
 
-$pushed     = $false
-$prevOutEnc = $OutputEncoding
-$prevSysCfg = [Environment]::GetEnvironmentVariable("GEMINI_CLI_SYSTEM_SETTINGS_PATH", "Process")
+$pushed            = $false
+$prevOutEnc        = $OutputEncoding
+$prevConsoleOutEnc = [Console]::OutputEncoding
+$prevSysCfg        = [Environment]::GetEnvironmentVariable("GEMINI_CLI_SYSTEM_SETTINGS_PATH", "Process")
 try {
-  $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+  $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+  $OutputEncoding = $utf8NoBom
+  [Console]::OutputEncoding = $utf8NoBom
   [Environment]::SetEnvironmentVariable("GEMINI_CLI_SYSTEM_SETTINGS_PATH", $CleanCfg, "Process")
   Push-Location -LiteralPath $Sandbox -ErrorAction Stop
   $pushed = $true
@@ -121,6 +126,7 @@ try {
 } finally {
   if ($pushed) { Pop-Location }
   $OutputEncoding = $prevOutEnc
+  [Console]::OutputEncoding = $prevConsoleOutEnc
   [Environment]::SetEnvironmentVariable("GEMINI_CLI_SYSTEM_SETTINGS_PATH", $prevSysCfg, "Process")
 }
 ```

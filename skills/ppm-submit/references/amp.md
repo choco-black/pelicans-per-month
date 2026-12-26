@@ -40,11 +40,12 @@
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-amp-XXXXXX")"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-amp-XXXXXX")" || exit 1
+RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
 CLEAN_CFG="$RUN_DIR/config/amp-settings.json"
 RAW_LOG="$RUN_DIR/logs/amp-raw.jsonl"
-mkdir -p "$SANDBOX" "$RUN_DIR/config" "$RUN_DIR/logs"
+mkdir -p "$SANDBOX" "$RUN_DIR/config" "$RUN_DIR/logs" || exit 1
 
 cat > "$CLEAN_CFG" <<'EOF'
 {
@@ -62,6 +63,7 @@ EOF
 
 (
   cd "$SANDBOX" || exit 1
+  unset OLDPWD
   AMP_IGNORE_GUIDANCE_FILES='*' \
   AMP_SKIP_UPDATE_CHECK=1 \
   amp -x \
@@ -108,12 +110,15 @@ foreach ($k in $Overrides.Keys) {
   $PrevEnv[$k] = [Environment]::GetEnvironmentVariable($k, "Process")
 }
 $PrevOutputEncoding = $OutputEncoding
+$PrevConsoleEncoding = [Console]::OutputEncoding
 $pushed = $false
 try {
   foreach ($k in $Overrides.Keys) {
     [Environment]::SetEnvironmentVariable($k, $Overrides[$k], "Process")
   }
-  $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+  $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+  $OutputEncoding = $utf8NoBom
+  [Console]::OutputEncoding = $utf8NoBom
   Push-Location -LiteralPath $Sandbox -ErrorAction Stop
   $pushed = $true
   Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt") |
@@ -126,6 +131,7 @@ try {
 } finally {
   if ($pushed) { Pop-Location }
   $OutputEncoding = $PrevOutputEncoding
+  [Console]::OutputEncoding = $PrevConsoleEncoding
   foreach ($k in $PrevEnv.Keys) {
     [Environment]::SetEnvironmentVariable($k, $PrevEnv[$k], "Process")
   }

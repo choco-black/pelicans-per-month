@@ -39,11 +39,12 @@
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-run-XXXXXX")"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-agy-XXXXXX")" || exit 1
+RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"
 CLEAN_CFG="$RUN_DIR/config/agy-clean.json"
 RAW_LOG="$RUN_DIR/logs/agy-raw.json"
-mkdir -p "$SANDBOX" "$RUN_DIR/config" "$RUN_DIR/logs"
+mkdir -p "$SANDBOX" "$RUN_DIR/config" "$RUN_DIR/logs" || exit 1
 # 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 "$SANDBOX"
 
 cat > "$CLEAN_CFG" <<'EOF'
@@ -62,6 +63,7 @@ EOF
 PROMPT_TEXT="$(cat "$SANDBOX/prompt.txt")"
 (
   cd "$SANDBOX" || exit 1
+  unset OLDPWD
   agy -p "$PROMPT_TEXT" \
     --disable-slash-commands \
     --no-server \
@@ -100,9 +102,11 @@ New-Item -ItemType Directory -Force -Path $Sandbox, $CfgDir, $LogsDir | Out-Null
 }
 '@ | Set-Content -Path $CleanCfg -Encoding utf8
 
-$PromptText = Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt")
-$pushed = $false
+$PromptText        = Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt")
+$pushed            = $false
+$prevConsoleOutEnc = [Console]::OutputEncoding
 try {
+  [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
   Push-Location -LiteralPath $Sandbox -ErrorAction Stop
   $pushed = $true
   agy -p $PromptText `
@@ -117,6 +121,7 @@ try {
     | Out-File -FilePath $RawLog -Encoding utf8
 } finally {
   if ($pushed) { Pop-Location }
+  [Console]::OutputEncoding = $prevConsoleOutEnc
 }
 ```
 

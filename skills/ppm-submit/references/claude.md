@@ -27,14 +27,16 @@
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-run-XXXXXX")"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-claude-XXXXXX")" || exit 1
+RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"
 RAW_LOG="$RUN_DIR/logs/claude-raw.json"
-mkdir -p "$SANDBOX" "$RUN_DIR/logs"
+mkdir -p "$SANDBOX" "$RUN_DIR/logs" || exit 1
 # 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 "$SANDBOX"
 
 (
   cd "$SANDBOX" || exit 1
+  unset OLDPWD
   claude -p \
     --safe-mode \
     --strict-mcp-config \
@@ -61,10 +63,13 @@ $RawLog  = Join-Path $LogsDir "claude-raw.json"
 New-Item -ItemType Directory -Force -Path $Sandbox, $LogsDir | Out-Null
 # 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 $Sandbox
 
-$pushed     = $false
-$prevOutEnc = $OutputEncoding
+$pushed            = $false
+$prevOutEnc        = $OutputEncoding
+$prevConsoleOutEnc = [Console]::OutputEncoding
 try {
-  $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+  $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+  $OutputEncoding = $utf8NoBom
+  [Console]::OutputEncoding = $utf8NoBom
   Push-Location -LiteralPath $Sandbox -ErrorAction Stop
   $pushed = $true
   Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt") |
@@ -83,6 +88,7 @@ try {
 } finally {
   if ($pushed) { Pop-Location }
   $OutputEncoding = $prevOutEnc
+  [Console]::OutputEncoding = $prevConsoleOutEnc
 }
 ```
 

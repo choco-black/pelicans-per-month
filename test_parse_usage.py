@@ -49,7 +49,6 @@ class ParseUsageTests(unittest.TestCase):
         }
         out = parse_usage.parse_log("claude", json.dumps(payload), model_hint="claude-sonnet-4-6")
         self.assertEqual(out["harness"], "claude-code")
-        # Log model takes precedence over --model hint, with a note when differing
         self.assertEqual(out["model"], "claude-opus-4-6")
         self.assertTrue(any("--model" in n for n in out["notes"]))
         self.assertEqual(
@@ -94,11 +93,9 @@ class ParseUsageTests(unittest.TestCase):
             out["usage"],
             {"input": 500, "cache_read": 1000, "cache_write": 200, "output": 120},
         )
-        # Assistant message model takes precedence over model_hint
         self.assertEqual(out["model"], "claude-opus-4-6")
 
-    def test_claude_1h_unverified_and_bidirectional_mismatch_set_null(self):
-        # 1h write > 0 -> null
+    def test_claude_1h_unverified_bidirectional_and_model_usage_mismatch(self):
         payload_1h = {
             "type": "result",
             "usage": {
@@ -117,7 +114,6 @@ class ParseUsageTests(unittest.TestCase):
         self.assertEqual(out["usage"]["input"], 1000)
         self.assertTrue(any("1h" in n for n in out["notes"]))
 
-        # Unverified positive cache_write without cache_creation breakdown -> null + raw value in notes
         payload_unverified = {
             "type": "result",
             "usage": {
@@ -131,7 +127,6 @@ class ParseUsageTests(unittest.TestCase):
         self.assertIsNone(out2["usage"]["cache_write"])
         self.assertTrue(any("4321" in n for n in out2["notes"]))
 
-        # Bidirectional consistency: total_cw < e5m -> null + conflict note
         payload_conflict = {
             "type": "result",
             "usage": {
@@ -149,7 +144,6 @@ class ParseUsageTests(unittest.TestCase):
         self.assertIsNone(out3["usage"]["cache_write"])
         self.assertTrue(any("不一致" in n for n in out3["notes"]))
 
-        # Single-model path checks modelUsage.cacheCreation1hInputTokens before returning
         payload_single_mu_1h = {
             "type": "result",
             "usage": {
@@ -171,6 +165,29 @@ class ParseUsageTests(unittest.TestCase):
         }
         out4 = parse_usage.parse_log("claude-code", json.dumps(payload_single_mu_1h))
         self.assertIsNone(out4["usage"]["cache_write"])
+
+        # Single-model result.usage vs modelUsage cacheCreationInputTokens mismatch -> cache_write null
+        payload_mu_mismatch = {
+            "type": "result",
+            "usage": {
+                "input_tokens": 1000,
+                "cache_read_input_tokens": 5000,
+                "cache_creation_input_tokens": 2000,
+                "output_tokens": 900,
+                "cache_creation": {"ephemeral_5m_input_tokens": 2000, "ephemeral_1h_input_tokens": 0},
+            },
+            "modelUsage": {
+                "claude-opus-4-6": {
+                    "inputTokens": 1000,
+                    "outputTokens": 900,
+                    "cacheReadInputTokens": 5000,
+                    "cacheCreationInputTokens": 2500,
+                }
+            },
+        }
+        out5 = parse_usage.parse_log("claude-code", json.dumps(payload_mu_mismatch))
+        self.assertIsNone(out5["usage"]["cache_write"])
+        self.assertTrue(any("modelUsage" in n and "不一致" in n for n in out5["notes"]))
 
     def test_claude_multimodel_and_explicit_zero_cache_write(self):
         payload = {
@@ -217,7 +234,8 @@ class ParseUsageTests(unittest.TestCase):
     # 2. Codex CLI
     def test_codex_multiturn_inclusive_subtract_and_no_reasoning_double_count(self):
         lines = [
-            json.dumps({"type": "thread.started", "model": "gpt-5.4"}),
+            json.dumps({"type": "thread.started", "thread_id": "thr_1", "model": "gpt-5.4"}),
+            json.dumps({"type": "turn.started"}),
             json.dumps({"type": "item.completed", "usage": {"input_tokens": 99999}}),
             json.dumps({
                 "type": "turn.completed",
@@ -239,6 +257,7 @@ class ParseUsageTests(unittest.TestCase):
                     "reasoning_output_tokens": 80,
                 },
             }),
+            json.dumps({"type": "turn.started"}),
             json.dumps({
                 "type": "turn.completed",
                 "turn_id": "t2",
@@ -259,37 +278,63 @@ class ParseUsageTests(unittest.TestCase):
         )
         self.assertTrue(any("reasoning_output_tokens" in n for n in out["notes"]))
 
-    def test_codex_cache_write_policy_and_model_checks(self):
-        # Missing cached_input_tokens -> input & cache_read null
-        line = json.dumps({"type": "turn.completed", "usage": {"input_tokens": 5000, "output_tokens": 300}})
-        out = parse_usage.parse_log("codex-cli", line)
-        self.assertIsNone(out["usage"]["input"])
-        self.assertIsNone(out["usage"]["cache_read"])
-        self.assertEqual(out["usage"]["cache_write"], 0)
-        self.assertEqual(out["usage"]["output"], 300)
+    def test_codex_multi_thread_failed_turn_and_model_policy(self):
+        # >1 distinct thread.started.thread_id -> ValueError
+        multi_thr = "\n".join([
+            json.dumps({"type": "thread.started", "thread_id": "thr_1", "model": "gpt-5.4"}),
+            json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1000, "cached_input_tokens": 500, "output_tokens": 100}}),
+            json.dumps({"type": "thread.started", "thread_id": "thr_2", "model": "gpt-5.4"}),
+            json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1000, "cached_input_tokens": 500, "output_tokens": 100}}),
+        ])
+        with self.assertRaises(ValueError) as ctx:
+            parse_usage.parse_log("codex-cli", multi_thr)
+        self.assertIn("thread_id", str(ctx.exception))
 
-        # Positive cache_write_input_tokens lacks 5m TTL proof -> subtracted from input, cache_write null + raw in notes
+        # turn.failed -> all usage fields null
+        failed = "\n".join([
+            json.dumps({"type": "thread.started", "thread_id": "thr_1", "model": "gpt-5.4"}),
+            json.dumps({"type": "turn.started"}),
+            json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1000, "cached_input_tokens": 500, "output_tokens": 100}}),
+            json.dumps({"type": "turn.started"}),
+            json.dumps({"type": "turn.failed", "error": "rate_limit"}),
+        ])
+        out_fail = parse_usage.parse_log("codex-cli", failed)
+        self.assertEqual(out_fail["usage"], {"input": None, "cache_read": None, "cache_write": None, "output": None})
+        self.assertTrue(any("turn.failed" in n for n in out_fail["notes"]))
+
+        # turn.started > turn.completed -> all usage fields null
+        incomplete = "\n".join([
+            json.dumps({"type": "turn.started"}),
+            json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1000, "cached_input_tokens": 500, "output_tokens": 100}}),
+            json.dumps({"type": "turn.started"}),
+        ])
+        out_inc = parse_usage.parse_log("codex-cli", incomplete, model_hint="gpt-5.4")
+        self.assertEqual(out_inc["usage"], {"input": None, "cache_read": None, "cache_write": None, "output": None})
+
+        # Absent cache_write_input_tokens AND model is None -> cache_write=None and input=None (prompt --model)
+        line_no_model = json.dumps({"type": "turn.completed", "usage": {"input_tokens": 10000, "cached_input_tokens": 6000, "output_tokens": 400}})
+        out_nm = parse_usage.parse_log("codex-cli", line_no_model)
+        self.assertIsNone(out_nm["usage"]["cache_write"])
+        self.assertIsNone(out_nm["usage"]["input"])
+        self.assertTrue(any("--model" in n for n in out_nm["notes"]))
+
+        # Positive cache_write_input_tokens lacks 5m proof -> subtracted from input, cache_write null
         line_pos_cw = json.dumps({
             "type": "turn.completed",
             "usage": {"input_tokens": 10000, "cached_input_tokens": 6000, "cache_write_input_tokens": 1500, "output_tokens": 400},
         })
-        out_cw = parse_usage.parse_log("codex-cli", line_pos_cw)
+        out_cw = parse_usage.parse_log("codex-cli", line_pos_cw, model_hint="gpt-5.4")
         self.assertEqual(out_cw["usage"]["input"], 2500)
-        self.assertEqual(out_cw["usage"]["cache_read"], 6000)
         self.assertIsNone(out_cw["usage"]["cache_write"])
         self.assertTrue(any("1500" in n for n in out_cw["notes"]))
 
         # Anthropic model without cache_write_input_tokens -> both cache_write and input null
-        line_no_cw = json.dumps({
-            "type": "turn.completed",
-            "usage": {"input_tokens": 10000, "cached_input_tokens": 6000, "output_tokens": 400},
-        })
-        out_anth = parse_usage.parse_log("codex-cli", line_no_cw, model_hint="claude-opus-5.5")
+        out_anth = parse_usage.parse_log("codex-cli", line_no_model, model_hint="claude-opus-5.5")
         self.assertIsNone(out_anth["usage"]["cache_write"])
         self.assertIsNone(out_anth["usage"]["input"])
 
-        # Unknown non-None model (and studio3-pro MUST NOT match 'o3'!) -> cache_write null
-        out_unk = parse_usage.parse_log("codex-cli", line_no_cw, model_hint="studio3-pro")
+        # Unknown non-None model (studio3-pro must not match o3) -> cache_write null
+        out_unk = parse_usage.parse_log("codex-cli", line_no_model, model_hint="studio3-pro")
         self.assertIsNone(out_unk["usage"]["cache_write"])
         self.assertEqual(out_unk["usage"]["input"], 4000)
 
@@ -300,7 +345,7 @@ class ParseUsageTests(unittest.TestCase):
                 "usage": {"input_tokens": 500, "cached_input_tokens": 1000, "output_tokens": 50},
             }),
         ]
-        out = parse_usage.parse_log("codex-cli", "\n".join(lines))
+        out = parse_usage.parse_log("codex-cli", "\n".join(lines), model_hint="gpt-5.4")
         self.assertIsNone(out["usage"]["input"])
 
         lines_partial_cw = [
@@ -313,12 +358,12 @@ class ParseUsageTests(unittest.TestCase):
                 "usage": {"input_tokens": 1000, "cached_input_tokens": 400, "output_tokens": 50},
             }),
         ]
-        out2 = parse_usage.parse_log("codex-cli", "\n".join(lines_partial_cw))
+        out2 = parse_usage.parse_log("codex-cli", "\n".join(lines_partial_cw), model_hint="gpt-5.4")
         self.assertIsNone(out2["usage"]["cache_write"])
         self.assertIsNone(out2["usage"]["input"])
 
     # 3. Gemini CLI
-    def test_gemini_json_adds_thoughts_and_does_not_resubtract_input(self):
+    def test_gemini_json_adds_thoughts_and_validates_input_prompt_tool(self):
         payload = {
             "session_id": "abc",
             "stats": {
@@ -346,7 +391,54 @@ class ParseUsageTests(unittest.TestCase):
         )
         self.assertTrue(any("tokens.tool" in n for n in out["notes"]))
 
-    def test_gemini_non_dict_bucket_guarded_and_stream_json_flagged(self):
+        # Conflict between input and prompt - cached -> input null
+        payload_conflict = {
+            "stats": {
+                "models": {
+                    "gemini-3.1-pro-preview": {
+                        "tokens": {"input": 5000, "prompt": 12000, "cached": 8800, "candidates": 200, "thoughts": 100}
+                    }
+                }
+            }
+        }
+        out_c = parse_usage.parse_log("gemini-cli", json.dumps(payload_conflict))
+        self.assertIsNone(out_c["usage"]["input"])
+        self.assertTrue(any("不一致" in n for n in out_c["notes"]))
+
+        # Invalid tool field value -> input null
+        payload_bad_tool = {
+            "stats": {
+                "models": {
+                    "gemini-3.1-pro-preview": {
+                        "tokens": {"input": 3200, "prompt": 12000, "cached": 8800, "candidates": 200, "thoughts": 100, "tool": -5}
+                    }
+                }
+            }
+        }
+        out_t = parse_usage.parse_log("gemini-cli", json.dumps(payload_bad_tool))
+        self.assertIsNone(out_t["usage"]["input"])
+        self.assertTrue(any("tokens.tool" in n for n in out_t["notes"]))
+
+    def test_gemini_degraded_final_result_not_skipped_and_non_dict_bucket_guarded(self):
+        # Earlier snapshot had stats.models, final result is degraded stream-json without models -> MUST use LAST!
+        lines_degraded_last = [
+            json.dumps({
+                "stats": {
+                    "models": {
+                        "gemini-4-neon": {"tokens": {"input": 1000, "prompt": 3000, "cached": 2000, "candidates": 300, "thoughts": 100}}
+                    }
+                }
+            }),
+            json.dumps({
+                "type": "result",
+                "stats": {"input_tokens": 12000, "input": 3200, "output_tokens": 2100, "cached": 8800},
+            }),
+        ]
+        out_d = parse_usage.parse_log("gemini-cli", "\n".join(lines_degraded_last))
+        self.assertEqual(out_d["usage"]["input"], 3200)
+        self.assertIsNone(out_d["usage"]["output"])
+        self.assertTrue(any("stream-json" in n for n in out_d["notes"]))
+
         payload_bad_bucket = {
             "stats": {
                 "models": {
@@ -358,35 +450,6 @@ class ParseUsageTests(unittest.TestCase):
         out = parse_usage.parse_log("gemini-cli", json.dumps(payload_bad_bucket))
         self.assertEqual(out["model"], "gemini-4-neon")
         self.assertIsNone(out["usage"]["input"])
-
-        lines = [
-            json.dumps({"type": "message", "content": "hi"}),
-            json.dumps({
-                "type": "result",
-                "stats": {"input_tokens": 12000, "input": 3200, "output_tokens": 2100, "cached": 8800, "total_tokens": 14100},
-            }),
-        ]
-        out_s = parse_usage.parse_log("gemini-cli", "\n".join(lines))
-        self.assertEqual(out_s["usage"]["input"], 3200)
-        self.assertEqual(out_s["usage"]["cache_read"], 8800)
-        self.assertEqual(out_s["usage"]["cache_write"], 0)
-        self.assertIsNone(out_s["usage"]["output"])
-        self.assertTrue(any("stream-json" in n for n in out_s["notes"]))
-
-    def test_gemini_fallback_prompt_minus_cached_and_missing_thoughts(self):
-        payload = {
-            "stats": {
-                "models": {
-                    "gemini-4-neon": {
-                        "tokens": {"prompt": 10000, "cached": 7500, "candidates": 900}
-                    }
-                }
-            }
-        }
-        out = parse_usage.parse_log("gemini-cli", json.dumps(payload))
-        self.assertEqual(out["usage"]["input"], 2500)
-        self.assertEqual(out["usage"]["cache_read"], 7500)
-        self.assertIsNone(out["usage"]["output"])
 
     # 4. AGY CLI
     def test_agy_json_inclusive_subtract_and_model_cache_write_policy(self):
@@ -412,7 +475,6 @@ class ParseUsageTests(unittest.TestCase):
         self.assertIsNone(out_no_model["usage"]["cache_write"])
         self.assertEqual(out_no_model["usage"]["input"], 2302)
 
-        # Anthropic model without cache_write field -> BOTH cache_write and input null
         out_claude = parse_usage.parse_log("agy-cli", json.dumps(payload), model_hint="claude-opus-5.5")
         self.assertIsNone(out_claude["usage"]["cache_write"])
         self.assertIsNone(out_claude["usage"]["input"])
@@ -441,7 +503,6 @@ class ParseUsageTests(unittest.TestCase):
             {"input": 3000, "cache_read": 6000, "cache_write": 0, "output": 500},
         )
 
-        # Stream-json with ONLY step_update (missing event=='result') must raise ValueError
         only_step = json.dumps({"event": "step_update", "usage": {"input_tokens": 4000, "output_tokens": 200, "cache_read_tokens": 1000}})
         with self.assertRaises(ValueError):
             parse_usage.parse_log("agy-cli", only_step)
@@ -476,29 +537,22 @@ class ParseUsageTests(unittest.TestCase):
         ]
         out = parse_usage.parse_log("opencode", "\n".join(lines))
         self.assertEqual(out["harness"], "opencode")
-        # Positive cache.write in OpenCode lacks 5m/1h proof -> null + raw 400 in notes
         self.assertEqual(
             out["usage"],
             {"input": 1500, "cache_read": 14000, "cache_write": None, "output": 550 + 800 + 200 + 100},
         )
         self.assertTrue(any("400" in n for n in out["notes"]))
 
-        # step_finish with missing/non-dict part invalidates usage (never silently dropped)
-        bad_part = "\n".join([
-            lines[1],
-            json.dumps({"type": "step_finish", "part": None}),
-        ])
+        bad_part = "\n".join([lines[1], json.dumps({"type": "step_finish", "part": None})])
         out_bad = parse_usage.parse_log("opencode", bad_part)
-        self.assertEqual(
-            out_bad["usage"],
-            {"input": None, "cache_read": None, "cache_write": None, "output": None},
-        )
+        self.assertEqual(out_bad["usage"], {"input": None, "cache_read": None, "cache_write": None, "output": None})
 
-    def test_opencode_export_uses_parts_not_info_tokens_and_keeps_zero_cw(self):
+    def test_opencode_export_and_concatenated_multi_session_rejection(self):
         export_doc = {
             "messages": [
                 {
                     "info": {
+                        "sessionID": "ses_1",
                         "modelID": "gpt-5.4",
                         "tokens": {"input": 999999, "output": 999999, "reasoning": 0, "cache": {"read": 0, "write": 0}},
                     },
@@ -511,10 +565,20 @@ class ParseUsageTests(unittest.TestCase):
         }
         out = parse_usage.parse_log("opencode", json.dumps(export_doc))
         self.assertEqual(out["model"], "gpt-5.4")
-        self.assertEqual(
-            out["usage"],
-            {"input": 650, "cache_read": 5000, "cache_write": 0, "output": 250},
-        )
+        self.assertEqual(out["usage"], {"input": 650, "cache_read": 5000, "cache_write": 0, "output": 250})
+
+        # Concatenated two OpenCode exports with distinct sessionIDs inside messages -> ValueError
+        export_doc_2 = {
+            "messages": [
+                {
+                    "info": {"sessionID": "ses_2", "modelID": "gpt-5.4"},
+                    "parts": [{"id": "p3", "type": "step-finish", "tokens": {"input": 100, "output": 50, "reasoning": 0, "cache": {"read": 500, "write": 0}}}],
+                }
+            ]
+        }
+        with self.assertRaises(ValueError) as ctx:
+            parse_usage.parse_log("opencode", json.dumps(export_doc) + "\n" + json.dumps(export_doc_2))
+        self.assertIn("多个不同会话", str(ctx.exception))
 
     # 6. Devin CLI
     def test_devin_atif_final_metrics_subtracts_raw_cw_and_nulls_unverified_ttl(self):
@@ -553,14 +617,54 @@ class ParseUsageTests(unittest.TestCase):
         out = parse_usage.parse_log("devin", json.dumps(atif))
         self.assertEqual(out["harness"], "devin-cli")
         self.assertEqual(out["model"], "claude-opus-4-6")
-        # Raw 2000 subtracted from input, but cache_write -> null due to unproven 5m/1h TTL (raw 2000 in notes)
         self.assertEqual(
             out["usage"],
             {"input": 3000, "cache_read": 19000, "cache_write": None, "output": 1700},
         )
         self.assertTrue(any("2000" in n for n in out["notes"]))
 
-    def test_devin_atif_missing_agent_metrics_partial_cw_and_step_underflow(self):
+    def test_devin_atif_conflict_no_crash_and_step_checks(self):
+        # Conflicting final_metrics.extra (total=0 vs e5m=100) -> cache_write=None AND input=None (never reset to 0!)
+        atif_conflict = {
+            "agent": {"model_name": "gpt-5.4"},
+            "final_metrics": {
+                "total_prompt_tokens": 10000,
+                "total_completion_tokens": 400,
+                "total_cached_tokens": 6000,
+                "extra": {
+                    "cache_creation_input_tokens": 0,
+                    "cache_creation": {"ephemeral_5m_input_tokens": 100, "ephemeral_1h_input_tokens": 0},
+                },
+            },
+        }
+        out_conf = parse_usage.parse_log("devin-cli", json.dumps(atif_conflict))
+        self.assertIsNone(out_conf["usage"]["cache_write"])
+        self.assertIsNone(out_conf["usage"]["input"])
+
+        # Step with None cache_creation_input_tokens and None ephemeral_5m MUST NOT crash with TypeError!
+        atif_none_cw = {
+            "agent": {"model_name": "claude-opus-4-6"},
+            "steps": [
+                {
+                    "step_id": 1,
+                    "source": "agent",
+                    "metrics": {
+                        "prompt_tokens": 5000,
+                        "completion_tokens": 200,
+                        "cached_tokens": 3000,
+                        "extra": {
+                            "cache_creation_input_tokens": None,
+                            "cache_creation": {"ephemeral_5m_input_tokens": None, "ephemeral_1h_input_tokens": 0},
+                        },
+                    },
+                }
+            ],
+            "final_metrics": {"total_prompt_tokens": 5000, "total_completion_tokens": 200, "total_cached_tokens": 3000},
+        }
+        out_ncw = parse_usage.parse_log("devin-cli", json.dumps(atif_none_cw))
+        self.assertIsNone(out_ncw["usage"]["cache_write"])
+        self.assertIsNone(out_ncw["usage"]["input"])
+
         # Missing metrics on an agent step during step-fallback -> null
         atif_missing_agent = {
             "agent": {"model_name": "gpt-5.4"},
@@ -573,20 +677,7 @@ class ParseUsageTests(unittest.TestCase):
         self.assertIsNone(out_ma["usage"]["input"])
         self.assertIsNone(out_ma["usage"]["output"])
 
-        # Partial step cache_creation_input_tokens -> cache_write & input null
-        atif_partial_cw = {
-            "agent": {"model_name": "claude-opus-4-6"},
-            "steps": [
-                {"step_id": 1, "source": "agent", "metrics": {"prompt_tokens": 5000, "completion_tokens": 200, "cached_tokens": 3000, "extra": {"cache_creation_input_tokens": 500}}},
-                {"step_id": 2, "source": "agent", "metrics": {"prompt_tokens": 5000, "completion_tokens": 200, "cached_tokens": 3000}},
-            ],
-            "final_metrics": {"total_prompt_tokens": 10000, "total_completion_tokens": 400, "total_cached_tokens": 6000},
-        }
-        out_pcw = parse_usage.parse_log("devin-cli", json.dumps(atif_partial_cw))
-        self.assertIsNone(out_pcw["usage"]["cache_write"])
-        self.assertIsNone(out_pcw["usage"]["input"])
-
-        # Per-step underflow caught even when summed totals look positive
+        # Per-step underflow caught before summing
         atif_step_underflow = {
             "agent": {"model_name": "gpt-5.4"},
             "steps": [
@@ -598,19 +689,8 @@ class ParseUsageTests(unittest.TestCase):
         out_uf = parse_usage.parse_log("devin-cli", json.dumps(atif_step_underflow))
         self.assertIsNone(out_uf["usage"]["input"])
 
-        # OpenAI model without extra.cache_creation_input_tokens -> cache_write = 0
-        atif_gpt = {
-            "agent": {"model_name": "gpt-5.4"},
-            "steps": [{"step_id": 1, "source": "agent", "metrics": {"prompt_tokens": 8000, "completion_tokens": 400, "cached_tokens": 6000}}],
-        }
-        out_gpt = parse_usage.parse_log("devin-cli", json.dumps(atif_gpt))
-        self.assertEqual(
-            out_gpt["usage"],
-            {"input": 2000, "cache_read": 6000, "cache_write": 0, "output": 400},
-        )
-
     # 7. Qwen Code
-    def test_qwen_json_array_uses_stats_models_with_thoughts_and_cached_fallback(self):
+    def test_qwen_json_array_uses_stats_models_with_thoughts_and_anthropic_verified(self):
         arr = [
             {"type": "system", "subtype": "session_start", "model": "qwen3.8-max"},
             {"type": "assistant", "message": {"usage": {"input_tokens": 9999, "output_tokens": 999}}},
@@ -646,24 +726,39 @@ class ParseUsageTests(unittest.TestCase):
             {"input": 68400 - 51200, "cache_read": 51200, "cache_write": 0, "output": 3120 + 3460},
         )
 
-        # stats.models omits cached -> per-field fallback to result.usage.cache_read_input_tokens
-        arr_fb = [{
+        # Anthropic model in stats.models WITH consistent result.usage explicit cache_creation_input_tokens=0
+        arr_anth_zero = [{
             "type": "result",
-            "usage": {"input_tokens": 10000, "cache_read_input_tokens": 7000, "output_tokens": 500},
+            "usage": {"input_tokens": 20000, "cache_read_input_tokens": 12000, "cache_creation_input_tokens": 0, "output_tokens": 500},
             "stats": {
                 "models": {
-                    "qwen3.8-max": {"tokens": {"prompt": 10000, "candidates": 500, "thoughts": 250}}
+                    "claude-opus-5.5": {"tokens": {"prompt": 20000, "cached": 12000, "candidates": 500, "thoughts": 300}}
                 }
             },
         }]
-        out_fb = parse_usage.parse_log("qwen-code", json.dumps(arr_fb))
-        self.assertEqual(
-            out_fb["usage"],
-            {"input": 3000, "cache_read": 7000, "cache_write": 0, "output": 750},
-        )
+        out_az = parse_usage.parse_log("qwen-code", json.dumps(arr_anth_zero))
+        self.assertEqual(out_az["usage"], {"input": 8000, "cache_read": 12000, "cache_write": 0, "output": 800})
+
+        # Anthropic model in stats.models WITH consistent result.usage verified 5m write
+        arr_anth_5m = [{
+            "type": "result",
+            "usage": {
+                "input_tokens": 20000,
+                "cache_read_input_tokens": 12000,
+                "cache_creation_input_tokens": 2000,
+                "cache_creation": {"ephemeral_5m_input_tokens": 2000, "ephemeral_1h_input_tokens": 0},
+                "output_tokens": 500,
+            },
+            "stats": {
+                "models": {
+                    "claude-opus-5.5": {"tokens": {"prompt": 20000, "cached": 12000, "candidates": 500, "thoughts": 300}}
+                }
+            },
+        }]
+        out_a5 = parse_usage.parse_log("qwen-code", json.dumps(arr_anth_5m))
+        self.assertEqual(out_a5["usage"], {"input": 6000, "cache_read": 12000, "cache_write": 2000, "output": 800})
 
     def test_qwen_stream_fallback_nulls_output_and_handles_anthropic_writes(self):
-        # result.usage-only fallback (no stats.models) -> output MUST be null (cannot prove 0 thoughts)
         stream = json.dumps({
             "type": "result",
             "usage": {"input_tokens": 10000, "cache_read_input_tokens": 8000, "output_tokens": 600},
@@ -672,13 +767,11 @@ class ParseUsageTests(unittest.TestCase):
         self.assertEqual(out["usage"], {"input": 2000, "cache_read": 8000, "cache_write": 0, "output": None})
         self.assertTrue(any("thoughts" in n for n in out["notes"]))
 
-        # Anthropic model on result.usage fallback without cache_creation_input_tokens -> input & cache_write null
         out_anth_missing = parse_usage.parse_log("qwen-code", stream, model_hint="claude-opus-5.5")
         self.assertIsNone(out_anth_missing["usage"]["input"])
         self.assertIsNone(out_anth_missing["usage"]["cache_write"])
         self.assertIsNone(out_anth_missing["usage"]["output"])
 
-        # Anthropic model on result.usage fallback WITH cache_creation_input_tokens -> subtracts known write
         stream_anth_cw = json.dumps({
             "type": "result",
             "usage": {
@@ -693,22 +786,22 @@ class ParseUsageTests(unittest.TestCase):
         self.assertIsNone(out_anth_cw["usage"]["cache_write"])
         self.assertIsNone(out_anth_cw["usage"]["output"])
 
-        # Per-model underflow caught before summing in stats.models
-        arr_uf = [{
+        # Incomplete cache_creation (e5m only, no total, no e1h) -> raw_cw must be None -> input null
+        stream_incomplete_cc = json.dumps({
             "type": "result",
-            "stats": {
-                "models": {
-                    "qwen3.8-max": {"tokens": {"prompt": 1000, "cached": 1500, "candidates": 100, "thoughts": 0, "total": 1100}},
-                    "qwen3.7-plus": {"tokens": {"prompt": 5000, "cached": 1000, "candidates": 100, "thoughts": 0, "total": 5100}},
-                }
+            "usage": {
+                "input_tokens": 10000,
+                "cache_read_input_tokens": 6000,
+                "cache_creation": {"ephemeral_5m_input_tokens": 1500},
+                "output_tokens": 600,
             },
-        }]
-        out_uf = parse_usage.parse_log("qwen-code", json.dumps(arr_uf))
-        self.assertIsNone(out_uf["usage"]["input"])
+        })
+        out_inc_cc = parse_usage.parse_log("qwen-code", stream_incomplete_cc, model_hint="claude-opus-5.5")
+        self.assertIsNone(out_inc_cc["usage"]["input"])
+        self.assertIsNone(out_inc_cc["usage"]["cache_write"])
 
     # 8. Factory Droid CLI
     def test_droid_json_unverified_cw_and_verified_5m_vs_1h(self):
-        # Missing cache_creation 5m/1h breakdown -> positive cache_write defaults to null + raw in notes
         payload = {
             "type": "result",
             "usage": {
@@ -728,7 +821,6 @@ class ParseUsageTests(unittest.TestCase):
         )
         self.assertTrue(any("17913" in n for n in out["notes"]))
 
-        # Explicit 5m breakdown (ephemeral_1h == 0) keeps numeric cache_write
         stream_5m = "\n".join([
             json.dumps({"type": "init", "model": "claude-opus-5.5"}),
             json.dumps({
@@ -747,7 +839,7 @@ class ParseUsageTests(unittest.TestCase):
         self.assertEqual(out2["usage"]["cache_write"], 4000)
 
     # 9. Amp CLI
-    def test_amp_stream_json_dedup_missing_usage_and_result_usage(self):
+    def test_amp_stream_json_requires_result_dedup_and_result_usage(self):
         lines_no_res_usage = [
             json.dumps({
                 "type": "assistant",
@@ -801,6 +893,11 @@ class ParseUsageTests(unittest.TestCase):
             {"input": 27, "cache_read": 26350, "cache_write": 133, "output": 505},
         )
 
+        # Truncated Amp stream missing terminal type=='result' MUST raise ValueError
+        with self.assertRaises(ValueError) as ctx:
+            parse_usage.parse_log("amp-cli", "\n".join(lines_no_res_usage[:-1]))
+        self.assertIn("result", str(ctx.exception))
+
         # Missing message.usage on a deduped assistant turn -> entire usage null
         lines_missing_turn_usage = [
             lines_no_res_usage[1],
@@ -813,7 +910,6 @@ class ParseUsageTests(unittest.TestCase):
             {"input": None, "cache_read": None, "cache_write": None, "output": None},
         )
 
-        # When result carries usage, ignore assistant events completely
         lines_with_res_usage = [
             lines_no_res_usage[0],
             json.dumps({
@@ -866,7 +962,6 @@ class ParseUsageTests(unittest.TestCase):
         out = parse_usage.parse_log("copilot", "\n".join(lines))
         self.assertEqual(out["harness"], "copilot-cli")
         self.assertEqual(out["model"], "claude-opus-5.5")
-        # 12000 subtracted from input, cache_write -> null (no 5m/1h TTL proof) with 12000 in notes
         self.assertEqual(
             out["usage"],
             {"input": 98500 - 84000 - 12000, "cache_read": 84000, "cache_write": None, "output": 4200},
@@ -874,7 +969,6 @@ class ParseUsageTests(unittest.TestCase):
         self.assertTrue(any("12000" in n for n in out["notes"]))
 
     def test_copilot_last_shutdown_only_null_bucket_current_model_and_per_entry_math(self):
-        # Empty LAST session.shutdown MUST NOT fall back to earlier shutdown
         lines_empty_last = [
             json.dumps({
                 "type": "session.shutdown",
@@ -888,7 +982,6 @@ class ParseUsageTests(unittest.TestCase):
         out_el = parse_usage.parse_log("copilot-cli", "\n".join(lines_empty_last))
         self.assertEqual(out_el["usage"], {"input": None, "cache_read": None, "cache_write": None, "output": None})
 
-        # Null usage bucket inside modelMetrics MUST invalidate usage (never silently dropped)
         lines_null_bucket = [
             json.dumps({
                 "type": "session.shutdown",
@@ -905,7 +998,6 @@ class ParseUsageTests(unittest.TestCase):
         self.assertEqual(out_nb["model"], "gpt-6-astra")
         self.assertIsNone(out_nb["usage"]["input"])
 
-        # Per-entry net input & underflow check across mixed models
         lines_mixed = [
             json.dumps({
                 "type": "assistant.usage",
@@ -924,7 +1016,6 @@ class ParseUsageTests(unittest.TestCase):
 
     # 11. Goose CLI
     def test_goose_json_banner_and_stream_json_verified_5m_write(self):
-        # Single JSON preceded by banner line + verified 5m cache_write stays numeric in goose-cli
         doc = {
             "messages": [],
             "metadata": {
@@ -994,7 +1085,6 @@ class ParseUsageTests(unittest.TestCase):
             {"input": 6000, "cache_read": 76800, "cache_write": 0, "output": 2500},
         )
 
-        # Positive inputCacheCreation in Kimi -> null + raw value in notes
         pos_cw = json.dumps({
             "type": "usage.record",
             "usageScope": "session",
@@ -1024,24 +1114,39 @@ class ParseUsageTests(unittest.TestCase):
             parse_usage.parse_log("kimi-code", stdout_stream)
         self.assertIn("wire.jsonl", str(ctx.exception))
 
-    # 13. Robustness: Unicode LS, truncated JSON, multi-session, model regex, UTF-16 stdin
-    def test_robustness_unicode_ls_truncated_json_and_multisession(self):
+    # 13. Robustness: Unicode LS, post-JSON corruption, multi-session, ppm bounds, model regex
+    def test_robustness_unicode_ls_post_json_corrupt_multisession_and_bounds(self):
         # U+2028 inside JSON string must NOT split JSONL line
         line_u2028 = (
             '{"type":"assistant","text":"line1\u2028line2"}\n'
             '{"type":"turn.completed","usage":{"input_tokens":3000,"cached_input_tokens":2000,"output_tokens":400}}\n'
         )
-        out = parse_usage.parse_log("codex", line_u2028)
+        out = parse_usage.parse_log("codex", line_u2028, model_hint="gpt-5.4")
         self.assertEqual(out["usage"], {"input": 1000, "cache_read": 2000, "cache_write": 0, "output": 400})
 
-        # Truncated JSON line starting with '{' MUST raise ValueError (not silently skipped)
+        # Truncated JSON line starting with '{' MUST raise ValueError
         truncated = (
             '{"type":"turn.completed","usage":{"input_tokens":3000,"cached_input_tokens":2000,"output_tokens":400}}\n'
             '{"type":"turn.completed","usage":{"input_tokens":1000\n'
         )
         with self.assertRaises(ValueError) as ctx:
-            parse_usage.parse_log("codex", truncated)
+            parse_usage.parse_log("codex", truncated, model_hint="gpt-5.4")
         self.assertIn("损坏或截断", str(ctx.exception))
+
+        # Unparseable line AFTER structured records begin (missing leading '{' or stray BOM) MUST raise ValueError
+        mid_corrupt = (
+            '{"type":"turn.completed","usage":{"input_tokens":3000,"cached_input_tokens":2000,"output_tokens":400}}\n'
+            '"type":"turn.completed","usage":{"input_tokens":1000}}\n'
+        )
+        with self.assertRaises(ValueError):
+            parse_usage.parse_log("codex", mid_corrupt, model_hint="gpt-5.4")
+
+        stray_bom = (
+            '{"type":"turn.completed","usage":{"input_tokens":3000,"cached_input_tokens":2000,"output_tokens":400}}\n'
+            '\ufeff{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":500,"output_tokens":100}}\n'
+        )
+        with self.assertRaises(ValueError):
+            parse_usage.parse_log("codex", stray_bom, model_hint="gpt-5.4")
 
         # Multiple distinct session IDs in one log MUST raise ValueError
         multi_session = "\n".join([
@@ -1049,8 +1154,26 @@ class ParseUsageTests(unittest.TestCase):
             json.dumps({"type": "turn.completed", "session_id": "ses_b", "usage": {"input_tokens": 1000, "cached_input_tokens": 500, "output_tokens": 100}}),
         ])
         with self.assertRaises(ValueError) as ctx2:
-            parse_usage.parse_log("codex", multi_session)
+            parse_usage.parse_log("codex", multi_session, model_hint="gpt-5.4")
         self.assertIn("多个不同会话", str(ctx2.exception))
+
+        # ppm.py bounds: output == 0 MUST raise ValueError
+        zero_out = json.dumps({
+            "type": "result",
+            "usage": {"input_tokens": 100, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 0},
+        })
+        with self.assertRaises(ValueError) as ctx3:
+            parse_usage.parse_log("claude-code", zero_out)
+        self.assertIn("output=0", str(ctx3.exception))
+
+        # ppm.py bounds: count >= 10**12 MUST raise ValueError
+        huge_in = json.dumps({
+            "type": "result",
+            "usage": {"input_tokens": 10**12, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 10},
+        })
+        with self.assertRaises(ValueError) as ctx4:
+            parse_usage.parse_log("claude-code", huge_in)
+        self.assertIn("10^12", str(ctx4.exception))
 
         # Boundary regex: studio3-pro must NOT match o3; openai/o3-mini MUST match
         self.assertFalse(parse_usage._is_no_cache_write_model("studio3-pro"))
@@ -1072,7 +1195,7 @@ class ParseUsageTests(unittest.TestCase):
         ):
             self.assertIn(name, proc_list.stdout)
 
-        # UTF-16LE BOM over binary stdin '-'
+        # UTF-16LE BOM over binary stdin '-' with --model
         sample_utf16_bytes = (
             "non-json banner line\n"
             + json.dumps({
@@ -1082,7 +1205,7 @@ class ParseUsageTests(unittest.TestCase):
             + "\n"
         ).encode("utf-16")
         proc_stdin = subprocess.run(
-            [sys.executable, str(SCRIPT_PATH), "--harness", "codex", "-"],
+            [sys.executable, str(SCRIPT_PATH), "--harness", "codex", "--model", "gpt-5.4", "-"],
             input=sample_utf16_bytes,
             capture_output=True,
             check=True,

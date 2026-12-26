@@ -30,31 +30,36 @@ OpenCode 会分别读取 `XDG_CONFIG_HOME/opencode`（全局 `opencode.json` / `
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-run-XXXXXX")"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-opencode-XXXXXX")" || exit 1
+RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"
 EMPTY_CFG="$RUN_DIR/config"
 RAW_LOG="$RUN_DIR/logs/opencode-raw.jsonl"
-mkdir -p "$SANDBOX" "$EMPTY_CFG" "$RUN_DIR/logs"
+mkdir -p "$SANDBOX" "$EMPTY_CFG" "$RUN_DIR/logs" || exit 1
 # 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 "$SANDBOX"
 
 PROMPT_TEXT="$(cat "$SANDBOX/prompt.txt")"
 
-XDG_CONFIG_HOME="$EMPTY_CFG" \
-OPENCODE_CONFIG_DIR="$EMPTY_CFG" \
-OPENCODE_DISABLE_CLAUDE_CODE=1 \
-OPENCODE_DISABLE_EXTERNAL_SKILLS=1 \
-OPENCODE_DISABLE_DEFAULT_PLUGINS=1 \
-OPENCODE_DISABLE_PROJECT_CONFIG=1 \
-OPENCODE_CONFIG_CONTENT='{"mcp":{},"instructions":[],"permission":{"task":"deny"}}' \
-  opencode run \
-    --pure \
-    --format json \
-    --dir "$SANDBOX" \
-    --auto \
-    -m anthropic/claude-opus-4-6 \
-    --variant high \
-    "$PROMPT_TEXT" \
-    > "$RAW_LOG"
+(
+  cd "$RUN_DIR" || exit 1
+  unset OLDPWD
+  XDG_CONFIG_HOME="$EMPTY_CFG" \
+  OPENCODE_CONFIG_DIR="$EMPTY_CFG" \
+  OPENCODE_DISABLE_CLAUDE_CODE=1 \
+  OPENCODE_DISABLE_EXTERNAL_SKILLS=1 \
+  OPENCODE_DISABLE_DEFAULT_PLUGINS=1 \
+  OPENCODE_DISABLE_PROJECT_CONFIG=1 \
+  OPENCODE_CONFIG_CONTENT='{"mcp":{},"instructions":[],"permission":{"task":"deny"}}' \
+    opencode run \
+      --pure \
+      --format json \
+      --dir "$SANDBOX" \
+      --auto \
+      -m anthropic/claude-opus-4-6 \
+      --variant high \
+      "$PROMPT_TEXT" \
+      > "$RAW_LOG"
+)
 ```
 
 ### Windows（PowerShell）
@@ -70,8 +75,10 @@ New-Item -ItemType Directory -Force -Path $Sandbox, $EmptyCfg, $LogsDir | Out-Nu
 
 $PromptText = Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt")
 
-$envBackup = @{}
-$overrides = @{
+$pushed            = $false
+$prevConsoleOutEnc = [Console]::OutputEncoding
+$envBackup         = @{}
+$overrides         = @{
   XDG_CONFIG_HOME                  = $EmptyCfg
   OPENCODE_CONFIG_DIR              = $EmptyCfg
   OPENCODE_DISABLE_CLAUDE_CODE     = "1"
@@ -82,10 +89,13 @@ $overrides = @{
 }
 
 try {
+  [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
   foreach ($k in $overrides.Keys) {
     $envBackup[$k] = [Environment]::GetEnvironmentVariable($k, "Process")
     [Environment]::SetEnvironmentVariable($k, $overrides[$k], "Process")
   }
+  Push-Location -LiteralPath $RunDir -ErrorAction Stop
+  $pushed = $true
   opencode run `
     --pure `
     --format json `
@@ -96,6 +106,8 @@ try {
     $PromptText `
     | Out-File -FilePath $RawLog -Encoding utf8
 } finally {
+  if ($pushed) { Pop-Location }
+  [Console]::OutputEncoding = $prevConsoleOutEnc
   foreach ($k in $envBackup.Keys) {
     [Environment]::SetEnvironmentVariable($k, $envBackup[$k], "Process")
   }

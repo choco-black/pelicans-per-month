@@ -37,11 +37,12 @@
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-droid-XXXXXX")"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-droid-XXXXXX")" || exit 1
+RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
 CLEAN_CFG="$RUN_DIR/config/droid-settings.json"
 RAW_LOG="$RUN_DIR/logs/droid-raw.json"
-mkdir -p "$SANDBOX" "$RUN_DIR/config" "$RUN_DIR/logs"
+mkdir -p "$SANDBOX" "$RUN_DIR/config" "$RUN_DIR/logs" || exit 1
 
 cat > "$CLEAN_CFG" <<'EOF'
 {
@@ -51,18 +52,22 @@ cat > "$CLEAN_CFG" <<'EOF'
 }
 EOF
 
-droid exec \
-  --cwd "$SANDBOX" \
-  -f "$SANDBOX/prompt.txt" \
-  --auto medium \
-  --disable-builtin-skills \
-  --settings "$CLEAN_CFG" \
-  --no-telemetry \
-  --no-cloud-sync \
-  -m claude-opus-5-6 \
-  -r high \
-  -o json \
-  > "$RAW_LOG"
+(
+  cd "$SANDBOX" || exit 1
+  unset OLDPWD
+  droid exec \
+    --cwd "$SANDBOX" \
+    -f "$SANDBOX/prompt.txt" \
+    --auto medium \
+    --disable-builtin-skills \
+    --settings "$CLEAN_CFG" \
+    --no-telemetry \
+    --no-cloud-sync \
+    -m claude-opus-5-6 \
+    -r high \
+    -o json \
+    > "$RAW_LOG"
+)
 ```
 
 ### Windows（PowerShell）
@@ -84,18 +89,28 @@ New-Item -ItemType Directory -Force -Path $Sandbox, $CfgDir, $LogDir | Out-Null
 }
 '@ | Out-File -FilePath $CleanCfg -Encoding utf8
 
-droid exec `
-  --cwd $Sandbox `
-  -f (Join-Path $Sandbox "prompt.txt") `
-  --auto medium `
-  --disable-builtin-skills `
-  --settings $CleanCfg `
-  --no-telemetry `
-  --no-cloud-sync `
-  -m claude-opus-5-6 `
-  -r high `
-  -o json `
-  | Out-File -FilePath $RawLog -Encoding utf8
+$PrevConsoleEncoding = [Console]::OutputEncoding
+$pushed = $false
+try {
+  [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+  Push-Location -LiteralPath $Sandbox -ErrorAction Stop
+  $pushed = $true
+  droid exec `
+    --cwd $Sandbox `
+    -f (Join-Path $Sandbox "prompt.txt") `
+    --auto medium `
+    --disable-builtin-skills `
+    --settings $CleanCfg `
+    --no-telemetry `
+    --no-cloud-sync `
+    -m claude-opus-5-6 `
+    -r high `
+    -o json `
+    | Out-File -FilePath $RawLog -Encoding utf8
+} finally {
+  if ($pushed) { Pop-Location }
+  [Console]::OutputEncoding = $PrevConsoleEncoding
+}
 ```
 
 ## 模型与思考档参数

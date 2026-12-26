@@ -35,11 +35,12 @@
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-copilot-XXXXXX")"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-copilot-XXXXXX")" || exit 1
+RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
 CLEAN_HOME="$RUN_DIR/config"
 RAW_LOG="$RUN_DIR/logs/copilot-raw.jsonl"
-mkdir -p "$SANDBOX" "$CLEAN_HOME" "$RUN_DIR/logs"
+mkdir -p "$SANDBOX" "$CLEAN_HOME" "$RUN_DIR/logs" || exit 1
 
 cat > "$CLEAN_HOME/settings.json" <<'EOF'
 {
@@ -49,23 +50,27 @@ EOF
 
 PROMPT_TEXT="$(cat "$SANDBOX/prompt.txt")"
 
-COPILOT_HOME="$CLEAN_HOME" \
-COPILOT_AUTO_UPDATE=false \
-copilot \
-  -C "$SANDBOX" \
-  -p "$PROMPT_TEXT" \
-  --model=claude-opus-5.5 \
-  --effort=high \
-  --allow-all-tools \
-  --no-ask-user \
-  --no-auto-update \
-  --no-custom-instructions \
-  --disable-builtin-mcps \
-  --disable-mcp-server=computer-use \
-  --disable-client-telemetry \
-  --excluded-tools=task,skill \
-  --output-format=json \
-  > "$RAW_LOG"
+(
+  cd "$SANDBOX" || exit 1
+  unset OLDPWD
+  COPILOT_HOME="$CLEAN_HOME" \
+  COPILOT_AUTO_UPDATE=false \
+  copilot \
+    -C "$SANDBOX" \
+    -p "$PROMPT_TEXT" \
+    --model=claude-opus-5.5 \
+    --effort=high \
+    --allow-all-tools \
+    --no-ask-user \
+    --no-auto-update \
+    --no-custom-instructions \
+    --disable-builtin-mcps \
+    --disable-mcp-server=computer-use \
+    --disable-client-telemetry \
+    --excluded-tools=task,skill \
+    --output-format=json \
+    > "$RAW_LOG"
+)
 ```
 
 ### Windows（PowerShell）
@@ -93,10 +98,15 @@ $PrevEnv = @{}
 foreach ($k in $Overrides.Keys) {
   $PrevEnv[$k] = [Environment]::GetEnvironmentVariable($k, "Process")
 }
+$PrevConsoleEncoding = [Console]::OutputEncoding
+$pushed = $false
 try {
   foreach ($k in $Overrides.Keys) {
     [Environment]::SetEnvironmentVariable($k, $Overrides[$k], "Process")
   }
+  [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+  Push-Location -LiteralPath $Sandbox -ErrorAction Stop
+  $pushed = $true
   copilot `
     -C $Sandbox `
     -p $PromptText `
@@ -113,6 +123,8 @@ try {
     --output-format=json `
     | Out-File -FilePath $RawLog -Encoding utf8
 } finally {
+  if ($pushed) { Pop-Location }
+  [Console]::OutputEncoding = $PrevConsoleEncoding
   foreach ($k in $PrevEnv.Keys) {
     [Environment]::SetEnvironmentVariable($k, $PrevEnv[$k], "Process")
   }

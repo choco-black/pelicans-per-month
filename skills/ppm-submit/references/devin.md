@@ -48,11 +48,12 @@
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-run-XXXXXX")"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-devin-XXXXXX")" || exit 1
+RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"
 CLEAN_CFG="$RUN_DIR/config/devin-clean.json"
 EXPORT_FILE="$RUN_DIR/logs/devin-export.json"
-mkdir -p "$SANDBOX" "$RUN_DIR/config" "$RUN_DIR/logs"
+mkdir -p "$SANDBOX" "$RUN_DIR/config" "$RUN_DIR/logs" || exit 1
 # 先将 prompt.txt、TASK.md、acceptance.py、ppm.py 复制进 "$SANDBOX"
 
 cat > "$CLEAN_CFG" <<'EOF'
@@ -78,6 +79,7 @@ EOF
 
 (
   cd "$SANDBOX" || exit 1
+  unset OLDPWD
   DEVIN_PLUGIN_DISCOVERY=0 \
     devin \
       --config "$CLEAN_CFG" \

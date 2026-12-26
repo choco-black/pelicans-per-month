@@ -33,18 +33,20 @@
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-kimi-XXXXXX")"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-kimi-XXXXXX")" || exit 1
+RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
 KIMI_HOME="$RUN_DIR/kimi-home"
 EMPTY_SKILLS="$RUN_DIR/empty-skills"
 STDOUT_LOG="$RUN_DIR/logs/kimi-stdout.jsonl"
-mkdir -p "$SANDBOX" "$KIMI_HOME" "$EMPTY_SKILLS" "$RUN_DIR/logs"
+mkdir -p "$SANDBOX" "$KIMI_HOME" "$EMPTY_SKILLS" "$RUN_DIR/logs" || exit 1
 
 # 若使用 OAuth 订阅，先一次性登录该纯净目录：
 # KIMI_CODE_HOME="$KIMI_HOME" kimi login
 
 (
   cd "$SANDBOX" || exit 1
+  unset OLDPWD
   KIMI_CODE_HOME="$KIMI_HOME" \
   KIMI_CODE_TOOLS_DISABLED="Agent,AgentSwarm,mcp__*" \
   KIMI_CODE_BUILTIN_PRODUCT_SKILLS=0 \
@@ -93,9 +95,6 @@ $LogDir      = Join-Path $RunDir "logs"
 $StdoutLog   = Join-Path $LogDir "kimi-stdout.jsonl"
 New-Item -ItemType Directory -Force -Path $Sandbox, $KimiHome, $EmptySkills, $LogDir | Out-Null
 
-# 若使用 OAuth 订阅，先一次性登录该纯净目录：
-# $env:KIMI_CODE_HOME = $KimiHome; kimi login
-
 $Overrides = @{
   KIMI_CODE_HOME                   = $KimiHome
   KIMI_CODE_TOOLS_DISABLED         = "Agent,AgentSwarm,mcp__*"
@@ -109,11 +108,15 @@ $PrevEnv = @{}
 foreach ($k in $Overrides.Keys) {
   $PrevEnv[$k] = [Environment]::GetEnvironmentVariable($k, "Process")
 }
+$PrevConsoleEncoding = [Console]::OutputEncoding
 $pushed = $false
 try {
   foreach ($k in $Overrides.Keys) {
     [Environment]::SetEnvironmentVariable($k, $Overrides[$k], "Process")
   }
+  [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+  # 若使用 OAuth 订阅，先在已隔离的 $env:KIMI_CODE_HOME 下取消下一行注释完成一次登录（finally 会自动恢复原环境变量）：
+  # kimi login
   Push-Location -LiteralPath $Sandbox -ErrorAction Stop
   $pushed = $true
   kimi -p `
@@ -124,6 +127,7 @@ try {
     | Out-File -FilePath $StdoutLog -Encoding utf8
 } finally {
   if ($pushed) { Pop-Location }
+  [Console]::OutputEncoding = $PrevConsoleEncoding
   foreach ($k in $PrevEnv.Keys) {
     [Environment]::SetEnvironmentVariable($k, $PrevEnv[$k], "Process")
   }

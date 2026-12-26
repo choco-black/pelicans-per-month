@@ -27,13 +27,15 @@
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-qwen-XXXXXX")"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-qwen-XXXXXX")" || exit 1
+RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
 RAW_LOG="$RUN_DIR/logs/qwen-raw.json"
-mkdir -p "$SANDBOX" "$RUN_DIR/logs"
+mkdir -p "$SANDBOX" "$RUN_DIR/logs" || exit 1
 
 (
   cd "$SANDBOX" || exit 1
+  unset OLDPWD
   qwen \
     --safe-mode \
     --approval-mode yolo \
@@ -57,9 +59,12 @@ $RawLog  = Join-Path $LogDir "qwen-raw.json"
 New-Item -ItemType Directory -Force -Path $Sandbox, $LogDir | Out-Null
 
 $PrevOutputEncoding = $OutputEncoding
+$PrevConsoleEncoding = [Console]::OutputEncoding
 $pushed = $false
 try {
-  $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+  $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+  $OutputEncoding = $utf8NoBom
+  [Console]::OutputEncoding = $utf8NoBom
   Push-Location -LiteralPath $Sandbox -ErrorAction Stop
   $pushed = $true
   Get-Content -Raw -Encoding utf8 (Join-Path $Sandbox "prompt.txt") |
@@ -75,6 +80,7 @@ try {
 } finally {
   if ($pushed) { Pop-Location }
   $OutputEncoding = $PrevOutputEncoding
+  [Console]::OutputEncoding = $PrevConsoleEncoding
 }
 ```
 

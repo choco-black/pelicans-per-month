@@ -30,40 +30,45 @@
 ### Linux / macOS（bash）
 
 ```bash
-RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-cursor-XXXXXX")"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-cursor-XXXXXX")" || exit 1
+RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"   # 仅复制 prompt.txt、TASK.md、acceptance.py、ppm.py
 CLEAN_HOME="$RUN_DIR/config"
 RAW_LOG="$RUN_DIR/logs/cursor-raw.json"
-mkdir -p "$SANDBOX" "$CLEAN_HOME" "$RUN_DIR/logs"
+mkdir -p "$SANDBOX" "$CLEAN_HOME" "$RUN_DIR/logs" || exit 1
 
 PROMPT_TEXT="$(cat "$SANDBOX/prompt.txt")"
 
 # API Key 隔离示例（若复用默认登录态，请去掉 GROK_HOME 并先用 grok inspect --json 确认环境干净）
-GROK_HOME="$CLEAN_HOME" \
-GROK_DISABLE_AUTOUPDATER=1 \
-GROK_CURSOR_SKILLS_ENABLED=0 \
-GROK_CURSOR_RULES_ENABLED=0 \
-GROK_CURSOR_AGENTS_ENABLED=0 \
-GROK_CURSOR_MCPS_ENABLED=0 \
-GROK_CURSOR_HOOKS_ENABLED=0 \
-GROK_CLAUDE_SKILLS_ENABLED=0 \
-GROK_CLAUDE_RULES_ENABLED=0 \
-GROK_CLAUDE_AGENTS_ENABLED=0 \
-GROK_CLAUDE_MCPS_ENABLED=0 \
-GROK_CLAUDE_HOOKS_ENABLED=0 \
-grok \
-  --cwd "$SANDBOX" \
-  --no-auto-update \
-  --no-plan \
-  --no-subagents \
-  --no-memory \
-  --disable-web-search \
-  --always-approve \
-  -m grok-4.7 \
-  --effort high \
-  --output-format json \
-  -p "$PROMPT_TEXT" \
-  > "$RAW_LOG"
+(
+  cd "$SANDBOX" || exit 1
+  unset OLDPWD
+  GROK_HOME="$CLEAN_HOME" \
+  GROK_DISABLE_AUTOUPDATER=1 \
+  GROK_CURSOR_SKILLS_ENABLED=0 \
+  GROK_CURSOR_RULES_ENABLED=0 \
+  GROK_CURSOR_AGENTS_ENABLED=0 \
+  GROK_CURSOR_MCPS_ENABLED=0 \
+  GROK_CURSOR_HOOKS_ENABLED=0 \
+  GROK_CLAUDE_SKILLS_ENABLED=0 \
+  GROK_CLAUDE_RULES_ENABLED=0 \
+  GROK_CLAUDE_AGENTS_ENABLED=0 \
+  GROK_CLAUDE_MCPS_ENABLED=0 \
+  GROK_CLAUDE_HOOKS_ENABLED=0 \
+  grok \
+    --cwd "$SANDBOX" \
+    --no-auto-update \
+    --no-plan \
+    --no-subagents \
+    --no-memory \
+    --disable-web-search \
+    --always-approve \
+    -m grok-4.7 \
+    --effort high \
+    --output-format json \
+    -p "$PROMPT_TEXT" \
+    > "$RAW_LOG"
+)
 ```
 
 （若本机安装并习惯通过 `agent` 入口调用，命令与参数一致，可先执行 `agent --help` 核对当前安装版本的参数列表。）
@@ -97,10 +102,15 @@ $PrevEnv = @{}
 foreach ($k in $Overrides.Keys) {
   $PrevEnv[$k] = [Environment]::GetEnvironmentVariable($k, "Process")
 }
+$PrevConsoleEncoding = [Console]::OutputEncoding
+$pushed = $false
 try {
   foreach ($k in $Overrides.Keys) {
     [Environment]::SetEnvironmentVariable($k, $Overrides[$k], "Process")
   }
+  [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+  Push-Location -LiteralPath $Sandbox -ErrorAction Stop
+  $pushed = $true
   grok `
     --cwd $Sandbox `
     --no-auto-update `
@@ -115,6 +125,8 @@ try {
     -p $PromptText `
     | Out-File -FilePath $RawLog -Encoding utf8
 } finally {
+  if ($pushed) { Pop-Location }
+  [Console]::OutputEncoding = $PrevConsoleEncoding
   foreach ($k in $PrevEnv.Keys) {
     [Environment]::SetEnvironmentVariable($k, $PrevEnv[$k], "Process")
   }
