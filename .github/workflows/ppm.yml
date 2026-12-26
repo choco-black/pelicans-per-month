@@ -1,0 +1,45 @@
+name: PPM
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 3 * * *'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v && python ppm.py
+      - uses: actions/checkout@v4
+        if: github.event_name != 'pull_request'
+        with:
+          repository: Fei-Craft/real-api-pricing
+          ref: main
+          path: .rap
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /data/adopted.csv
+            /data/conventions.json
+      - if: github.event_name != 'pull_request'
+        run: |
+          python -m unittest -v test_ppm.Tests.test_real_data
+          git -C .rap rev-parse HEAD > upstream.txt
+          python ppm.py .rap > report.json
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: ppm-report
+          path: |
+            report.json
+            upstream.txt
