@@ -12,9 +12,18 @@ PPM 用同一个提示词收集成功作品，按每只的典型消耗估算订�
 
 每次只交两个文件。一个是原始 HTML，另一个记录模型、客户端、思考强度、耗时和 Token 分项。无需订阅截图、账号账单或价格。通过 API 生成也可以。
 
+## 每天发布
+
+[月产量排行与投稿记录](https://klarkxy.github.io/pelicans-per-month/) · [发布工作流](https://github.com/klarkxy/pelicans-per-month/actions/workflows/ppm.yml)
+
+- 投稿从 **submissions** 分支创建，PR 目标也选 **submissions**。非草稿投稿通过 Submission CI 后自动合入。开发改动单独投 **main**，不会自动合并。
+- 北京时间每天 00:00 启动一次同步。只允许新增成对的投稿文件。冲突或检查失败会停止发布，保留原分支。GitHub 调度可能延迟。
+- 发布流程始终从 main 构建，使用最新价格重算。即使没有新投稿也会刷新。推送 main 仅重新发布，手动运行 PPM 会立即同步并发布。站点只提供作品源码链接，不执行投稿 HTML。
+- 维护者首次在 Settings → Pages 选择 GitHub Actions。若设置部署分支限制，允许触发定时任务的默认分支。未启用时仍生成 github-pages 构建产物。
+
 ## 看结果
 
-[Actions → PPM → 最新成功的 main 运行 → ppm-report](https://github.com/klarkxy/pelicans-per-month/actions/workflows/ppm.yml) 可下载 report.json 和上游版本号。每天及合入后自动重算。首批样本不足时，榜单留空。
+[Actions → PPM → 最新成功的发布运行 → ppm-report](https://github.com/klarkxy/pelicans-per-month/actions/workflows/ppm.yml) 可下载 report.json 和上游版本号。每天及合入后自动重算。首批样本不足时，榜单留空。
 
 | 指标 | 读法 |
 | --- | --- |

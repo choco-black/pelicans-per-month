@@ -53,7 +53,11 @@ def validate(pr, base, head):
     if not any(p == 'submissions' or p.startswith('submissions/') for p, *_ in diff):
         if pr['title'].lower().startswith('pelican:'):
             raise ValueError('投稿缺少 submissions/ 文件。开发 PR 请勿使用 Pelican: 前缀')
+        if pr['base']['ref'] == 'submissions':
+            raise ValueError('开发 PR 请改投 main')
         return 'Development PR'
+    if pr['base']['ref'] != 'submissions':
+        raise ValueError('投稿请把 PR 目标分支改为 submissions')
     if len(diff) != 2:
         raise ValueError('一次只能新增一只鹈鹕的两个文件。请将代码和其他改动拆到独立 PR')
     login = pr['user']['login'].lower()
@@ -89,7 +93,7 @@ def validate(pr, base, head):
     if pr['title'] != title(m):
         raise ValueError('请将 PR 标题改为 ' + title(m))
     check_body(pr.get('body') or '', m)
-    return 'Submission passed. Maintainer visual review still required.'
+    return 'Submission passed'
 
 
 def main():
@@ -111,7 +115,11 @@ def main():
     base, head = pr['base']['sha'], pr['head']['sha']
     if git('rev-parse','HEAD').decode().strip()!=base or git('rev-parse','FETCH_HEAD').decode().strip()!=head:
         raise ValueError('PR 已更新，请查看最新一轮检查')
-    print(validate(pr, base, head))
+    result = validate(pr, base, head)
+    print(result)
+    if result == 'Submission passed' and 'GITHUB_OUTPUT' in os.environ:
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+            print('eligible=yes', file=out)
 
 
 if __name__ == '__main__':

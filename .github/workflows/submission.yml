@@ -1,7 +1,7 @@
 name: Submission CI
 on:
   pull_request_target:
-    branches: [main]
+    branches: [main, submissions]
     types: [opened, reopened, synchronize, edited, ready_for_review]
 permissions:
   contents: read
@@ -12,8 +12,10 @@ jobs:
   submission:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      eligible: ${{ steps.policy.outputs.eligible }}
     steps:
-      # Only the base commit is checked out. Never execute or render PR content.
+      # Never check out the PR head or run any code from it.
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.base.sha }}
@@ -23,8 +25,35 @@ jobs:
         with:
           python-version: '3.12'
       - name: Validate PR against base policy
+        id: policy
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           git fetch --no-tags --no-recurse-submodules origin "refs/pull/$PR_NUMBER/head"
+          python -m unittest -q
           python check_submission.py
+  merge:
+    needs: submission
+    if: needs.submission.outputs.eligible == 'yes' && github.event.pull_request.base.ref == 'submissions' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Recheck the live PR and merge only the validated commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          number=$(jq -r '.number' "$GITHUB_EVENT_PATH")
+          route="repos/$GITHUB_REPOSITORY/pulls/$number"
+          gh api "$route" > "$RUNNER_TEMP/live.json"
+          jq -e --slurpfile event "$GITHUB_EVENT_PATH" '
+            . as $now | $event[0].pull_request as $old |
+            .state == "open" and .draft == false and .base.ref == "submissions" and
+            .user.id == $old.user.id and .head.sha == $old.head.sha and
+            .title == $old.title and .body == $old.body and .changed_files == 2
+          ' "$RUNNER_TEMP/live.json" >/dev/null
+          sha=$(jq -r '.pull_request.head.sha' "$GITHUB_EVENT_PATH")
+          gh api -X PUT "$route/merge" -f sha="$sha" -f merge_method=squash | jq -e '.merged == true'

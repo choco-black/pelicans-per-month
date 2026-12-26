@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Pelicans Per Month · 鹈鹕月产量</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#faf9f2;color:#113a34;font:16px/1.65 system-ui,sans-serif}
+main{width:min(1120px,91%);margin:auto}nav,footer,.hero,.metrics{display:flex;align-items:center;justify-content:space-between;gap:18px}
+nav,footer{padding:20px 0;flex-wrap:wrap;font-size:14px}nav{border-bottom:1px solid #abbbb2}a{color:inherit;text-underline-offset:4px}
+nav strong{font: bold 22px Georgia; margin-right:auto}.hero{padding:50px 0 36px}.hero svg{width:31%;max-width:320px}
+h1{font-size:clamp(32px,4.6vw,64px);line-height:1.21;letter-spacing:-.04em;margin:14px 0 20px}
+h2{font-size:24px;margin:40px 0 16px}.kicker{font:600 13px monospace;color:#a3421e;letter-spacing:.08em}
+p,small{color:#4e6860}p{margin:8px 0 16px}.cta{background:#143f38;color:white;padding:11px 20px;border-radius:30px;display:inline-block;text-decoration:none}
+.metrics{border-block:1px solid #abbbb2;padding:18px 0;gap:0}.metrics div{flex:1;text-align:center;border-right:1px solid #baccbf;font-size:14px}
+.metrics div:last-child{border:0}.metrics b{display:block;font: bold 40px Georgia}.scroll{overflow-x:auto}
+.empty{padding:30px;background:#eaf0e5;border-radius:14px}.empty p{margin-bottom:0}
+table{width:100%;white-space:nowrap;border-collapse:collapse;font-variant-numeric:tabular-nums;text-align:right}
+td,th{padding:12px;border-bottom:1px solid #d4dbd0}td:first-child,th:first-child{text-align:left}th,small{font-size:13px}
+meter,small{display:block}meter{margin-left:auto;accent-color:#227563}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:12px}
+.entry{border:1px solid #c9d6cc;padding:16px;border-radius:12px;text-decoration:none;overflow-wrap:anywhere}.entry:hover{background:#eaf0e5}
+footer{border-top:1px solid #abbbb2;margin-top:42px}
+@media(max-width:700px){nav strong{width:100%}.hero{padding:28px 0;display:block;position:relative}.hero svg{position:absolute;right:0;bottom:13px;width:88px}.hero p{margin-bottom:30px;font-size:14px}.metrics div{font-size:12px}.metrics b{font-size:32px}.empty{padding:18px}}
+</style>
+<main>
+<nav><strong>Pelicans Per Month</strong><a href="@REPO@/blob/main/SPEC.md">计算规范</a><a href="report.json">数据 JSON</a><a href="@REPO@">GitHub ↗</a></nav>
+<section class="hero"><div><span class="kicker">PPM / @DATE@ · UTC+8</span>
+<h1>你的 AI 订阅，<br>一个月能画几只鹈鹕？</h1>
+<p>同一道骑车题，用成功作品的典型消耗估算订阅月产量。</p>
+<a class="cta" href="@REPO@/blob/main/SUBMISSION_PROMPT.md">投稿一只 ↗</a></div>
+<svg viewBox="0 0 320 275" aria-hidden="true" stroke="#143f38" stroke-width="5" fill="none" stroke-linejoin="round" stroke-linecap="round">
+<circle cx="157" cy="129" r="126" fill="#f9dc91" stroke="none"/>
+<path d="M15 259H301"/><circle cx="76" cy="203" r="53"/><circle cx="246" cy="203" r="53"/>
+<path d="M76 203L124 135L158 203H76L214 151L158 203M246 203L200 119H222" stroke="#b54826" stroke-width="7"/>
+<path d="M109 134H138M150 213L168 192H181"/>
+<path fill="#fffef6" d="M36 75Q110 98 137 55Q137 10 173 13Q206 15 198 49L173 62Q166 148 96 130Q58 121 36 75Z"/>
+<path fill="#ee883a" d="M180 43L303 52Q233 107 177 62Z"/><path d="M182 51L295 54"/>
+<circle cx="173" cy="34" r="5" fill="#143f38"/><path d="M71 95Q147 75 167 102L209 119M126 131L176 150L165 190" />
+</svg></section>
+<div class="metrics"><div><b>@COUNT@</b>成功投稿</div><div><b>@AUTHORS@</b>投稿者</div><div><b>@PLANS@</b>上榜组合</div></div>
+<h2>月产量排行</h2>@RANK@
+<p>按套餐独占额度估算，不计失败、重试和限速。共享额度的不同组合不能相加。</p>
+@LOW@
+<h2>投稿记录</h2><div class="cards">@ENTRIES@</div>
+<footer><span>每天北京时间 00:00 启动更新</span><a href="https://github.com/Fei-Craft/real-api-pricing/tree/@UPSTREAM@">价格与额度 · real-api-pricing ↗</a></footer>
+</main></html>

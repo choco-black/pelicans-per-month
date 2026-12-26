@@ -28,7 +28,7 @@ class SubmissionTests(unittest.TestCase):
         self.m = batch()[0]
         del self.m['author'], self.m['sample']
         self.m.update(version='1',spec='v1')
-        self.pr = dict(user=dict(login='Alice'),title='Pelican: test / cli / high',
+        self.pr = dict(base=dict(ref='submissions'),user=dict(login='Alice'),title='Pelican: test / cli / high',
                        body='- Spec: v1\r\n- Version: 1\n- Duration-ms: 1000\n'
                             '- Method: single call, start to end\n- Usage: no caching\n'+VISUAL)
 
@@ -52,7 +52,7 @@ class SubmissionTests(unittest.TestCase):
         head = self.commit()
         self.folder.rename('outside')
         self.assertIn('passed',validate(self.pr,self.base,head))
-        for changes in [dict(title='wrong'),dict(user=dict(login='Bob')),dict(body=None),
+        for changes in [dict(base=dict(ref='main')),dict(title='wrong'),dict(user=dict(login='Bob')),dict(body=None),
                         *[dict(body=self.pr['body'].replace(a,b)) for a,b in
                           [('1000','1001'),('[x]','[ ]'),('no caching','<usage>'),
                            ('Version: 1','Version: 2'),('v1','v2'),('Method:', 'Other:')]]]:
@@ -73,16 +73,17 @@ class SubmissionTests(unittest.TestCase):
         head = self.commit()
         self.git('checkout','-q',base)
         self.git('fetch','-q','.',head)
-        event = dict(self.pr,title=title,body=body,base=dict(sha=base),head=dict(sha=head))
+        event = dict(self.pr,title=title,body=body,base=dict(sha=base,ref='submissions'),head=dict(sha=head))
         Path('event.json').write_text(json.dumps(dict(pull_request=event)))
         result = subprocess.check_output(['python3',script],text=True,
-                                         env=dict(os.environ,GITHUB_EVENT_PATH='event.json'))
+                                         env=dict(os.environ,GITHUB_EVENT_PATH='event.json',GITHUB_OUTPUT='result'))
         self.assertIn('passed',result)
+        self.assertEqual(Path('result').read_text(),'eligible=yes\n')
 
     def test_dev(self):
         Path('README.md').touch()
         head = self.commit()
-        self.assertIn('Development',validate(dict(title='docs'),self.base,head))
+        self.assertIn('Development',validate(dict(title='docs',base=dict(ref='main')),self.base,head))
         with self.assertRaises(ValueError):
             validate(self.pr,self.base,head)
 
