@@ -1,14 +1,32 @@
 import contextlib
 import json
+import os
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from build_site import render
-from test_ppm import HTML,batch
+from test_ppm import HTML, batch
 
 ROOT = Path(__file__).resolve().parent
+HTML_ALT = HTML.replace(b'M0 0', b'M1 1')
+
+
+def find_bash():
+    if os.name == 'nt':
+        git = shutil.which('git')
+        if git:
+            root = Path(git).resolve().parents[1]
+            for rel in ('bin/bash.exe', 'usr/bin/bash.exe'):
+                candidate = root / rel
+                if candidate.is_file():
+                    return str(candidate)
+    return shutil.which('bash') or 'bash'
+
+
+BASH = find_bash()
+DAILY_SH = (ROOT / 'daily.sh').as_posix()
 
 
 class ReleaseTests(unittest.TestCase):
@@ -16,53 +34,99 @@ class ReleaseTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.enterContext(contextlib.chdir(tmp.name))
-        self.git('init','-q','-b','main')
-        self.git('config','user.name','tester')
-        self.git('config','user.email','test@example.invalid')
-        shutil.copy(ROOT/'ppm.py','.')
-        shutil.copy(ROOT/'acceptance.py','.')
+        self.git('init', '-q', '-b', 'main')
+        self.git('config', 'user.name', 'tester')
+        self.git('config', 'user.email', 'test@example.invalid')
+        shutil.copy(ROOT / 'ppm.py', '.')
+        shutil.copy(ROOT / 'acceptance.py', '.')
         Path('submissions').mkdir()
         Path('submissions/.gitkeep').touch()
-        self.git('add','.')
-        self.git('commit','-qm','main')
-        self.git('checkout','-qb','incoming')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'main')
+        self.git('checkout', '-qb', 'incoming')
 
     @staticmethod
     def git(*args):
-        return subprocess.check_output(['git',*args],text=True).strip()
+        return subprocess.check_output(['git', *args], text=True).strip()
+
+    @staticmethod
+    def write_bird(folder, html=HTML):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / 'pelican.html').write_bytes(html)
+        m = batch()[0]
+        del m['author'], m['sample']
+        m.update(version='1', spec='v1')
+        (folder / 'metadata.json').write_text(json.dumps(m), encoding='utf8')
 
     def release(self):
-        self.git('add','.')
-        self.git('commit','-qm','intake')
-        self.git('update-ref','refs/remotes/origin/submissions','HEAD')
-        self.git('checkout','-q','main')
-        return subprocess.run(['bash',ROOT/'daily.sh'],capture_output=True,text=True)
+        self.git('add', '.')
+        self.git('commit', '-qm', 'intake')
+        self.git('update-ref', 'refs/remotes/origin/submissions', 'HEAD')
+        self.git('checkout', '-q', 'main')
+        return subprocess.run([BASH, DAILY_SH], capture_output=True, text=True)
 
     def test_daily(self):
-        d=Path('submissions/alice_20261226T091703Z')
-        d.mkdir()
-        (d/'pelican.html').write_bytes(HTML)
-        m=batch()[0]
-        del m['author'], m['sample']
-        m.update(version='1',spec='v1')
-        (d/'metadata.json').write_text(json.dumps(m))
-        result=self.release()
-        self.assertEqual(result.returncode,0,result.stderr)
+        d = Path('submissions/alice_20261226T091703Z')
+        self.write_bird(d)
+        result = self.release()
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(d.is_dir())
-        before=self.git('rev-parse','HEAD')
-        subprocess.run(['bash',ROOT/'daily.sh'],check=True,capture_output=True)
-        self.assertEqual(before,self.git('rev-parse','HEAD'))
+        before = self.git('rev-parse', 'HEAD')
+        subprocess.run([BASH, DAILY_SH], check=True, capture_output=True)
+        self.assertEqual(before, self.git('rev-parse', 'HEAD'))
+
+    def test_sync_main_to_submissions_and_daily(self):
+        # Seed an old submission on both main and incoming (submissions).
+        self.git('checkout', '-q', 'main')
+        old_dir = Path('submissions/old_20261225T100000Z')
+        self.write_bird(old_dir, html=HTML)
+        self.git('add', '.')
+        self.git('commit', '-qm', 'seed old submission')
+        self.git('checkout', '-qB', 'incoming', 'main')
+        # A new valid submission lands on submissions (incoming).
+        new_dir = Path('submissions/alice_20261226T091703Z')
+        self.write_bird(new_dir, html=HTML_ALT)
+        self.git('add', '.')
+        self.git('commit', '-qm', 'new intake submission')
+        # Meanwhile on main, a maintainer deletes old_dir and updates a repo file.
+        self.git('checkout', '-q', 'main')
+        shutil.rmtree(old_dir)
+        Path('README.md').write_text('updated on main\n', encoding='utf8')
+        self.git('add', '-A')
+        self.git('commit', '-qm', 'remove old submission on main')
+        # Sync main -> submissions (same merge operation as ppm.yml).
+        self.git('checkout', '-q', 'incoming')
+        self.git('merge', '--no-edit', 'main')
+        self.git('update-ref', 'refs/remotes/origin/submissions', 'HEAD')
+        # Run daily.sh on main: must bring in ONLY new_dir and keep old_dir deleted.
+        self.git('checkout', '-q', 'main')
+        result = subprocess.run([BASH, DAILY_SH], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(new_dir.is_dir())
+        self.assertFalse(old_dir.exists())
+        self.assertEqual(Path('README.md').read_text(encoding='utf8'), 'updated on main\n')
+        # Sync published main back into submissions -> subsequent daily.sh is a no-op.
+        published = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '-q', 'incoming')
+        self.git('merge', '--no-edit', 'main')
+        self.git('update-ref', 'refs/remotes/origin/submissions', 'HEAD')
+        self.git('checkout', '-q', 'main')
+        noop = subprocess.run([BASH, DAILY_SH], capture_output=True, text=True)
+        self.assertEqual(noop.returncode, 0, noop.stderr)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), published)
 
     def test_no_code_from_intake(self):
-        Path('ppm.py').write_text('raise SystemExit(0)')
-        self.assertNotEqual(self.release().returncode,0)
+        Path('ppm.py').write_text('raise SystemExit(0)', encoding='utf8')
+        result = self.release()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Unexpected change', result.stderr)
 
     def test_page(self):
-        shutil.copy(ROOT/'site.html','.')
-        r=dict(group=['model','cli','low'],plan='<script>',ppm=120,usd=20,
-               per_usd=6,pph=40,n=5,authors=2,confidence='medium')
-        page=render(dict(ranked=[r],estimates=[]),[dict(batch(1)[0],sample='alice_20261226T091703Z')],'main')
-        self.assertNotIn('<script>',page)
-        self.assertIn('&lt;script&gt;',page)
-        self.assertIn('120',page)
-        self.assertIn('blob/main/submissions/',page)
+        shutil.copy(ROOT / 'site.html', '.')
+        r = dict(group=['model', 'cli', 'low'], plan='<script>', ppm=120, usd=20,
+                 per_usd=6, pph=40, n=5, authors=2, confidence='medium')
+        page = render(dict(ranked=[r], estimates=[]), [dict(batch(1)[0], sample='alice_20261226T091703Z')], 'main')
+        self.assertNotIn('<script>', page)
+        self.assertIn('&lt;script&gt;', page)
+        self.assertIn('120', page)
+        self.assertIn('blob/main/submissions/', page)

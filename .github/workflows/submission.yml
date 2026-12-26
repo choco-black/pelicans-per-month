@@ -18,17 +18,26 @@ jobs:
       # Never check out the PR head or run any code from it.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: main
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Validate PR against base policy
+      - name: Validate PR against main policy
         id: policy
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
+          set -euo pipefail
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --no-recurse-submodules origin "$BASE_REF"
+          fi
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --no-recurse-submodules origin "$BASE_SHA"
+          fi
           git fetch --no-tags --no-recurse-submodules origin "refs/pull/$PR_NUMBER/head"
           python -m unittest -q
           python check_submission.py
@@ -37,6 +46,9 @@ jobs:
     if: needs.submission.outputs.eligible == 'yes' && github.event.pull_request.base.ref == 'submissions' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    concurrency:
+      group: submission-merge
+      cancel-in-progress: false
     permissions:
       contents: write
       pull-requests: write
@@ -47,13 +59,23 @@ jobs:
         run: |
           set -euo pipefail
           number=$(jq -r '.number' "$GITHUB_EVENT_PATH")
+          old_base=$(jq -r '.pull_request.base.sha' "$GITHUB_EVENT_PATH")
           route="repos/$GITHUB_REPOSITORY/pulls/$number"
           gh api "$route" > "$RUNNER_TEMP/live.json"
-          jq -e --slurpfile event "$GITHUB_EVENT_PATH" '
+          if ! jq -e --slurpfile event "$GITHUB_EVENT_PATH" '
             . as $now | $event[0].pull_request as $old |
             .state == "open" and .draft == false and .base.ref == "submissions" and
+            .base.sha == $old.base.sha and
             .user.id == $old.user.id and .head.sha == $old.head.sha and
             .title == $old.title and .body == $old.body and .changed_files == 2
-          ' "$RUNNER_TEMP/live.json" >/dev/null
+          ' "$RUNNER_TEMP/live.json" >/dev/null; then
+            echo "::error::PR metadata or base changed since validation. Please re-run checks on the latest PR state."
+            exit 1
+          fi
+          live_ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/submissions" --jq .object.sha)
+          if [ "$live_ref" != "$old_base" ]; then
+            echo "::error::submissions branch advanced since validation ($old_base -> $live_ref). Please update or reopen the PR to re-run checks against the latest submissions."
+            exit 1
+          fi
           sha=$(jq -r '.pull_request.head.sha' "$GITHUB_EVENT_PATH")
           gh api -X PUT "$route/merge" -f sha="$sha" -f merge_method=squash | jq -e '.merged == true'

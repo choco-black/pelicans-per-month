@@ -1,4 +1,4 @@
-"""Public v2 acceptance tests. Never execute a submitted document."""
+"""Public v1 acceptance tests. Never execute a submitted document."""
 import math
 import re
 import sys
@@ -21,6 +21,48 @@ def num(n, attr):
     value = float(n.get(attr, 'nan'))
     need(math.isfinite(value), f'{attr} 缺失或非有限数')
     return value
+
+
+def line_coords(n):
+    coords = []
+    for attr in ('x1', 'y1', 'x2', 'y2'):
+        raw = n.get(attr)
+        if raw is None:
+            value = 0.0
+        else:
+            try:
+                value = float(raw)
+            except ValueError:
+                return None
+            if not math.isfinite(value):
+                return None
+        coords.append(value)
+    return tuple(coords)
+
+
+def is_spoke(n):
+    coords = line_coords(n)
+    if coords is None:
+        return False
+    x1, y1, x2, y2 = coords
+    dx1, dy1 = x1 - 600, y1 - 690
+    dx2, dy2 = x2 - 600, y2 - 690
+    on_rim1 = abs(math.hypot(dx1, dy1) - 120) <= 2
+    on_rim2 = abs(math.hypot(dx2, dy2) - 120) <= 2
+    if (x1 == 600 and y1 == 690 and on_rim2) or (x2 == 600 and y2 == 690 and on_rim1):
+        return True
+    if on_rim1 and on_rim2 and dx1 * dx2 + dy1 * dy2 < 0:
+        span = math.hypot(x2 - x1, y2 - y1)
+        return span > 0 and abs(dx1 * dy2 - dy1 * dx2) / span <= 2
+    return False
+
+
+def is_road(n):
+    coords = line_coords(n)
+    if coords is None:
+        return False
+    x1, y1, x2, y2 = coords
+    return y1 == y2 == 810 and min(x1, x2) <= 0 and max(x1, x2) >= 3500
 
 
 def solid(n, attr='fill'):
@@ -95,8 +137,13 @@ def evaluate(svg):
         need('transform' not in svg.attrib,'画布不能变换')
         need(len(list(svg.iter(SVG+'animateTransform')))==9,'需要九条轨道')
         for n in svg.iter():
-            need(not {'display','visibility','opacity','fill-opacity','stroke-opacity','mask','clip-path'} & n.attrib.keys(),
+            need(not {'display','visibility','opacity','fill-opacity','stroke-opacity','stop-opacity','mask','clip-path'} & n.attrib.keys(),
                  '验收画面请勿使用隐藏、透明、遮罩或裁切属性')
+        order = {n.get('id'): i for i, n in enumerate(svg) if 'id' in n.attrib}
+        wings = [order[f'wing-{s}'] for s in SIDES if f'wing-{s}' in order]
+        balls = [order[name] for name in BALLS if name in order]
+        need(len(wings) == len(SIDES) and len(balls) == len(BALLS) and min(balls) > max(wings),
+             '三个球须作为直接子元素绘制在双侧翅尖上方')
 
     def bird():
         bird = object_at(svg,'pelican','g')
@@ -107,6 +154,7 @@ def evaluate(svg):
         bill = next((n for n in bird if n.get('id')=='bill'),None)
         need(bill is not None and bill.tag in (SVG+'path',SVG+'polygon')
              and (bill.get('d') or bill.get('points')), '缺少喙部图形')
+        need('transform' not in bill.attrib, 'bill 不可附加静态变换')
         solid(bill)
 
     def rim():
@@ -114,14 +162,11 @@ def evaluate(svg):
         r = object_at(wheel,'rim','circle')
         solid(r,'stroke')
         need([num(r,k) for k in ('cx','cy','r')]==[600,690,120],'轮圈几何错误')
-        need(any(num(n,'x1')==600 and num(n,'y1')==690 and
-                 abs(math.hypot(num(n,'x2')-600,num(n,'y2')-690)-120)<=2
-                 for n in wheel.findall(SVG+'line')), '缺少从轮心到轮缘的辐条')
+        need(any(is_spoke(n) for n in wheel.findall(SVG+'line')), '缺少从轮心到轮缘的辐条')
 
     def road():
         g = object_at(svg,'ground','g')
-        need(any(num(n,'x1')==0 and num(n,'x2')>=3500 and num(n,'y1')==num(n,'y2')==810
-                 for n in g.findall(SVG+'line')), '检查地平线位置和长度')
+        need(any(is_road(n) for n in g.findall(SVG+'line')), '检查地平线位置和长度')
 
     def compare(name, target):
         for i,p in enumerate(track(svg,name)):
@@ -165,7 +210,14 @@ def evaluate(svg):
 
 if __name__=='__main__':
     from ppm import check_html
-    root = check_html(Path(sys.argv[1]).read_bytes())
+    if len(sys.argv) != 2:
+        print('用法: python3 acceptance.py <pelican.html>', file=sys.stderr)
+        sys.exit(1)
+    try:
+        root = check_html(Path(sys.argv[1]).read_bytes())
+    except (OSError, UnicodeDecodeError, ValueError, ET.ParseError) as e:
+        print(f'错误: {e}', file=sys.stderr)
+        sys.exit(1)
     results = evaluate(root)
     for k,v in results.items():
         print(k, v or 'PASS')

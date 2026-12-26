@@ -1,73 +1,326 @@
+import contextlib
+import csv
+import json
+import shutil
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from ppm import check_html, confidence, estimate, report, samples, upstream
-import json
+from unittest.mock import patch
 
-C = {'standardTokenMix':dict(input=.025,cache=.97,output=.005)}
-P = dict(workload='standard',unmetered='',promo_until='',price_usd='20',
-         monthly_tokens='1000000',confidence='high',data_date='2026-12-25')
-R = {((2,.2,0,10),'high')}
+from build_site import preview, preview_svg, render
+from ppm import check_html, confidence, estimate, report, samples, upstream
+
+ROOT = Path(__file__).resolve().parent
+
+C = {'standardTokenMix': dict(input=.025, cache=.97, output=.005)}
+P = dict(workload='standard', unmetered='', promo_until='', price_usd='20',
+         monthly_tokens='1000000', confidence='high', data_date='2026-12-25')
+R = {((2, .2, 0, 10), 'high')}
 HTML = b'<html><body style="margin:0"><svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900"><path d="M0 0"/></svg></body></html>'
 
 
-def batch(n=5,k=2):
-    return [dict(author=str(i%k),duration_ms=1000,model='test',harness='cli',effort='high',
-                 sample=str(i),usage=dict(input=100,cache_read=0,cache_write=0,output=100))
+def batch(n=5, k=2):
+    return [dict(author=str(i % k), duration_ms=1000, model='test', harness='cli', effort='high',
+                 sample=str(i), usage=dict(input=100, cache_read=0, cache_write=0, output=100))
             for i in range(n)]
 
 
 class Tests(unittest.TestCase):
     def test_math(self):
-        b=batch()
-        b[-1]['usage']['output']=99999
-        r=estimate(b,P,C,R)
-        self.assertEqual((r['ppm'],r['per_usd'],r['pph'],r['confidence']),(245,12.25,3600,'medium'))
+        b = batch()
+        b[-1]['usage']['output'] = 99999
+        r = estimate(b, P, C, R)
+        self.assertEqual((r['ppm'], r['per_usd'], r['pph'], r['confidence'], r['n'], r['authors']),
+                         (245, 12.25, 3600, 'medium', 5, 2))
 
     def test_levels(self):
-        for n,k,t in [(2,2,0),(3,1,1),(5,1,1),(5,2,2),(10,2,2),(10,3,3)]:
-            self.assertEqual(confidence(batch(n,k),[1]*n),t)
-        self.assertEqual(confidence(batch(),[1,1,2,3,3]),1)
-        self.assertEqual(confidence(batch(),[1,1,2,2,2]),2)
-        self.assertFalse(estimate(batch(),dict(P,confidence='low'),C,R)['ranked'])
+        for n, k, t in [(2, 2, 0), (3, 1, 1), (5, 1, 1), (5, 2, 2), (10, 2, 2), (10, 3, 3)]:
+            self.assertEqual(confidence(batch(n, k), [1] * n), t)
+        self.assertEqual(confidence(batch(), [1, 1, 2, 3, 3]), 1)
+        self.assertEqual(confidence(batch(), [1, 1, 2, 2, 2]), 2)
+        self.assertFalse(estimate(batch(), dict(P, confidence='low'), C, R)['ranked'])
 
     def test_refuse_unknown(self):
-        for key in [dict(workload='measured'),dict(unmetered='true'),dict(promo_until='2026-12-31')]:
+        for key in [dict(workload='measured'), dict(unmetered='true'), dict(promo_until='2026-12-31')]:
             with self.assertRaises(ValueError):
-                estimate(batch(),dict(P,**key),C,R)
+                estimate(batch(), dict(P, **key), C, R)
         with self.assertRaises(ValueError):
-            estimate(batch(),P,C,set())
+            estimate(batch(), P, C, set())
+        with self.assertRaises(ValueError):
+            estimate(batch(), P, C, {((2, .2, 0, 10), 'high'), ((3, .2, 0, 10), 'high')})
 
     def test_html(self):
         check_html(HTML)
-        for bad in [b'<script/>',b'<image/>',b'<g onclick="x"/>',b'<path fill="url(https://example.org)"/>']:
+        for bad in [b'<script/>', b'<image/>', b'<g onclick="x"/>', b'<path fill="url(https://example.org)"/>']:
             with self.assertRaises(ValueError):
-                check_html(HTML.replace(b'</svg>', bad+b'</svg>'))
+                check_html(HTML.replace(b'</svg>', bad + b'</svg>'))
 
     def test_submission(self):
         with TemporaryDirectory() as tmp:
-            root=Path(tmp)
-            d=root/'alice_20261226T091703Z'
+            root = Path(tmp)
+            d = root / 'alice_20261226T091703Z'
             d.mkdir()
-            m=batch()[0]
-            del m['author'],m['sample']
-            m.update(version='1',spec='v1')
-            (d/'pelican.html').write_bytes(HTML)
-            (d/'metadata.json').write_text(json.dumps(m))
-            self.assertEqual(list(samples(root))[0]['author'],'alice')
-            m['usage']['input']=-1
-            (d/'metadata.json').write_text(json.dumps(m))
+            m = batch()[0]
+            del m['author'], m['sample']
+            m.update(version='1', spec='v1')
+            (d / 'pelican.html').write_bytes(HTML)
+            (d / 'metadata.json').write_text(json.dumps(m), encoding='utf8')
+            row, = samples(root)
+            self.assertEqual(row['author'], 'alice')
+            self.assertEqual(len(row['checks']), 14)
+            self.assertNotIn('旧版作品', row['reasons'])
+
+            # v2 is rejected
+            m_v2 = dict(m, spec='v2')
+            (d / 'metadata.json').write_text(json.dumps(m_v2), encoding='utf8')
             with self.assertRaises(ValueError):
                 list(samples(root))
 
+            # negative usage is rejected
+            m['usage']['input'] = -1
+            (d / 'metadata.json').write_text(json.dumps(m), encoding='utf8')
+            with self.assertRaises(ValueError):
+                list(samples(root))
+
+    def test_uniform_gallery_schema_on_iqr_demotion(self):
+        rows = [dict(s, qualified=True) for s in batch(3, 1)]
+        rows[2]['usage']['output'] = 10000  # high variance -> demotes low(1) to gallery(0)
+        unqual = dict(batch(1)[0], sample='unqual_0', qualified=False)
+        small = [dict(batch(1)[0], sample='small_0', model='other', qualified=True)]
+        plans = {'test': [dict(P, plan_id='example', plan_name='Example Plan')]}
+        with patch('ppm.upstream', return_value=(dict(C, updatedAt='test'), plans, {'test': R})):
+            out = report(rows + [unqual] + small, None)
+        self.assertEqual(out['ranked'], [])
+        self.assertEqual(out['estimates'], [])
+        self.assertTrue(all(isinstance(item, str) for item in out['gallery']))
+        self.assertEqual(set(out['gallery']), {'unqual_0', 'small_0'})
+        self.assertEqual(len(out['skipped']), 1)
+        skipped = out['skipped'][0]
+        self.assertEqual(skipped['plan'], 'example')
+        self.assertEqual(skipped['plan_name'], 'Example Plan')
+        self.assertIn('demoted', skipped['reason'])
+
+    def test_upstream_patterns_and_scale_invariant_dedup(self):
+        conventions = {
+            'updatedAt': '2026-12-25',
+            'standardTokenMix': {'input': 0.025, 'cache': 0.97, 'output': 0.005},
+            'anthropicTokenMix': {'cache': 0.97, 'cacheWrite': 0.025, 'output': 0.005},
+        }
+        csv_rows = [
+            # Subscription row so plans is non-empty
+            dict(plan_id='ds_plan', plan_name='DeepSeek Plan', billing='subscription', price_usd='20',
+                 served_model='deepseek-v4-flash', monthly_tokens='1000000', real_usd_per_mtok='0.02',
+                 unmetered='', promo_until='', confidence='high', decision_note='', workload='standard',
+                 data_date='2026-12-25'),
+            # Pattern 1 proportional peak/offpeak with different confidence -> keep smallest out & min confidence
+            dict(plan_id='ds_peak', plan_name='Peak', billing='metered', price_usd='',
+                 served_model='deepseek-v4-flash', monthly_tokens='', real_usd_per_mtok='0.03118',
+                 unmetered='', promo_until='', confidence='high',
+                 decision_note='标价 cached 0.014/in 0.44/out 1.32 × 项目统一标准负载',
+                 workload='standard', data_date='2026-12-25'),
+            dict(plan_id='ds_offpeak', plan_name='Offpeak', billing='metered', price_usd='',
+                 served_model='deepseek-v4-flash', monthly_tokens='', real_usd_per_mtok='0.01559',
+                 unmetered='', promo_until='', confidence='medium',
+                 decision_note='标价 cached 0.007/in 0.22/out 0.66 × 项目统一标准负载',
+                 workload='standard', data_date='2026-12-25'),
+            # Pattern 2 (deepseek-v4.1-flash style) proportional peak/offpeak
+            dict(plan_id='ds41_off', plan_name='4.1 Off', billing='metered', price_usd='',
+                 served_model='deepseek-v4.1-flash', monthly_tokens='', real_usd_per_mtok='0.00966',
+                 unmetered='', promo_until='', confidence='high',
+                 decision_note='旧0.00811；改用官方美元标价 cached/input/output=$0.003/$0.15/$0.60，套项目统一标准负载。',
+                 workload='standard', data_date='2026-12-25'),
+            dict(plan_id='ds41_peak', plan_name='4.1 Peak', billing='metered', price_usd='',
+                 served_model='deepseek-v4.1-flash', monthly_tokens='', real_usd_per_mtok='0.01932',
+                 unmetered='', promo_until='', confidence='high',
+                 decision_note='旧0.01623；改用官方美元标价 cached/input/output=$0.006/$0.30/$1.20，套项目统一标准负载。',
+                 workload='standard', data_date='2026-12-25'),
+            # Pattern 1 with 5m cache write
+            dict(plan_id='claude_api', plan_name='Claude API', billing='metered', price_usd='',
+                 served_model='claude-opus-5.5', monthly_tokens='', real_usd_per_mtok='0.419',
+                 unmetered='', promo_until='', confidence='high',
+                 decision_note='标价 cached 0.2/in 4.0/out 20.0、缓存写(5m) $5 × Anthropic 统一负载',
+                 workload='anthropic', data_date='2026-12-25'),
+            # Pattern 2 with wrong real_usd_per_mtok -> must be rejected by dot verification
+            dict(plan_id='bad_math', plan_name='Bad', billing='metered', price_usd='',
+                 served_model='bad-model', monthly_tokens='', real_usd_per_mtok='0.999',
+                 unmetered='', promo_until='', confidence='high',
+                 decision_note='官方美元标价 cached/input/output=$0.003/$0.15/$0.60，套项目统一标准负载。',
+                 workload='standard', data_date='2026-12-25'),
+            # Non-proportional tiers -> must NOT collapse
+            dict(plan_id='amb_a', plan_name='Amb A', billing='metered', price_usd='',
+                 served_model='ambiguous-model', monthly_tokens='', real_usd_per_mtok='0.294',
+                 unmetered='', promo_until='', confidence='high',
+                 decision_note='标价 cached 0.2/in 2.0/out 10.0 × 项目统一标准负载',
+                 workload='standard', data_date='2026-12-25'),
+            dict(plan_id='amb_b', plan_name='Amb B', billing='metered', price_usd='',
+                 served_model='ambiguous-model', monthly_tokens='', real_usd_per_mtok='0.344',
+                 unmetered='', promo_until='', confidence='high',
+                 decision_note='标价 cached 0.2/in 4.0/out 10.0 × 项目统一标准负载',
+                 workload='standard', data_date='2026-12-25'),
+        ]
+        with TemporaryDirectory() as tmp:
+            data = Path(tmp) / 'data'
+            data.mkdir()
+            (data / 'conventions.json').write_text(json.dumps(conventions), encoding='utf8')
+            with (data / 'adopted.csv').open('w', encoding='utf8', newline='') as f:
+                writer = csv.DictWriter(f, fieldnames=list(csv_rows[0].keys()))
+                writer.writeheader()
+                writer.writerows(csv_rows)
+            _, plans, rates = upstream(Path(tmp))
+
+        self.assertEqual(rates['deepseek-v4-flash'], {((0.22, 0.007, 0.0, 0.66), 'medium')})
+        self.assertEqual(rates['deepseek-v4.1-flash'], {((0.15, 0.003, 0.0, 0.6), 'high')})
+        self.assertEqual(rates['claude-opus-5.5'], {((4.0, 0.2, 5.0, 20.0), 'high')})
+        self.assertEqual(rates['bad-model'], set())
+        self.assertEqual(len(rates['ambiguous-model']), 2)
+        with self.assertRaisesRegex(ValueError, 'missing or ambiguous weights'):
+            estimate(batch(), P, conventions, rates['ambiguous-model'])
+
+    def test_cache_write_filtering(self):
+        # Single poisoned sample with cache_write > 0 does not poison 5-sample group
+        b = batch(5, 2)
+        b[0]['usage']['cache_write'] = 500
+        b[0]['usage']['output'] = 999999
+        b[0]['duration_ms'] = 999999
+        r = estimate(b, P, C, R)
+        self.assertEqual(r['n'], 4)
+        self.assertEqual(r['authors'], 2)
+        self.assertEqual(r['confidence'], 'low')
+        self.assertFalse(r['ranked'])
+        self.assertEqual(r['ppm'], 245)
+        self.assertEqual(r['pph'], 3600.0)
+
+        # Filtering updates authors accurately in report()
+        rows = [dict(s, qualified=True) for s in batch(6, 2)]
+        # Make author '0' have 4 clean samples and author '1' have 2 poisoned samples
+        for s in rows:
+            s['author'] = '0'
+        rows[4]['author'] = '1'
+        rows[5]['author'] = '1'
+        rows[4]['usage']['cache_write'] = 10
+        rows[5]['usage']['cache_write'] = 20
+        plans = {'test': [dict(P, plan_id='p1', plan_name='Plan One')]}
+        with patch('ppm.upstream', return_value=(dict(C, updatedAt='test'), plans, {'test': R})):
+            out = report(rows, None)
+        self.assertEqual(len(out['estimates']), 1)
+        self.assertEqual(out['estimates'][0]['n'], 4)
+        self.assertEqual(out['estimates'][0]['authors'], 1)
+        self.assertEqual(out['estimates'][0]['plan_name'], 'Plan One')
+
+        # Fewer than 3 usable samples left -> ValueError('unpriced cache writes')
+        b_small = batch(4, 2)
+        b_small[0]['usage']['cache_write'] = 1
+        b_small[1]['usage']['cache_write'] = 1
+        with self.assertRaisesRegex(ValueError, 'unpriced cache writes'):
+            estimate(b_small, P, C, R)
+
+        # When write weight w[2] > 0, cache_write samples are kept and priced
+        c_anth = {'anthropicTokenMix': dict(cache=.97, cacheWrite=.025, output=.005)}
+        p_anth = dict(P, workload='anthropic')
+        r_anth = {((4.0, 0.2, 5.0, 20.0), 'high')}
+        b_anth = batch(5, 2)
+        b_anth[0]['usage']['cache_write'] = 100
+        res = estimate(b_anth, p_anth, c_anth, r_anth)
+        self.assertEqual(res['n'], 5)
+        self.assertTrue(res['ranked'])
+
+    def test_plan_name_carried(self):
+        rows = [dict(s, qualified=True) for s in batch(5, 2)]
+        plans = {'test': [
+            dict(P, plan_id='p_named', plan_name='Named Tier'),
+            dict(P, plan_id='p_blank', plan_name=''),
+            dict(P, plan_id='p_missing'),
+        ]}
+        with patch('ppm.upstream', return_value=(dict(C, updatedAt='test'), plans, {'test': R})):
+            out = report(rows, None)
+        by_id = {r['plan']: r for r in out['ranked']}
+        self.assertEqual(by_id['p_named']['plan_name'], 'Named Tier')
+        self.assertEqual(by_id['p_blank']['plan_name'], 'p_blank')
+        self.assertEqual(by_id['p_missing']['plan_name'], 'p_missing')
+
+    def test_build_site_previews_formatting_and_tokens(self):
+        # preview_svg sanitizes text nodes and outputs UTF-8 SVG bytes
+        raw_with_desc = HTML.replace(b'<path d="M0 0"/>', b'<desc>secret</desc><path d="M0 0"/>')
+        svg_bytes = preview_svg(raw_with_desc)
+        self.assertIsInstance(svg_bytes, bytes)
+        self.assertTrue(svg_bytes.startswith(b'<svg'))
+        self.assertIn(b'xmlns="http://www.w3.org/2000/svg"', svg_bytes)
+        self.assertNotIn(b'secret', svg_bytes)
+        self.assertTrue(preview(raw_with_desc).startswith('data:image/svg+xml;base64,'))
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shutil.copy(ROOT / 'site.html', root / 'site.html')
+            sample_id = 'alice_20261226T091703Z'
+            sdir = root / 'submissions' / sample_id
+            sdir.mkdir(parents=True)
+            (sdir / 'pelican.html').write_bytes(HTML)
+            entry = dict(
+                batch(1)[0],
+                author='alice',
+                sample=sample_id,
+                usage=dict(input=12345, cache_read=0, cache_write=None, output=67890),
+                checks={'scene': None, 'rim': '缺少辐条'},
+                reasons=['验收未全过'],
+            )
+            ranked_row = dict(
+                group=['model', 'cli', 'high'],
+                plan='plan_id_1',
+                plan_name='Pro <Plus> @ENTRIES@',
+                ppm=1234, usd=20, per_usd=61.7, pph=40.5, n=5, authors=2, confidence='medium',
+            )
+            rep = dict(ranked=[ranked_row], estimates=[], skipped=[])
+
+            with contextlib.chdir(root):
+                # Separate preview files mode
+                preview_dir = root / '_site' / 'previews'
+                page = render(rep, [entry], '@RANK@', preview_dir=preview_dir)
+                svg_file = preview_dir / f'{sample_id}.svg'
+                self.assertTrue(svg_file.is_file())
+                self.assertEqual(svg_file.read_bytes(), preview_svg(HTML))
+                self.assertIn(f'<img loading="lazy" alt="作品预览" src="previews/{sample_id}.svg">', page)
+                self.assertNotIn('data:image/svg+xml;base64,', page)
+                self.assertIn('Pro &lt;Plus&gt; @ENTRIES@', page)
+                self.assertIn('tree/@RANK@', page)  # single-pass: @RANK@ in upstream is NOT re-expanded
+                self.assertIn('输入 12,345 · 缓存读 0 · 缓存写 — · 输出 67,890', page)
+                self.assertIn('PPM v1 /', page)
+                self.assertIn("img-src 'self' data:", page)
+                self.assertIn('理论跨套餐映射', page)
+                self.assertNotIn('旧版', page)
+
+                # Backward-compatible 3-arg call (preview_dir=None)
+                page_inline = render(rep, [entry], 'abc123')
+                self.assertIn('data:image/svg+xml;base64,', page_inline)
+
+                # Missing pelican.html omits <img>
+                (sdir / 'pelican.html').unlink()
+                page_no_img = render(rep, [entry], 'abc123')
+                self.assertNotIn('<img ', page_no_img)
+
+                # CLI __main__ UTF-8 end-to-end check with Chinese JSON content
+                (sdir / 'pelican.html').write_bytes(HTML)
+                m = batch(1)[0]
+                del m['author'], m['sample']
+                m.update(version='1', spec='v1')
+                (sdir / 'metadata.json').write_text(json.dumps(m), encoding='utf8')
+                (root / 'report.json').write_text(json.dumps(dict(rep, note='中文测试'), ensure_ascii=False), encoding='utf8')
+                (root / 'upstream.txt').write_text('main\n', encoding='utf8')
+                proc = subprocess.run([sys.executable, str(ROOT / 'build_site.py')],
+                                      cwd=root, capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertTrue((root / '_site' / 'index.html').is_file())
+                self.assertTrue((root / '_site' / 'previews' / f'{sample_id}.svg').is_file())
+
     def test_real_data(self):
-        root=Path('.rap')
+        root = Path('.rap')
         if not root.exists():
             self.skipTest('optional upstream checkout')
-        _,p,r=upstream(root)
-        entries=[dict(s,model=model,qualified=True) for model in p for s in batch()]
-        out=report(entries,root)
+        _, p, r = upstream(root)
+        entries = [dict(s, model=model, qualified=True) for model in p for s in batch()]
+        out = report(entries, root)
         self.assertTrue(out['ranked'])
         self.assertTrue(out['skipped'])
-        entries[0]['usage']['input']=None
-        self.assertIn('0',report(entries,root)['gallery'])
+        entries[0]['usage']['input'] = None
+        self.assertIn('0', report(entries, root)['gallery'])
