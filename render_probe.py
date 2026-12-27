@@ -18,8 +18,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-from PIL import Image
+try:
+    import numpy as np
+except ImportError:
+    np = None  # type: ignore[assignment]
+
+try:
+    from PIL import Image
+except ImportError:
+    Image = None  # type: ignore[assignment]
 
 from svg_v1 import (
     CANVAS_HEIGHT,
@@ -63,13 +70,14 @@ ROLE_HEX_PALETTE: dict[str, str] = {
 }
 
 # Import-time invariant: all 17 palette colors occupy unique non-zero 6-bit buckets.
-_LUT_6BIT = np.zeros((4, 4, 4), dtype=np.uint8)
+_LUT_6BIT: Any = np.zeros((4, 4, 4), dtype=np.uint8) if np is not None else None
 _seen_buckets: set[tuple[int, int, int]] = {(0, 0, 0)}
 for _role_name, (_cr, _cg, _cb) in ROLE_COLOR_PALETTE.items():
     _bkt = (_cr >> 6, _cg >> 6, _cb >> 6)
     assert _bkt not in _seen_buckets, f'Color-ID bucket collision for {_role_name}: {_bkt}'
     _seen_buckets.add(_bkt)
-    _LUT_6BIT[_bkt] = ROLE_TO_IDX[_role_name]
+    if _LUT_6BIT is not None:
+        _LUT_6BIT[_bkt] = ROLE_TO_IDX[_role_name]
 
 HALF_W = CANVAS_WIDTH // 2   # 600
 HALF_H = CANVAS_HEIGHT // 2  # 450
@@ -259,6 +267,11 @@ def check_browser_runtime(*, use_cache: bool = True) -> tuple[bool, str | None]:
 
     if os.environ.get('PPM_NO_BROWSER', '').strip().lower() in ('1', 'true', 'yes'):
         return _finish((False, '已设置 PPM_NO_BROWSER，跳过浏览器渲染验收'))
+
+    if np is None:
+        return _finish((False, '未安装 numpy（Layer B 渲染验收需要 requirements.txt 中的依赖）'))
+    if Image is None:
+        return _finish((False, '未安装 pillow（Layer B 渲染验收需要 requirements.txt 中的依赖）'))
 
     try:
         pw_ver = importlib.metadata.version('playwright')

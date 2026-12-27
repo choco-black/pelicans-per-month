@@ -14,8 +14,16 @@ import time
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-from PIL import Image, ImageFilter
+try:
+    import numpy as np
+except ImportError:
+    np = None  # type: ignore[assignment]
+
+try:
+    from PIL import Image, ImageFilter
+except ImportError:
+    Image = None  # type: ignore[assignment]
+    ImageFilter = None  # type: ignore[assignment]
 
 from render_probe import (
     ALL_ROLES,
