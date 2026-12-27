@@ -79,16 +79,12 @@ def ensure_previews(sample, html_path, preview_dir, session=None):
     strip_path = (preview_dir / f'{sample}_strip.png').resolve()
     if not (svg_path.is_relative_to(preview_dir) and strip_path.is_relative_to(preview_dir)):
         raise ValueError(f'Preview output path escapes directory: {sample!r}')
-    need_svg = not svg_path.is_file()
-    need_strip = not strip_path.is_file()
-    if need_svg or need_strip:
+    if not (svg_path.is_file() and strip_path.is_file()):
         preflight = sanitize_and_preflight(html_path.read_bytes())
         if not preflight.ok or not preflight.canonical_svg_bytes:
             raise ValueError(f'Unable to sanitize {sample} for preview rendering: {preflight.error}')
-        if need_svg:
-            svg_path.write_bytes(preflight.canonical_svg_bytes)
-        if need_strip:
-            render_previews(preflight.canonical_svg_bytes, preview_dir, sample, session=session)
+        render_previews(preflight.canonical_svg_bytes, preview_dir, sample, session=session)
+        svg_path.write_bytes(preflight.canonical_svg_bytes)
     return {
         'svg': f'previews/{sample}.svg',
         'strip': f'previews/{sample}_strip.png',
@@ -171,7 +167,10 @@ def render(report, entries, upstream, preview_dir=None, *, session=None):
         and session is None
         and any(
             (Path('submissions') / s['sample'] / 'pelican.html').exists()
-            and not (Path(preview_dir) / f"{s['sample']}_strip.png").is_file()
+            and not (
+                (Path(preview_dir) / f"{s['sample']}.svg").is_file()
+                and (Path(preview_dir) / f"{s['sample']}_strip.png").is_file()
+            )
             for s in ordered
         )
     )
