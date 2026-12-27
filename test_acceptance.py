@@ -177,10 +177,12 @@ class GeometryAndSignalTests(unittest.TestCase):
             'values="0 0;10 0" dur="2s" repeatCount="indefinite"/></g>'
             '<g id="b"><animateTransform attributeName="transform" type="translate" '
             'values="0 0;10 0" begin="-500ms" dur="2s" repeatCount="indefinite"/></g>'
+            '<g id="c"><animateTransform attributeName="transform" type="translate" '
+            'values="0 0;10 0" begin="-0.25" dur="3s" repeatCount="indefinite"/></g>'
             '</svg>'
         )
         resets = extract_subcycle_resets(svg)
-        self.assertEqual(resets, [1500, 2000, 3500, 4000, 5500])
+        self.assertEqual(resets, [1500, 2000, 2750, 3500, 4000, 5500, 5750])
         pf = PreflightResult(
             ok=True,
             error=None,
@@ -188,13 +190,68 @@ class GeometryAndSignalTests(unittest.TestCase):
             canonical_svg_bytes=b'<svg/>',
             instrumented_svg_bytes=b'<svg/>',
             role_leaf_map={r: [] for r in ROLE_IDS},
-            breakpoint_times_ms=[0, 1500, 2000, 3500, 4000, 5500, 6000],
+            breakpoint_times_ms=[0, 1500, 2000, 2750, 3500, 4000, 5500, 5750, 6000],
             stats={},
         )
         r_out, pairs = build_breakpoint_pairs(pf)
-        self.assertEqual(r_out, [1500, 2000, 3500, 4000, 5500])
+        self.assertEqual(r_out, [1500, 2000, 2750, 3500, 4000, 5500, 5750])
         self.assertIn((1995, 2005), pairs)
+        self.assertIn((2745, 2755), pairs)
         self.assertIn((3995, 4005), pairs)
+
+    def test_save_previews_rejects_path_traversal_sample_id(self):
+        frames = [np.zeros((16, 16, 3), dtype=np.uint8) for _ in range(6)]
+        with TemporaryDirectory() as tmp:
+            for bad in ('../escape', 'sub/name', 'sub\\name', '..', '.hidden', ''):
+                with self.assertRaises(ValueError):
+                    render_probe.save_previews_from_frames(frames, tmp, bad)
+            ok_paths = render_probe.save_previews_from_frames(frames, tmp, 'alice_20261227T100000Z')
+            self.assertTrue(ok_paths['webp'].is_file())
+            self.assertTrue(ok_paths['strip'].is_file())
+
+    def test_eval_pedals_missing_frame_preserves_phase_timestamps(self):
+        # 16 iso frames at 375ms intervals, wheel turning 2 full clockwise revs/6s (120 deg/s).
+        ts = list(render_probe.ISO_16_TIMES_MS)
+        h, w = 450, 600
+        cx, cy, R, r_crank = 600.0, 690.0, 110.0, 50.0
+        omega = 2.0 * math.pi / 3.0  # 2 turns / 6s
+        masks_l = np.zeros((len(ts), h, w), dtype=bool)
+        masks_r = np.zeros((len(ts), h, w), dtype=bool)
+        yy, xx = np.mgrid[0:h, 0:w]
+        for i, t_ms in enumerate(ts):
+            if i in (4, 11):  # Drop 2 non-consecutive frames (12.5% missing < 20% limit)
+                continue
+            theta = omega * (t_ms / 1000.0)
+            for masks, off in ((masks_l, math.pi), (masks_r, 0.0)):
+                px = (cx + r_crank * math.cos(theta + off)) * 0.5
+                py = (cy + r_crank * math.sin(theta + off)) * 0.5
+                masks[i] = ((xx + 0.5 - px) ** 2 + (yy + 0.5 - py) ** 2) <= 16.0
+        probe = render_probe.ProbeData(
+            scale=0.5,
+            width=w,
+            height=h,
+            ch1_times_ms=[],
+            ch1_uniform_indices=[],
+            ch1_seam_indices={},
+            breakpoint_pairs_ms=[],
+            reset_times_ms=[],
+            ch1_labels=np.zeros((1, 1, 1), dtype=np.uint8),
+            iso_times_24_ms=ts,
+            iso_times_12_ms=[],
+            iso_masks_24={'pedal-left': masks_l, 'pedal-right': masks_r},
+            iso_masks_12={},
+        )
+        wheel_state = {
+            'R': R,
+            'rim_ts': ts,
+            'rim_cx': [cx] * len(ts),
+            'rim_cy': [cy] * len(ts),
+            'theta_total_rad': 4.0 * math.pi,
+            'omega_ts': ts,
+            'omega_rad_s': [omega] * len(ts),
+        }
+        err, _ = acceptance._eval_pedals(probe, wheel_state)
+        self.assertIsNone(err)
 
     def test_contract_constants_and_no_v2_wording(self):
         self.assertEqual(len(GATES), 9)

@@ -1041,6 +1041,7 @@ def _eval_pedals(probe: ProbeData, wheel_state: dict[str, Any]) -> tuple[str | N
     p_state: dict[str, Any] = {'centroids': {}, 'r_crank': {}}
     radii: dict[str, list[float]] = {}
     angles: dict[str, list[float]] = {}
+    angle_times: dict[str, list[int]] = {}
 
     for side in SIDES:
         role = f'pedal-{side}'
@@ -1048,6 +1049,7 @@ def _eval_pedals(probe: ProbeData, wheel_state: dict[str, Any]) -> tuple[str | N
         pts: list[tuple[float, float] | None] = []
         rs: list[float] = []
         phis: list[float] = []
+        ts_valid: list[int] = []
         for i, t_ms in enumerate(probe.iso_times_24_ms):
             _, px, py, _ = _mask_stats(masks[i], probe.scale)
             if px is None or py is None:
@@ -1059,11 +1061,13 @@ def _eval_pedals(probe: ProbeData, wheel_state: dict[str, Any]) -> tuple[str | N
             dx, dy = px - wcx, py - wcy
             rs.append(math.hypot(dx, dy))
             phis.append(math.atan2(dy, dx))
+            ts_valid.append(t_ms)
         p_state['centroids'][side] = pts
         if len(rs) < max(12, int(0.80 * len(probe.iso_times_24_ms))):
             return f'{role} 在周期内缺失过多采样帧', p_state
         radii[side] = rs
         angles[side] = phis
+        angle_times[side] = ts_valid
         r_med = float(np.median(rs))
         p_state['r_crank'][side] = r_med
         if not (0.18 * R <= r_med <= 0.85 * R):
@@ -1117,19 +1121,21 @@ def _eval_pedals(probe: ProbeData, wheel_state: dict[str, Any]) -> tuple[str | N
                     p_state,
                 )
         # Local angular velocity lock check if omega(t) is available.
-        if omega_ts and omega_vals:
-            n_iso = len(probe.iso_times_24_ms)
-            dt_iso = (CYCLE_MS / float(n_iso)) / 1000.0
-            half_step_ms = int(round((CYCLE_MS / float(n_iso)) * 0.5))
+        if omega_ts and omega_vals and len(phis) >= 2:
+            ts_valid = angle_times[side]
             phase_drift = []
             wheel_cum = 0.0
-            for k in range(len(phis)):
-                t_mid = (probe.iso_times_24_ms[k] + half_step_ms) % CYCLE_MS
-                w_t = _interp_periodic(omega_ts, omega_vals, t_mid)
-                d_wheel = w_t * dt_iso
-                wheel_cum += d_wheel
-                if k + 1 < len(unwrapped):
-                    phase_drift.append(_wrap_pi((unwrapped[k + 1] - unwrapped[0]) - wheel_cum))
+            for k in range(len(phis) - 1):
+                dt_ms = ts_valid[k + 1] - ts_valid[k]
+                if dt_ms <= 0:
+                    continue
+                n_sub = max(1, int(round(dt_ms / 125.0)))
+                sub_dt_ms = dt_ms / float(n_sub)
+                sub_dt_s = sub_dt_ms / 1000.0
+                for s_idx in range(n_sub):
+                    t_mid = (ts_valid[k] + (s_idx + 0.5) * sub_dt_ms) % CYCLE_MS
+                    wheel_cum += _interp_periodic(omega_ts, omega_vals, t_mid) * sub_dt_s
+                phase_drift.append(_wrap_pi((unwrapped[k + 1] - unwrapped[0]) - wheel_cum))
             if phase_drift and float(np.std(phase_drift)) > math.radians(28.0):
                 return f'pedal-{side} 相位与车轮存在明显滑移', p_state
 

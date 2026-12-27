@@ -175,7 +175,7 @@ def _parse_smil_time_ms(raw: str | None) -> int | None:
     s = raw.strip()
     if re.fullmatch(r'[+-]?0+(?:\.0+)?', s):
         return 0
-    m = re.fullmatch(r'([+-]?\d+(?:\.\d+)?)(ms|s)', s)
+    m = re.fullmatch(r'([+-]?\d+(?:\.\d+)?)(ms|s)?', s)
     if not m:
         return None
     val = float(m.group(1))
@@ -486,6 +486,21 @@ def _estimate_ground_tile_period_px(rgba: np.ndarray, scale: float) -> float | N
     return None
 
 
+_SAFE_SAMPLE_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
+
+
+def _safe_preview_paths(out_dir: Path | str, sample_id: str) -> tuple[Path, Path]:
+    if not isinstance(sample_id, str) or not _SAFE_SAMPLE_ID_RE.fullmatch(sample_id) or '..' in sample_id:
+        raise ValueError(f'非法的预览 sample_id: {sample_id!r}')
+    out_path = Path(out_dir).resolve()
+    out_path.mkdir(parents=True, exist_ok=True)
+    webp_path = (out_path / f'{sample_id}.webp').resolve()
+    strip_path = (out_path / f'{sample_id}_strip.png').resolve()
+    if not (webp_path.is_relative_to(out_path) and strip_path.is_relative_to(out_path)):
+        raise ValueError(f'预览输出路径越界: {sample_id!r}')
+    return webp_path, strip_path
+
+
 def save_previews_from_frames(
     tc_frames: list[np.ndarray],
     out_dir: Path | str,
@@ -494,11 +509,9 @@ def save_previews_from_frames(
     """Write `<sample_id>.webp` (animated 6s) and `<sample_id>_strip.png` (6-frame 3x2 sheet)."""
     if len(tc_frames) < 6:
         raise ValueError('至少需要 6 帧真彩渲染图才能生成预览')
-    out_path = Path(out_dir)
-    out_path.mkdir(parents=True, exist_ok=True)
+    webp_path, strip_path = _safe_preview_paths(out_dir, sample_id)
     pil_frames = [Image.fromarray(arr, mode='RGB') for arr in tc_frames]
 
-    webp_path = out_path / f'{sample_id}.webp'
     duration_ms = max(40, int(round(CYCLE_MS / len(pil_frames))))
     pil_frames[0].save(
         webp_path,
@@ -523,7 +536,6 @@ def save_previews_from_frames(
         row, col = divmod(pos, 3)
         sheet.paste(tile, (col * (tile_w + gap), row * (tile_h + gap)))
 
-    strip_path = out_path / f'{sample_id}_strip.png'
     sheet.save(strip_path, format='PNG', optimize=True)
     return {'webp': webp_path, 'strip': strip_path}
 
