@@ -152,3 +152,40 @@ export function trajectories(rows, max, state) {
   }
   return [...lines.values()]
 }
+
+const ARCHIVE_REASONS = new Set([
+  '验收未全过',
+  '未完成浏览器终审',
+  '验收引擎异常',
+])
+
+export function isPassingWork(w) {
+  if (!w) return false
+  if (w.evaluation_status != null) return w.evaluation_status === 'pass'
+  if (w.checks && typeof w.checks === 'object') {
+    const values = Object.values(w.checks)
+    return values.length > 0 && values.every((v) => v == null)
+  }
+  if (Array.isArray(w.reasons)) {
+    return !w.reasons.some((r) => ARCHIVE_REASONS.has(r))
+  }
+  return Boolean(w.qualified)
+}
+
+export function partitionWorks(data) {
+  const works = Array.isArray(data?.works) ? data.works : []
+  const hasExplicitLists =
+    Array.isArray(data?.archive) || Array.isArray(data?.gallery)
+  const archiveSet = new Set(Array.isArray(data?.archive) ? data.archive : [])
+  const gallerySet = new Set(Array.isArray(data?.gallery) ? data.gallery : [])
+  const galleryWorks = []
+  const archiveWorks = []
+  for (const w of works) {
+    const archived = hasExplicitLists
+      ? archiveSet.has(w.sample) || (!gallerySet.has(w.sample) && !isPassingWork(w))
+      : !isPassingWork(w)
+    if (archived) archiveWorks.push(w)
+    else galleryWorks.push(w)
+  }
+  return { galleryWorks, archiveWorks }
+}

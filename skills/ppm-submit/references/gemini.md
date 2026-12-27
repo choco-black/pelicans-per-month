@@ -12,7 +12,7 @@
 
 ## 纯净沙箱启动命令
 
-复用 `SKILL.md` 第 1 步创建的独立临时目录 `$RUN_DIR`（Windows 为 `$RunDir`，内含 `sandbox/`、`config/`、`logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）。先在 `config/` 目录生成临时系统覆盖文件 `gemini-clean.json`（Gemini CLI 设置合并中 `System` 作用域优先级高于 `User` 与 `Workspace`）：
+复用 `SKILL.md` 第 1 步创建的独立临时目录 `$RUN_DIR`（Windows 为 `$RunDir`，内含 `sandbox/`、`config/`、`logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`svg_v1.py`、`render_probe.py`、`acceptance.py`、`ppm.py`）。先在 `config/` 目录生成临时系统覆盖文件 `gemini-clean.json`（Gemini CLI 设置合并中 `System` 作用域优先级高于 `User` 与 `Workspace`）：
 
 ```json
 {
@@ -40,13 +40,13 @@
 ### Linux / macOS（bash）
 
 ```bash
-: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制四个题目文件到 \$RUN_DIR/sandbox}"
+: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制六个题目文件到 \$RUN_DIR/sandbox}"
 RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"
 CLEAN_CFG="$RUN_DIR/config/gemini-clean.json"
 RAW_LOG="$RUN_DIR/logs/gemini-raw.json"
 mkdir -p "$RUN_DIR/config" "$RUN_DIR/logs" || exit 1
-for f in prompt.txt TASK.md acceptance.py ppm.py; do
+for f in prompt.txt TASK.md svg_v1.py render_probe.py acceptance.py ppm.py; do
   [ -f "$SANDBOX/$f" ] || { echo "缺少 $SANDBOX/$f" >&2; exit 1; }
 done
 
@@ -83,7 +83,7 @@ EOF
 ### Windows（PowerShell）
 
 ```powershell
-if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制四个题目文件到 `$RunDir\sandbox" }
+if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制六个题目文件到 `$RunDir\sandbox" }
 $RunDir   = (Resolve-Path -LiteralPath $RunDir).Path
 $Sandbox  = Join-Path $RunDir "sandbox"
 $CfgDir   = Join-Path $RunDir "config"
@@ -91,7 +91,7 @@ $LogsDir  = Join-Path $RunDir "logs"
 $CleanCfg = Join-Path $CfgDir "gemini-clean.json"
 $RawLog   = Join-Path $LogsDir "gemini-raw.json"
 New-Item -ItemType Directory -Force -Path $CfgDir, $LogsDir | Out-Null
-foreach ($f in @("prompt.txt", "TASK.md", "acceptance.py", "ppm.py")) {
+foreach ($f in @("prompt.txt", "TASK.md", "svg_v1.py", "render_probe.py", "acceptance.py", "ppm.py")) {
   $p = Join-Path $Sandbox $f
   if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "缺少 $p" }
 }

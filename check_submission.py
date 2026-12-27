@@ -9,7 +9,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from ppm import samples
+from ppm import passed_gates, samples
 
 LIMITS = {'metadata.json': 4096, 'pelican.html': 512000}
 VISUAL_TEXT = 'Original work: no copied answer or fabricated usage'
@@ -130,13 +130,13 @@ def validate(pr, base, head):
                    if p == 'submissions' or p.startswith('submissions/')]
     if not sub_changes:
         if pr['title'].lower().startswith('pelican:'):
-            raise ValueError('投稿缺少 submissions/ 文件。开发 PR 请勿使用 Pelican: 前缀')
+            raise ValueError('投稿缺少 submissions/ 文件。非投稿 PR 请勿使用 Pelican: 前缀')
         if pr['base']['ref'] == 'submissions':
-            raise ValueError('开发 PR 请改投 main')
-        return 'Development PR'
+            raise ValueError('非投稿 PR 请改投 main')
+        return 'Repository PR'
     if pr['base']['ref'] == 'main' and not pr['title'].lower().startswith('pelican:'):
         if is_complete_submission_deletions(base, sub_changes):
-            return 'Development PR'
+            return 'Repository PR'
         if all(status == 'D' for _, _, _, status in sub_changes):
             raise ValueError('在 main 上删除投稿时必须完整删除整个投稿目录，不能删除 .gitkeep 或残留单个文件')
     if pr['base']['ref'] != 'submissions':
@@ -159,33 +159,50 @@ def validate(pr, base, head):
         raise ValueError('两份文件必须在同一个新目录内')
     name = directories.pop()
     with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)/'submissions'
+        root = Path(tmp) / 'submissions'
         extract_submissions(base, root)
-        folder = root/name
+        folder = root / name
         if folder.exists():
             raise ValueError('投稿目录已存在，请检查生成时间')
         folder.mkdir()
         for filename, oid in files.items():
             if int(git('cat-file', '-s', oid)) > LIMITS[filename]:
                 raise ValueError(f'{filename} 超过 {LIMITS[filename]} 字节')
-            (folder/filename).write_bytes(git('cat-file', 'blob', oid))
+            (folder / filename).write_bytes(git('cat-file', 'blob', oid))
         try:
-            m = {row['sample']: row for row in samples(root)}[name]
+            m = {row['sample']: row for row in samples(root, browser=True, evaluate_samples={name})}[name]
         except (ValueError, KeyError, TypeError, ET.ParseError, AttributeError) as e:
-            raise ValueError(f'{name} 格式或重复检查失败。请运行 python3 ppm.py 并核对 SPEC.md。{e}') from e
+            raise ValueError(f'{name} 格式、安全或重复检查失败。请运行 python3 ppm.py 并核对 TASK.md 与 SPEC.md。{e}') from e
     if m['spec'] != 'v1':
         raise ValueError('新投稿请使用 v1')
+    eval_status = m.get('evaluation_status')
+    if eval_status == 'preflight_only':
+        raise ValueError('未完成浏览器运动终审（缺少匹配的 Playwright / Chromium），禁止仅凭预检合入')
+    if eval_status == 'infra_error':
+        raise ValueError('浏览器运动验收发生基础设施错误，请重试 CI 检查')
+    if eval_status not in ('pass', 'fail'):
+        raise ValueError(f'未知浏览器验收状态: {eval_status}')
     if pr['title'] != title(m):
         raise ValueError('请将 PR 标题改为 ' + title(m))
     check_body(pr.get('body') or '', m)
     if 'GITHUB_STEP_SUMMARY' in os.environ:
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf8') as f:
-            passed = sum(v is None for v in m['checks'].values())
-            print(f"### v1 · {m['setup']} · {passed}/{len(m['checks'])}", file=f)
-            print('、'.join(m['reasons']) or '可进入统计，上游有换算依据即可上榜。', file=f)
-            for check, error in m['checks'].items():
+            checks = m['checks']
+            passed = sum(v is None for v in checks.values())
+            total = len(checks)
+            if passed_gates(m):
+                summary_badge = (
+                    f'{passed}/{total} 通过（进入图鉴/榜单）'
+                    if m['qualified']
+                    else f'{passed}/{total} 通过（进入默认图鉴，不进正式榜）'
+                )
+            else:
+                summary_badge = f'{passed}/{total} 未通过（仅入实验归档，不进图鉴与榜单）'
+            print(f"### v1 · {m['setup']} · {summary_badge}", file=f)
+            print('、'.join(m['reasons']) or '9 项硬门禁全部通过；上游有同客户端换算依据即可上榜。', file=f)
+            for check, error in checks.items():
                 if error:
-                    print(f'- {check} 未通过', file=f)
+                    print(f'- {check}: {error}', file=f)
     return 'Submission passed'
 
 
@@ -194,8 +211,9 @@ def main():
     parser.add_argument('--draft', metavar='DIRECTORY', help='Print title and body for a submission')
     args = parser.parse_args()
     if args.draft:
-        rows = {m['sample']: m for m in samples(Path('submissions'))}
-        m = rows.get(Path(args.draft).name)
+        target_name = Path(args.draft).name
+        rows = {m['sample']: m for m in samples(Path('submissions'), browser=False, evaluate_samples={target_name})}
+        m = rows.get(target_name)
         if not m:
             raise ValueError('请指定 submissions/ 下的投稿目录')
         print(title(m))

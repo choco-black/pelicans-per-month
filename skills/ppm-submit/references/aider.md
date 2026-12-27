@@ -12,7 +12,7 @@
 
 ## 纯净/非交互启动命令
 
-复用 `SKILL.md` 第 1 步在仓库外部创建的唯一临时根目录 `$RUN_DIR` / `$RunDir`（其下 `sandbox/` 已仅复制 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`），在同级 `config/` 放空白 YAML 配置文件（避免读取 `~/.aider.conf.yml`），并将日志输出到 `logs/`。同时在 `sandbox/` 内预先创建空的 `pelican.html` 供 Aider 编辑，并显式将 `--weak-model` 固定为与 `--model` 相同，防止长程 `--auto-test` 返工时触发历史摘要调用第二个辅助模型。
+复用 `SKILL.md` 第 1 步在仓库外部创建的唯一临时根目录 `$RUN_DIR` / `$RunDir`（其下 `sandbox/` 已仅复制 `prompt.txt`、`TASK.md`、`svg_v1.py`、`render_probe.py`、`acceptance.py`、`ppm.py`），在同级 `config/` 放空白 YAML 配置文件（避免读取 `~/.aider.conf.yml`），并将日志输出到 `logs/`。同时在 `sandbox/` 内预先创建空的 `pelican.html` 供 Aider 编辑，并显式将 `--weak-model` 固定为与 `--model` 相同，防止长程 `--auto-test` 返工时触发历史摘要调用第二个辅助模型。
 
 关键参数说明（均来自 `Aider-AI/aider` 官方 `options.md`）：
 
@@ -23,19 +23,19 @@
 - `--no-git`、`--no-auto-commits`、`--no-dirty-commits`：禁止扫描外部 Git 仓库或自动提交。
 - `--no-restore-chat-history`、`--no-check-update`、`--no-show-release-notes`、`--analytics-disable`、`--disable-playwright`：禁用历史恢复、更新检查、遥测与浏览器安装提示。
 - `--no-pretty`、`--no-stream`：输出纯文本日志，便于保存到 `logs/` 路径。
-- `--read TASK.md --read acceptance.py --read ppm.py`：以只读上下文提供题面与验收脚本，`pelican.html` 作为可编辑目标文件。
+- `--read TASK.md --read svg_v1.py --read render_probe.py --read acceptance.py --read ppm.py`：以只读上下文提供题面与验收脚本，`pelican.html` 作为可编辑目标文件。
 - `--auto-test --test-cmd "python3 acceptance.py pelican.html"`（可选）：允许 Aider 写入 `pelican.html` 后自动执行验收脚本并根据失败原因自主返工（Windows 将 `python3` 换为 `python`）。
 
 ### Linux / macOS（bash）
 
 ```bash
-: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制四个题目文件到 \$RUN_DIR/sandbox}"
+: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制六个题目文件到 \$RUN_DIR/sandbox}"
 RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"
 EMPTY_CFG="$RUN_DIR/config/aider-empty.yml"
 RAW_LOG="$RUN_DIR/logs/aider-raw.log"
 mkdir -p "$RUN_DIR/config" "$RUN_DIR/logs" || exit 1
-for f in prompt.txt TASK.md acceptance.py ppm.py; do
+for f in prompt.txt TASK.md svg_v1.py render_probe.py acceptance.py ppm.py; do
   [ -f "$SANDBOX/$f" ] || { echo "缺少 $SANDBOX/$f" >&2; exit 1; }
 done
 : > "$EMPTY_CFG"
@@ -64,6 +64,8 @@ touch "$SANDBOX/pelican.html"
     --auto-test \
     --test-cmd "python3 acceptance.py pelican.html" \
     --read TASK.md \
+    --read svg_v1.py \
+    --read render_probe.py \
     --read acceptance.py \
     --read ppm.py \
     --message-file "$SANDBOX/prompt.txt" \
@@ -75,7 +77,7 @@ touch "$SANDBOX/pelican.html"
 ### Windows（PowerShell）
 
 ```powershell
-if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制四个题目文件到 `$RunDir\sandbox" }
+if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制六个题目文件到 `$RunDir\sandbox" }
 $RunDir   = (Resolve-Path -LiteralPath $RunDir -ErrorAction Stop).Path
 $Sandbox  = Join-Path $RunDir "sandbox"
 $CfgDir   = Join-Path $RunDir "config"
@@ -83,7 +85,7 @@ $LogDir   = Join-Path $RunDir "logs"
 $EmptyCfg = Join-Path $CfgDir "aider-empty.yml"
 $RawLog   = Join-Path $LogDir "aider-raw.log"
 New-Item -ItemType Directory -Force -Path $CfgDir, $LogDir | Out-Null
-foreach ($f in @("prompt.txt", "TASK.md", "acceptance.py", "ppm.py")) {
+foreach ($f in @("prompt.txt", "TASK.md", "svg_v1.py", "render_probe.py", "acceptance.py", "ppm.py")) {
   $p = Join-Path $Sandbox $f
   if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "缺少 $p" }
 }
@@ -118,6 +120,8 @@ try {
     --auto-test `
     --test-cmd "python acceptance.py pelican.html" `
     --read TASK.md `
+    --read svg_v1.py `
+    --read render_probe.py `
     --read acceptance.py `
     --read ppm.py `
     --message-file (Join-Path $Sandbox "prompt.txt") `
