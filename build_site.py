@@ -1,4 +1,4 @@
-"""Publish only a generated dashboard, JSON, and CI-rendered raster previews — never contributor HTML or raw SVG."""
+"""Publish generated dashboard, JSON, Layer-A canonical SVG previews, and CI 6-frame strips — never raw contributor HTML."""
 import datetime as dt
 import json
 import math
@@ -66,19 +66,27 @@ def table(rows):
     <th>置信度</th></tr></thead><tbody>""" + ''.join(content) + '</tbody></table></div>'
 
 
-def ensure_raster_previews(sample, html_path, preview_dir, session=None):
-    """Render CI WebP animation and 6-frame PNG strip from sanitized canonical SVG."""
-    preview_dir = Path(preview_dir)
+_SAFE_SAMPLE_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
+
+
+def ensure_previews(sample, html_path, preview_dir, session=None):
+    """Write Layer-A strictly rebuilt canonical SVG and CI 6-frame non-harmonic PNG strip."""
+    if not isinstance(sample, str) or not _SAFE_SAMPLE_ID_RE.fullmatch(sample) or '..' in sample:
+        raise ValueError(f'Unsafe sample id for preview generation: {sample!r}')
+    preview_dir = Path(preview_dir).resolve()
     preview_dir.mkdir(parents=True, exist_ok=True)
-    webp_path = preview_dir / f'{sample}.webp'
-    strip_path = preview_dir / f'{sample}_strip.png'
-    if not (webp_path.is_file() and strip_path.is_file()):
+    svg_path = (preview_dir / f'{sample}.svg').resolve()
+    strip_path = (preview_dir / f'{sample}_strip.png').resolve()
+    if not (svg_path.is_relative_to(preview_dir) and strip_path.is_relative_to(preview_dir)):
+        raise ValueError(f'Preview output path escapes directory: {sample!r}')
+    if not (svg_path.is_file() and strip_path.is_file()):
         preflight = sanitize_and_preflight(html_path.read_bytes())
         if not preflight.ok or not preflight.canonical_svg_bytes:
             raise ValueError(f'Unable to sanitize {sample} for preview rendering: {preflight.error}')
         render_previews(preflight.canonical_svg_bytes, preview_dir, sample, session=session)
+        svg_path.write_bytes(preflight.canonical_svg_bytes)
     return {
-        'webp': f'previews/{sample}.webp',
+        'svg': f'previews/{sample}.svg',
         'strip': f'previews/{sample}_strip.png',
     }
 
@@ -117,8 +125,8 @@ def card(s, report, preview_dir=None, *, session=None, archived=None):
     image = ''
     strip = ''
     if preview_dir is not None and path.exists():
-        previews = ensure_raster_previews(sample, path, preview_dir, session=session)
-        image = f'<img loading="lazy" alt="作品动态预览" src="{escape(previews["webp"])}">'
+        previews = ensure_previews(sample, path, preview_dir, session=session)
+        image = f'<img loading="lazy" alt="作品动态预览" src="{escape(previews["svg"])}">'
         strip = (
             f'<img loading="lazy" class="strip" alt="6 帧关键时刻总览（0 / 0.5 / 1.25 / 2.25 / 3.5 / 4.75 秒）" '
             f'src="{escape(previews["strip"])}">'
@@ -157,7 +165,14 @@ def render(report, entries, upstream, preview_dir=None, *, session=None):
     needs_browser = (
         preview_dir is not None
         and session is None
-        and any((Path('submissions') / s['sample'] / 'pelican.html').exists() for s in ordered)
+        and any(
+            (Path('submissions') / s['sample'] / 'pelican.html').exists()
+            and not (
+                (Path(preview_dir) / f"{s['sample']}.svg").is_file()
+                and (Path(preview_dir) / f"{s['sample']}_strip.png").is_file()
+            )
+            for s in ordered
+        )
     )
     gallery_cards = []
     archive_cards = []

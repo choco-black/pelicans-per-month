@@ -172,6 +172,11 @@ export function isPassingWork(w) {
   return Boolean(w.qualified)
 }
 
+export const previewUrl = (sample) =>
+  'previews/' + encodeURIComponent(sample) + '.svg'
+export const stripPreviewUrl = (sample) =>
+  'previews/' + encodeURIComponent(sample) + '_strip.png'
+
 export function partitionWorks(data) {
   const works = Array.isArray(data?.works) ? data.works : []
   const hasExplicitLists =

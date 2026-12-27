@@ -206,8 +206,9 @@ class GeometryAndSignalTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     render_probe.save_previews_from_frames(frames, tmp, bad)
             ok_paths = render_probe.save_previews_from_frames(frames, tmp, 'alice_20261227T100000Z')
-            self.assertTrue(ok_paths['webp'].is_file())
+            self.assertEqual(set(ok_paths.keys()), {'strip'})
             self.assertTrue(ok_paths['strip'].is_file())
+            self.assertEqual(list(Path(tmp).glob('*.webp')), [])
 
     def test_save_previews_strip_uses_non_harmonic_24frame_phases(self):
         expected_indices = [0, 2, 5, 9, 14, 19]
@@ -229,6 +230,8 @@ class GeometryAndSignalTests(unittest.TestCase):
         frames = [np.full((30, 40, 3), col, dtype=np.uint8) for col in colors]
         with TemporaryDirectory() as tmp:
             written = render_probe.save_previews_from_frames(frames, tmp, 'phase_test_20261227T100000Z')
+            self.assertEqual(set(written.keys()), {'strip'})
+            self.assertEqual(list(Path(tmp).glob('*.webp')), [])
             with Image.open(written['strip']) as im:
                 self.assertEqual(im.size, (1204, 602))
                 arr = np.asarray(im.convert('RGB'))
@@ -453,26 +456,23 @@ class LiveChromiumCalibrationTests(unittest.TestCase):
                     f'{fname} did NOT fail expected gate {expected_gate!r}! Full checks: {res.checks}',
                 )
 
-    def test_raster_previews_and_zero_raw_svg_published(self):
+    def test_strip_previews_generated_without_webp(self):
         path = FIXTURES_DIR / POSITIVE_FIXTURES[0]
         raw = path.read_bytes()
         with TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / 'previews'
             res = evaluate_bytes(raw, preview_dir=out_dir, sample_id='sample_a', session=self.session)
             self.assertEqual(res.status, 'pass')
-            self.assertEqual(res.previews, {'webp': 'sample_a.webp', 'strip': 'sample_a_strip.png'})
-            webp_p = out_dir / 'sample_a.webp'
+            self.assertEqual(res.previews, {'strip': 'sample_a_strip.png'})
             strip_p = out_dir / 'sample_a_strip.png'
-            self.assertTrue(webp_p.is_file())
             self.assertTrue(strip_p.is_file())
+            self.assertEqual(list(out_dir.glob('*.webp')), [])
             self.assertEqual(list(out_dir.glob('*.svg')), [])
-            with Image.open(webp_p) as im:
-                self.assertTrue(getattr(im, 'is_animated', False))
-                self.assertEqual(getattr(im, 'n_frames', 0), 24)
             with Image.open(strip_p) as im:
                 self.assertEqual(im.size, (1204, 602))
+                arr_a = np.asarray(im.convert('RGB'), dtype=np.float32)
 
-            # Also verify standalone render_previews() using canonical_svg_bytes
+            # Also verify standalone render_previews() using canonical_svg_bytes (2 batched captures)
             assert res.preflight.canonical_svg_bytes is not None
             written = render_previews(
                 res.preflight.canonical_svg_bytes,
@@ -480,8 +480,14 @@ class LiveChromiumCalibrationTests(unittest.TestCase):
                 'sample_b',
                 session=self.session,
             )
-            self.assertTrue(written['webp'].is_file())
+            self.assertEqual(set(written.keys()), {'strip'})
             self.assertTrue(written['strip'].is_file())
+            self.assertEqual(list(out_dir.glob('*.webp')), [])
+            with Image.open(written['strip']) as im:
+                self.assertEqual(im.size, (1204, 602))
+                arr_b = np.asarray(im.convert('RGB'), dtype=np.float32)
+            # Both paths must capture the same 6 non-harmonic timestamps (0, 0.5, 1.25, 2.25, 3.5, 4.75s)
+            self.assertLess(float(np.mean(np.abs(arr_a - arr_b))), 3.0)
 
     def test_cli_live_pass_and_fail_exit_codes(self):
         pos = FIXTURES_DIR / POSITIVE_FIXTURES[0]

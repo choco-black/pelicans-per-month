@@ -117,7 +117,25 @@ test('24h view combines only identical paths and keeps quota-specific stops', ()
   assert.equal(copiesAt(r, 480, { ...time, budget: 1998 }), 0)
 })
 
-import { isPassingWork, partitionWorks } from './model.js'
+import {
+  isPassingWork,
+  partitionWorks,
+  previewUrl,
+  stripPreviewUrl,
+} from './model.js'
+test('preview URLs use Layer-A canonical SVG main preview and CI 6-frame strip PNG (no webp)', () => {
+  assert.equal(
+    previewUrl('alice_20261227T010000Z'),
+    'previews/alice_20261227T010000Z.svg',
+  )
+  assert.equal(
+    stripPreviewUrl('alice_20261227T010000Z'),
+    'previews/alice_20261227T010000Z_strip.png',
+  )
+  assert.equal(previewUrl('a/b'), 'previews/a%2Fb.svg')
+  assert.ok(!previewUrl('alice_20261227T010000Z').endsWith('.webp'))
+})
+
 test('3-tier partition isolates failed works in archive and keeps all 9/9 works in gallery', () => {
   const rankedClean = {
     sample: 'alice_20261227T010000Z',

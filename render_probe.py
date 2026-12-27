@@ -1,4 +1,4 @@
-"""Layer B isolated Chromium render probe and raster preview generator for PPM v1.
+"""Layer B isolated Chromium render probe and 6-frame strip preview generator for PPM v1.
 
 Never executes raw contributor HTML: renders ONLY Layer A's sanitized
 `canonical_svg_bytes` and `instrumented_svg_bytes` inside an offline,
@@ -88,6 +88,7 @@ BASE_TC_TIMES_MS: tuple[int, ...] = tuple(i * 250 for i in range(24))
 # t = [0.0, 0.5, 1.25, 2.25, 3.5, 4.75]s — avoids integer-second aliasing on
 # 1s / 2s / 3s periodic wing, pedal, and juggling cycles.
 STRIP_FRAME_INDICES_24: tuple[int, ...] = (0, 2, 5, 9, 14, 19)
+STRIP_TIMES_MS: tuple[int, ...] = tuple(BASE_TC_TIMES_MS[i] for i in STRIP_FRAME_INDICES_24)
 ISO_16_TIMES_MS: tuple[int, ...] = tuple(i * 375 for i in range(16))
 ISO_8_TIMES_MS: tuple[int, ...] = tuple(i * 750 for i in range(8))
 WHEEL_24_TIMES_MS: tuple[int, ...] = tuple(i * 250 for i in range(24))
@@ -493,16 +494,15 @@ def _estimate_ground_tile_period_px(rgba: np.ndarray, scale: float) -> float | N
 _SAFE_SAMPLE_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
 
 
-def _safe_preview_paths(out_dir: Path | str, sample_id: str) -> tuple[Path, Path]:
+def _safe_strip_path(out_dir: Path | str, sample_id: str) -> Path:
     if not isinstance(sample_id, str) or not _SAFE_SAMPLE_ID_RE.fullmatch(sample_id) or '..' in sample_id:
         raise ValueError(f'非法的预览 sample_id: {sample_id!r}')
     out_path = Path(out_dir).resolve()
     out_path.mkdir(parents=True, exist_ok=True)
-    webp_path = (out_path / f'{sample_id}.webp').resolve()
     strip_path = (out_path / f'{sample_id}_strip.png').resolve()
-    if not (webp_path.is_relative_to(out_path) and strip_path.is_relative_to(out_path)):
+    if not strip_path.is_relative_to(out_path):
         raise ValueError(f'预览输出路径越界: {sample_id!r}')
-    return webp_path, strip_path
+    return strip_path
 
 
 def _strip_frame_indices(frame_count: int) -> list[int]:
@@ -530,22 +530,9 @@ def save_previews_from_frames(
     out_dir: Path | str,
     sample_id: str,
 ) -> dict[str, Path]:
-    """Write `<sample_id>.webp` (animated 6s) and `<sample_id>_strip.png` (6-frame 3x2 non-harmonic sheet)."""
+    """Write `<sample_id>_strip.png` (6-frame 3x2 non-harmonic contact sheet)."""
     indices = _strip_frame_indices(len(tc_frames))
-    webp_path, strip_path = _safe_preview_paths(out_dir, sample_id)
-    pil_frames = [Image.fromarray(arr, mode='RGB') for arr in tc_frames]
-
-    duration_ms = max(40, int(round(CYCLE_MS / len(pil_frames))))
-    pil_frames[0].save(
-        webp_path,
-        format='WEBP',
-        save_all=True,
-        append_images=pil_frames[1:],
-        duration=duration_ms,
-        loop=0,
-        quality=82,
-        method=4,
-    )
+    strip_path = _safe_strip_path(out_dir, sample_id)
 
     tile_w, tile_h = 400, 300
     gap = 2
@@ -553,12 +540,14 @@ def save_previews_from_frames(
     sheet_h = tile_h * 2 + gap
     sheet = Image.new('RGB', (sheet_w, sheet_h), (226, 232, 240))
     for pos, idx in enumerate(indices):
-        tile = pil_frames[idx].resize((tile_w, tile_h), Image.Resampling.LANCZOS)
+        tile = Image.fromarray(tc_frames[idx], mode='RGB').resize(
+            (tile_w, tile_h), Image.Resampling.LANCZOS
+        )
         row, col = divmod(pos, 3)
         sheet.paste(tile, (col * (tile_w + gap), row * (tile_h + gap)))
 
     sheet.save(strip_path, format='PNG', optimize=True)
-    return {'webp': webp_path, 'strip': strip_path}
+    return {'strip': strip_path}
 
 
 class BrowserSession:
@@ -649,7 +638,8 @@ class BrowserSession:
         out_dir: Path | str,
         sample_id: str,
     ) -> dict[str, Path]:
-        """Render 24 true-color frames of `canonical_svg_bytes` in 6 batched 2x2 captures."""
+        """Render the 6 non-harmonic strip frames (`STRIP_TIMES_MS`) in 2 batched 2x2 captures."""
+        _safe_strip_path(out_dir, sample_id)
         ctx = self._open_isolated_context(CANVAS_WIDTH, CANVAS_HEIGHT)
         try:
             page = ctx.new_page()
@@ -667,8 +657,8 @@ class BrowserSession:
             page.evaluate('document.querySelectorAll("svg").forEach(s => s.pauseAnimations())')
             cdp = ctx.new_cdp_session(page)
             frames: list[np.ndarray] = []
-            for start in range(0, len(BASE_TC_TIMES_MS), 4):
-                chunk = BASE_TC_TIMES_MS[start : start + 4]
+            for start in range(0, len(STRIP_TIMES_MS), 4):
+                chunk = STRIP_TIMES_MS[start : start + 4]
                 ts_sec = [t / 1000.0 for t in chunk] + [0.0] * (4 - len(chunk))
                 page.evaluate(
                     '(ts) => { const svgs = document.querySelectorAll("svg"); '
@@ -934,7 +924,7 @@ class BrowserSession:
                 reset_sample_ts.extend([ta, tb])
             reset_sample_ts = sorted(set(reset_sample_ts))
 
-            # Save CI raster previews directly from the 24 already-captured true-color frames!
+            # Save CI 6-frame non-harmonic strip directly from the 24 already-captured true-color frames!
             previews_out: dict[str, str] | None = None
             if preview_dir is not None and sample_id:
                 written = save_previews_from_frames(tc_base_frames, preview_dir, sample_id)
@@ -1366,7 +1356,7 @@ def render_previews(
     *,
     session: BrowserSession | None = None,
 ) -> dict[str, Path]:
-    """Generate CI raster previews (`<sample_id>.webp` + `<sample_id>_strip.png`)."""
+    """Generate CI 6-frame non-harmonic contact sheet (`<sample_id>_strip.png`)."""
     if session is not None:
         return session.render_previews(canonical_svg_bytes, out_dir, sample_id)
     with BrowserSession() as local_session:

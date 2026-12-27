@@ -428,7 +428,7 @@ def main(argv=None):
         default=(os.environ.get('PPM_REQUIRE_BROWSER') == '1'),
         help='Fail if any submission could not complete Chromium browser verification',
     )
-    parser.add_argument('--preview-dir', type=Path, help='Optional directory to render raster previews')
+    parser.add_argument('--preview-dir', type=Path, help='Optional directory to render CI 6-frame strip previews')
     args = parser.parse_args(argv)
 
     entries = list(samples(Path('submissions'), preview_dir=args.preview_dir))

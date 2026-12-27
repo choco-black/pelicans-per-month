@@ -10,8 +10,9 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from build_site import format_telemetry_value, render, telemetry_block
+from build_site import ensure_previews, format_telemetry_value, render, telemetry_block
 from ppm import GATES, check_html, confidence, estimate, main as ppm_main, passed_gates, report, samples, upstream
+from svg_v1 import sanitize_and_preflight
 
 ROOT = Path(__file__).resolve().parent
 
@@ -510,7 +511,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(by_id['p_space']['plan_name'], 'p_space')
         self.assertEqual(by_id['p_missing']['plan_name'], 'p_missing')
 
-    def test_build_site_raster_previews_telemetry_and_archive_separation(self):
+    def test_build_site_canonical_svg_strip_previews_telemetry_and_archive_separation(self):
         self.assertEqual(format_telemetry_value(None, lambda v: f'{v:.2f} R'), '—')
         self.assertEqual(format_telemetry_value(float('nan'), lambda v: f'{v:.2f} R'), '—')
         self.assertEqual(format_telemetry_value(False, lambda v: f'{v:.2f} R'), '—')
@@ -529,10 +530,13 @@ class Tests(unittest.TestCase):
             shutil.copy(ROOT / 'site.html', root / 'site.html')
             pass_id = 'alice_20261226T091703Z'
             fail_id = 'bob_20261226T091704Z'
+            raw_by_id = {}
             for sid, mod in ((pass_id, b'cx="450"'), (fail_id, b'cx="455"')):
                 sdir = root / 'submissions' / sid
                 sdir.mkdir(parents=True)
-                (sdir / 'pelican.html').write_bytes(HTML.replace(b'cx="450"', mod))
+                raw = HTML.replace(b'cx="450"', mod).replace(b'<g id="ground">', b'<!-- raw contributor comment --><g id="ground">')
+                (sdir / 'pelican.html').write_bytes(raw)
+                raw_by_id[sid] = raw
 
             pass_entry = dict(
                 batch(1)[0],
@@ -566,11 +570,9 @@ class Tests(unittest.TestCase):
 
             def fake_render_previews(canonical_svg_bytes, out_dir, sample_id, *, session=None):
                 out_dir = Path(out_dir)
-                webp = out_dir / f'{sample_id}.webp'
                 strip = out_dir / f'{sample_id}_strip.png'
-                webp.write_bytes(b'RIFF0000WEBP')
                 strip.write_bytes(b'\x89PNG\r\n\x1a\n')
-                return {'webp': webp, 'strip': strip}
+                return {'strip': strip}
 
             DummySession.enters = 0
             with (
@@ -580,17 +582,28 @@ class Tests(unittest.TestCase):
             ):
                 preview_dir = root / '_site' / 'previews'
                 page = render(rep, [pass_entry, fail_entry], '@RANK@', preview_dir=preview_dir)
+                with self.assertRaises(ValueError):
+                    ensure_previews('../escape', root / 'submissions' / pass_id / 'pelican.html', preview_dir)
 
-            # One shared BrowserSession; ONLY raster .webp + _strip.png created (zero .svg!)
+            # One shared BrowserSession; Layer-A canonical .svg + CI _strip.png created (zero .webp / zero raw HTML!)
             self.assertEqual(DummySession.enters, 1)
-            self.assertTrue((preview_dir / f'{pass_id}.webp').is_file())
-            self.assertTrue((preview_dir / f'{pass_id}_strip.png').is_file())
-            self.assertTrue((preview_dir / f'{fail_id}.webp').is_file())
-            self.assertTrue((preview_dir / f'{fail_id}_strip.png').is_file())
-            self.assertEqual(list(preview_dir.glob('*.svg')), [])
-            self.assertNotIn('.svg', page)
+            for sid in (pass_id, fail_id):
+                svg_p = preview_dir / f'{sid}.svg'
+                strip_p = preview_dir / f'{sid}_strip.png'
+                self.assertTrue(svg_p.is_file())
+                self.assertTrue(strip_p.is_file())
+                expected_canonical = sanitize_and_preflight(raw_by_id[sid]).canonical_svg_bytes
+                emitted_svg = svg_p.read_bytes()
+                self.assertEqual(emitted_svg, expected_canonical)
+                self.assertTrue(emitted_svg.startswith(b'<svg xmlns="http://www.w3.org/2000/svg"'))
+                self.assertNotIn(b'raw contributor comment', emitted_svg)
+                self.assertNotIn(b'<html', emitted_svg)
+                self.assertNotIn(b'<script', emitted_svg)
+            self.assertEqual(list(preview_dir.glob('*.webp')), [])
+            self.assertEqual(list(preview_dir.glob('*.html')), [])
+            self.assertNotIn('.webp', page)
             self.assertNotIn('data:image/svg+xml', page)
-            self.assertIn(f'src="previews/{pass_id}.webp"', page)
+            self.assertIn(f'src="previews/{pass_id}.svg"', page)
             self.assertIn(f'src="previews/{pass_id}_strip.png"', page)
             self.assertIn("img-src 'self'", page)
             self.assertIn('Pro &lt;Plus&gt; @ENTRIES@', page)
