@@ -853,6 +853,44 @@ class ParseUsageTests(unittest.TestCase):
             parse_usage.parse_log("opencode", json.dumps(export_doc) + "\n" + json.dumps(export_doc_2))
         self.assertIn("多个不同会话", str(ctx.exception))
 
+    def test_opencode_v2_6_7_jsonl_without_total_and_model_hint(self):
+        lines = [
+            json.dumps({
+                "type": "step_start",
+                "timestamp": 1798389652993,
+                "sessionID": "ses_v267",
+                "part": {"id": "prt_s1", "sessionID": "ses_v267", "messageID": "msg_1", "type": "step-start"},
+            }),
+            json.dumps({
+                "type": "text",
+                "timestamp": 1798389653916,
+                "sessionID": "ses_v267",
+                "part": {"id": "prt_t1", "sessionID": "ses_v267", "messageID": "msg_1", "type": "text", "text": "OK"},
+            }),
+            json.dumps({
+                "type": "step_finish",
+                "timestamp": 1798389653921,
+                "sessionID": "ses_v267",
+                "part": {
+                    "id": "prt_f1",
+                    "sessionID": "ses_v267",
+                    "messageID": "msg_1",
+                    "type": "step-finish",
+                    "reason": "stop",
+                    "cost": 0,
+                    "tokens": {"input": 3936, "output": 23, "reasoning": 165, "cache": {"read": 1792, "write": 0}},
+                },
+            }),
+        ]
+        out = parse_usage.parse_log("opencode", "\n".join(lines), model_hint="deepseek-v4.1-flash")
+        self.assertEqual(out["harness"], "opencode")
+        self.assertEqual(out["model"], "deepseek-v4.1-flash")
+        self.assertEqual(
+            out["usage"],
+            {"input": 3936, "cache_read": 1792, "cache_write": 0, "output": 188},
+        )
+        self.assertTrue(any("165" in n for n in out["notes"]))
+
     # 6. Devin CLI
     def test_devin_atif_final_metrics_subtracts_raw_cw_and_nulls_unverified_ttl(self):
         atif = {

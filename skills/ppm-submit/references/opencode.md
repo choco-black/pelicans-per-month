@@ -5,28 +5,33 @@
 | 项目 | 说明 |
 | --- | --- |
 | 建议 `harness` ID | `opencode` |
-| 版本查看命令 | `opencode --version`（输出形如 `1.19.6`，直接写入 `metadata.json` 的 `version`） |
-| 纯净隔离等级 | **原生支持 `setup: "clean"`**（配置目录与凭据目录完全解耦，可在不破坏登录态的前提下彻底屏蔽用户全局配置、规则、插件、技能与外部 MCP） |
-| 推荐原始输出 | `opencode run --format json`（stdout 输出 JSONL 事件流，或事后 `opencode export <sessionID>`） |
-| 凭据与登录态 | `auth.json` 位于 `XDG_DATA_HOME/opencode/auth.json`（默认 `~/.local/share/opencode/auth.json`）；仅重定向 `XDG_CONFIG_HOME` 与 `OPENCODE_CONFIG_DIR` 即可 100% 保留已有登录态 |
+| 版本查看命令 | `opencode --version`（v2.x 输出形如 `opencode v2.6.7`，写入 `metadata.json` 的 `version` 时去掉前缀，仅写 `2.6.7`；v1.x 直接输出如 `1.19.6`） |
+| 纯净隔离等级 | **原生支持 `setup: "clean"`**（可通过 `--standalone` 私有服务 + 独立 `XDG_*` / `APPDATA` 目录彻底隔离用户全局配置、规则、插件、技能与外部 MCP） |
+| 推荐原始输出 | `opencode run --standalone --archived --auto --title ppm-v1 --format json`（stdout 输出 JSONL 事件流） |
+| 凭据与登录态 | v2.x 将凭据存放在 `XDG_DATA_HOME/opencode/opencode.db`（`credential` 表），计时前通过 `opencode auth export` 管道导入至本次独立的 `XDG_DATA_HOME`（`opencode auth import --standalone`，不落盘打印密钥）；v1.x 使用 `XDG_DATA_HOME/opencode/auth.json` |
 
-## 纯净沙箱启动命令
+## 纯净沙箱启动命令（OpenCode v2.x / `v2.6.7+`）
 
 复用 `SKILL.md` 第 1 步创建的独立临时目录 `$RUN_DIR`（Windows 为 `$RunDir`，内含 `sandbox/`、`config/`、`logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`svg_v1.py`、`render_probe.py`、`acceptance.py`、`ppm.py`）。
 
-OpenCode 会分别读取 `XDG_CONFIG_HOME/opencode`（全局 `opencode.json` / `config.json` / `AGENTS.md`）、`OPENCODE_CONFIG_DIR`、父目录项目配置、Claude Code 兼容路径（`~/.claude/CLAUDE.md` 与 skills）以及外部技能目录（`~/.agents/skills`）。通过以下环境变量与 CLI 参数组合，可在**不修改 `XDG_DATA_HOME`**（完整保留 `auth.json` 凭据）的前提下实现完全纯净隔离：
+OpenCode 会分别读取 `XDG_CONFIG_HOME/opencode`（全局 `opencode.json` / `config.json` / `AGENTS.md` / `agents/`）、`OPENCODE_CONFIG_DIR`、Windows `%APPDATA%\opencode\skills`、父目录项目配置、Claude Code 兼容路径（`~/.claude/CLAUDE.md` 与 skills）以及外部技能目录（`~/.agents/skills`）；此外 v2.x 默认连接宿主机后台服务，并会在未指定 `--title` 时后台调用 `title` Agent 生成标题。通过以下环境变量与 CLI 参数组合，可在**零修改宿主机任何配置、且不干扰后台服务**的前提下实现完全纯净隔离（并支持多任务并行无锁冲突）：
 
-- `XDG_CONFIG_HOME=<empty_cfg_dir>` 与 `OPENCODE_CONFIG_DIR=<empty_cfg_dir>`：同时将全局配置与指令目录重定向到本次新建的专用空目录（**注意**：只设 `OPENCODE_CONFIG_DIR` 不会跳过 `~/.config/opencode/opencode.json`，必须同时设 `XDG_CONFIG_HOME`！）。
-- 清除 `OPENCODE_CONFIG`：防止宿主机继承的自定义配置文件路径环境变量泄漏进本次运行。
+- `--standalone`：强制启动独立私有服务器（**关键**：不连接用户后台 `opencode` 服务，防止继承宿主机配置/MCP/技能或污染历史数据库）。
+- `--archived`：将会话标记为归档，避免污染日常会话列表。
+- `--auto`：自动放行未被 `permission` 拒绝的本地文件读写与自测命令。
+- `--title ppm-v1`：**关键**——显式指定固定标题，阻止 OpenCode v2.x 在后台调用独立的 `title` Agent（避免额外模型调用及 `session_v2` 计数偏差）。
+- `--format json`：向 stdout 输出结构化 JSONL 事件流（**切勿**同时传入 `--print-logs`，否则在 Windows/stdio 私有服务模式下可能导致挂起）。
+- `-m <provider/model>#<variant>`：v2.x 使用 `#variant` 后缀替代旧版 `--variant`（无思考变体或使用默认档时直接传 `-m <provider/model>`）。
+- 进程工作目录（`cwd`）直接设为 `$SANDBOX`（v2.x 移除了旧版 `--dir` 与 `--pure`）。
+- 隔离全部运行时目录：`XDG_CONFIG_HOME`、`OPENCODE_CONFIG_DIR`、`XDG_STATE_HOME`、`XDG_CACHE_HOME`、`XDG_DATA_HOME`，以及 Windows 下的 `APPDATA`，均指向本次新建的空子目录；并清除 `OPENCODE_CONFIG` 与 `OLDPWD`。
+- 计时前通过 `opencode auth export | ... opencode auth import --standalone` 将凭据导入本次专属的 `XDG_DATA_HOME`（全程内存管道传递，不保存密钥文件、不打印到日志）；如需使用最新/Beta 模型目录，可将宿主机只读的 `~/.cache/opencode/models.json` 复制到本次 `XDG_CACHE_HOME/opencode/models.json`。
 - `OPENCODE_DISABLE_CLAUDE_CODE=1`：禁用 `~/.claude/CLAUDE.md`、`CLAUDE.md` 与 `~/.claude/skills` 自动读取。
 - `OPENCODE_DISABLE_EXTERNAL_SKILLS=1`：禁用 `~/.agents/skills` 等外部技能扫描。
 - `OPENCODE_DISABLE_DEFAULT_PLUGINS=1`：关闭默认内置外部插件。
 - `OPENCODE_DISABLE_PROJECT_CONFIG=1`：禁止向上递归查找项目配置与规则文件。
-- `OPENCODE_CONFIG_CONTENT='{"mcp":{},"instructions":[],"permission":{"task":"deny"}}'`：显式清空 MCP 与附加指令，并拒绝 `task` 子 Agent 委派工具。
-- `--pure`：不加载任何外部插件。
-- `--format json`：向 stdout 输出结构化 JSONL 事件流。
-- `--dir <sandbox_dir>`：指定独立空沙箱目录。
-- `--auto`：自动放行未被 `permission` 拒绝的本地文件读写与自测命令。
+- `OPENCODE_CONFIG_CONTENT='{"mcp":{},"instructions":[],"permission":{"task":"deny"}}'`：显式清空 MCP 与附加指令，并拒绝子 Agent 委派（v2.6.7 中自动映射为 `subagent: deny`）。
+
+启动前可用 `opencode debug paths` 与 `opencode debug config --standalone` 验证隔离：前者全部路径均位于本次临时目录内，后者仅列出本次空配置目录与内联 `OPENCODE_CONFIG_CONTENT` 文档（无任何宿主机规则/MCP/插件/自定义 Agent）。
 
 ### Linux / macOS（bash）
 
@@ -34,59 +39,113 @@ OpenCode 会分别读取 `XDG_CONFIG_HOME/opencode`（全局 `opencode.json` / `
 : "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制六个题目文件到 \$RUN_DIR/sandbox}"
 RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"
-EMPTY_CFG="$RUN_DIR/config/opencode-empty"
+ENV_ROOT="$RUN_DIR/config/opencode-env"
 RAW_LOG="$RUN_DIR/logs/opencode-raw.jsonl"
-mkdir -p "$EMPTY_CFG" "$RUN_DIR/logs" || exit 1
+mkdir -p \
+  "$ENV_ROOT/xdg_config" \
+  "$ENV_ROOT/xdg_state" \
+  "$ENV_ROOT/xdg_cache/opencode" \
+  "$ENV_ROOT/xdg_data/opencode" \
+  "$RUN_DIR/logs" || exit 1
 for f in prompt.txt TASK.md svg_v1.py render_probe.py acceptance.py ppm.py; do
   [ -f "$SANDBOX/$f" ] || { echo "缺少 $SANDBOX/$f" >&2; exit 1; }
 done
 
+# 计时前：将模型目录缓存（只读）与凭据导入本次独立 XDG_DATA_HOME（不落盘明文密钥）
+[ -f "${XDG_CACHE_HOME:-$HOME/.cache}/opencode/models.json" ] && \
+  cp "${XDG_CACHE_HOME:-$HOME/.cache}/opencode/models.json" "$ENV_ROOT/xdg_cache/opencode/models.json"
+
+opencode auth export | (
+  cd "$SANDBOX" || exit 1
+  unset OLDPWD OPENCODE_CONFIG
+  XDG_CONFIG_HOME="$ENV_ROOT/xdg_config" \
+  OPENCODE_CONFIG_DIR="$ENV_ROOT/xdg_config" \
+  XDG_STATE_HOME="$ENV_ROOT/xdg_state" \
+  XDG_CACHE_HOME="$ENV_ROOT/xdg_cache" \
+  XDG_DATA_HOME="$ENV_ROOT/xdg_data" \
+  OPENCODE_DISABLE_CLAUDE_CODE=1 \
+  OPENCODE_DISABLE_EXTERNAL_SKILLS=1 \
+  OPENCODE_DISABLE_DEFAULT_PLUGINS=1 \
+  OPENCODE_DISABLE_PROJECT_CONFIG=1 \
+  OPENCODE_CONFIG_CONTENT='{"mcp":{},"instructions":[],"permission":{"task":"deny"}}' \
+    opencode auth import --standalone
+) || exit 1
+
 PROMPT_TEXT="$(cat "$SANDBOX/prompt.txt")"
 
+# 此处记录 UTC 时间与单调时钟，随后启动单次隔离会话
 (
-  cd "$RUN_DIR" || exit 1
+  cd "$SANDBOX" || exit 1
   unset OLDPWD OPENCODE_CONFIG
-  XDG_CONFIG_HOME="$EMPTY_CFG" \
-  OPENCODE_CONFIG_DIR="$EMPTY_CFG" \
+  XDG_CONFIG_HOME="$ENV_ROOT/xdg_config" \
+  OPENCODE_CONFIG_DIR="$ENV_ROOT/xdg_config" \
+  XDG_STATE_HOME="$ENV_ROOT/xdg_state" \
+  XDG_CACHE_HOME="$ENV_ROOT/xdg_cache" \
+  XDG_DATA_HOME="$ENV_ROOT/xdg_data" \
   OPENCODE_DISABLE_CLAUDE_CODE=1 \
   OPENCODE_DISABLE_EXTERNAL_SKILLS=1 \
   OPENCODE_DISABLE_DEFAULT_PLUGINS=1 \
   OPENCODE_DISABLE_PROJECT_CONFIG=1 \
   OPENCODE_CONFIG_CONTENT='{"mcp":{},"instructions":[],"permission":{"task":"deny"}}' \
     opencode run \
-      --pure \
-      --format json \
-      --dir "$SANDBOX" \
+      --standalone \
+      --archived \
       --auto \
-      -m anthropic/claude-opus-4-6 \
-      --variant high \
+      --title ppm-v1 \
+      --format json \
+      -m opencode-go/deepseek-v4.1-flash#high \
       "$PROMPT_TEXT" \
+      < /dev/null \
       > "$RAW_LOG"
 )
 ```
 
 ### Windows（PowerShell）
 
+> **Windows 传参提示**：通过 npm 全局安装的 `opencode.CMD` 批处理包装器在接收多行 UTF-8 提示词时可能经由 `cmd.exe` 截断或损坏换行；建议直接调用同目录下的 `node_modules\@opencode\cli\bin\opencode.exe`（或由 Python `subprocess.Popen` 直接拉起该 `.exe` 并设 `stdin=subprocess.DEVNULL`）。同时务必将 `APPDATA` 指向空目录以隔离 `%APPDATA%\opencode\skills`。
+
 ```powershell
 if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制六个题目文件到 `$RunDir\sandbox" }
 $RunDir   = (Resolve-Path -LiteralPath $RunDir).Path
 $Sandbox  = Join-Path $RunDir "sandbox"
-$EmptyCfg = Join-Path (Join-Path $RunDir "config") "opencode-empty"
+$EnvRoot  = Join-Path (Join-Path $RunDir "config") "opencode-env"
 $LogsDir  = Join-Path $RunDir "logs"
 $RawLog   = Join-Path $LogsDir "opencode-raw.jsonl"
-New-Item -ItemType Directory -Force -Path $EmptyCfg, $LogsDir | Out-Null
+$XdgCfg   = Join-Path $EnvRoot "xdg_config"
+$XdgState = Join-Path $EnvRoot "xdg_state"
+$XdgCache = Join-Path $EnvRoot "xdg_cache"
+$XdgData  = Join-Path $EnvRoot "xdg_data"
+$AppData  = Join-Path $EnvRoot "appdata"
+New-Item -ItemType Directory -Force -Path $XdgCfg, $XdgState, (Join-Path $XdgCache "opencode"), (Join-Path $XdgData "opencode"), $AppData, $LogsDir | Out-Null
 foreach ($f in @("prompt.txt", "TASK.md", "svg_v1.py", "render_probe.py", "acceptance.py", "ppm.py")) {
   $p = Join-Path $Sandbox $f
   if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "缺少 $p" }
 }
+
+$ModelsCache = Join-Path (Join-Path $env:USERPROFILE ".cache\opencode") "models.json"
+if (Test-Path -LiteralPath $ModelsCache -PathType Leaf) {
+  Copy-Item -LiteralPath $ModelsCache -Destination (Join-Path (Join-Path $XdgCache "opencode") "models.json") -Force
+}
+
+$OpencodeCmd = (Get-Command opencode -ErrorAction Stop).Source
+$OpencodeExe = Join-Path (Split-Path $OpencodeCmd -Parent) "node_modules\@opencode\cli\bin\opencode.exe"
+if (-not (Test-Path -LiteralPath $OpencodeExe -PathType Leaf)) { $OpencodeExe = $OpencodeCmd }
+
+# 计时前在内存中导出凭据（绝不打印或落盘）
+$ExportedCreds = (& $OpencodeExe auth export | Out-String)
+if ($LASTEXITCODE -ne 0 -or -not $ExportedCreds.Trim()) { throw "opencode auth export 失败" }
 
 $PromptText        = Get-Content -LiteralPath (Join-Path $Sandbox "prompt.txt") -Raw -Encoding utf8
 $pushed            = $false
 $prevConsoleOutEnc = [Console]::OutputEncoding
 $envBackup         = @{}
 $overrides         = @{
-  XDG_CONFIG_HOME                  = $EmptyCfg
-  OPENCODE_CONFIG_DIR              = $EmptyCfg
+  XDG_CONFIG_HOME                  = $XdgCfg
+  OPENCODE_CONFIG_DIR              = $XdgCfg
+  XDG_STATE_HOME                   = $XdgState
+  XDG_CACHE_HOME                   = $XdgCache
+  XDG_DATA_HOME                    = $XdgData
+  APPDATA                          = $AppData
   OPENCODE_CONFIG                  = $null
   OPENCODE_DISABLE_CLAUDE_CODE     = "1"
   OPENCODE_DISABLE_EXTERNAL_SKILLS = "1"
@@ -101,15 +160,22 @@ try {
     $envBackup[$k] = [Environment]::GetEnvironmentVariable($k, "Process")
     [Environment]::SetEnvironmentVariable($k, $overrides[$k], "Process")
   }
-  Push-Location -LiteralPath $RunDir -ErrorAction Stop
+  Push-Location -LiteralPath $Sandbox -ErrorAction Stop
   $pushed = $true
-  opencode run `
-    --pure `
-    --format json `
-    --dir $Sandbox `
+
+  # 计时前导入凭据到隔离 XDG_DATA_HOME
+  $ExportedCreds | & $OpencodeExe auth import --standalone | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "opencode auth import --standalone 失败" }
+  $ExportedCreds = $null
+
+  # 此处记录 UTC 时间与单调时钟，随后启动单次隔离会话（无超时限制）
+  & $OpencodeExe run `
+    --standalone `
+    --archived `
     --auto `
-    -m anthropic/claude-opus-4-6 `
-    --variant high `
+    --title ppm-v1 `
+    --format json `
+    -m opencode-go/deepseek-v4.1-flash#high `
     $PromptText `
     | Out-File -LiteralPath $RawLog -Encoding utf8
 } finally {
@@ -121,19 +187,21 @@ try {
 }
 ```
 
+> **旧版 OpenCode v1.x 兼容备注**：若仍使用 `1.x` 系列 CLI（支持 `--pure`、`--dir <sandbox>`、`--variant <level>` 且凭据存放在 `XDG_DATA_HOME/opencode/auth.json`），可保持 `XDG_DATA_HOME` 不变并仅重定向 `XDG_CONFIG_HOME` 与 `OPENCODE_CONFIG_DIR` 后使用 `--pure --dir "$SANDBOX" --variant <level>`。
+
 ## 模型与思考档参数
 
-- **模型**：`-m <provider/model>`（例如 `anthropic/claude-opus-4-6`、`openai/gpt-5.4`），可运行 `opencode models` 查询可用列表。写入 `metadata.json` 的 `model` 时请**去掉 `provider/` 前缀**，并严格对齐上游 [Fei-Craft/real-api-pricing](https://github.com/Fei-Craft/real-api-pricing/blob/main/data/adopted.csv) 的 `served_model` 列。
-- **思考档**：`--variant <level>`（按后端提供商而定，如 `minimal`、`low`、`medium`、`high`、`max`），将实际生效档位写入 `metadata.json` 的 `effort`；模型无思考变体时填 `default`。
+- **模型**：`-m <provider/model>` 或 `-m <provider/model>#<variant>`（例如 `opencode-go/deepseek-v4.1-flash#high`、`opencode-go/hy4-flash#none`），可运行 `opencode models --standalone` 查询可用列表。写入 `metadata.json` 的 `model` 时请**去掉 `provider/` 前缀与 `#variant` 后缀**，并严格对齐上游 [Fei-Craft/real-api-pricing](https://github.com/Fei-Craft/real-api-pricing/blob/main/data/adopted.csv) 的 `served_model` 列。
+- **思考档**：OpenCode v2.x 通过 `#<variant>` 指定（如 `#none`、`#minimal`、`#low`、`#medium`、`#high`、`#xhigh`、`#max`；可用 `models.json` 中的 `reasoning_options` 核对各模型支持的取值）。将实际生效档位写入 `metadata.json` 的 `effort`；模型无思考变体或使用默认档时填 `default`。
 
 ## 原始 Usage 输出结构与 SPEC.md 四栏映射
 
-`opencode run --format json` 在每个 LLM 调用步骤结束时会输出一条 `type: "step_finish"` JSONL 事件：
+`opencode run --standalone --format json` 在每个 LLM 调用步骤结束时会输出一条 `type: "step_finish"` JSONL 事件（v2.6.7 起不再输出冗余的 `total` 字段，四栏分项字段保持不变）：
 
 ```json
 {
   "type": "step_finish",
-  "timestamp": 1735200000000,
+  "timestamp": 1798389653921,
   "sessionID": "ses_...",
   "part": {
     "id": "prt_01...",
@@ -141,9 +209,8 @@ try {
     "messageID": "msg_01...",
     "type": "step-finish",
     "reason": "stop",
-    "cost": 0.0124,
+    "cost": 0,
     "tokens": {
-      "total": 12450,
       "input": 1200,
       "output": 450,
       "reasoning": 800,
@@ -164,32 +231,37 @@ OpenCode 内部在生成 `part.tokens` 时已经跨 Provider 做了统一拆分�
 | --- | --- | --- |
 | `input` | `part.tokens.input` | **已经扣除了 `cache.read` 与 `cache.write`**，直接按步骤累加，**切勿再次扣减** |
 | `cache_read` | `part.tokens.cache.read` | 按步骤累加 |
-| `cache_write` | `part.tokens.cache.write` | 若各步累计显式为 `0`（如 OpenAI / Gemini 后端）则保持 **`0`**；**一旦累计 `cache.write > 0`**，因 OpenCode 未在 `part.tokens.cache` 中区分 5m 与 1h TTL，缺少 5m 专属证明，`parse_usage.py` 默认置为 **`null`** 并在 `notes` 保留原始写量 |
+| `cache_write` | `part.tokens.cache.write` | 若各步累计显式为 `0`（如 OpenAI / Gemini / DeepSeek / Hy4 / Muse / SubQ 等后端）则保持 **`0`**；**一旦累计 `cache.write > 0`**，因 OpenCode 未在 `part.tokens.cache` 中区分 5m 与 1h TTL，缺少 5m 专属证明，`parse_usage.py` 默认置为 **`null`** 并在 `notes` 保留原始写量 |
 | `output` | `part.tokens.output + part.tokens.reasoning` | **`part.tokens.output` 不含推理 token**，**必须把 `part.tokens.reasoning` 加回 `output`** 后按步骤累加 |
 
-多步去重与 `export` 注意事项：
+多步去重与核验注意事项：
 
 1. 每个 `step_finish` 事件对应单个 LLM 步的增量消耗；若同一 `part.id` 在流中重复出现，仅保留最后一条，随后对全部不同 `part.id` 求和。
-2. 如使用事后导出的 `opencode export <sessionID>` JSON，**切勿直接读取 `messages[].info.tokens`**（该字段在每步结束时被最新一步覆盖，不是整条消息的累加值！），而应遍历所有 `messages[].parts[]` 中 `type == "step-finish"` 的对象并按 `part.id` 去重累加。
+2. 指定 `--title ppm-v1` 后，可进一步核对隔离目录 `XDG_DATA_HOME/opencode/opencode.db` 中 `session_v2` 表的 `tokens_input`、`tokens_cache_read`、`tokens_cache_write`、`tokens_output + tokens_reasoning`，确认与 JSONL 累加值完全一致，并通过 `session_message` 核验全程仅调用了单一申报模型与变体。
+3. 如使用旧版 `opencode export <sessionID>` JSON，**切勿直接读取 `messages[].info.tokens`**（该字段在每步结束时被最新一步覆盖，不是整条消息的累加值！），而应遍历所有 `messages[].parts[]` 中 `type == "step-finish"` 的对象并按 `part.id` 去重累加。
 
 ### 使用 `parse_usage.py` 解析示例
+
+因为 `step_finish` JSONL 事件本身不含 `modelID`，建议一并传入 `--model <model>`：
 
 Linux / macOS（bash）：
 
 ```bash
-python3 skills/ppm-submit/scripts/parse_usage.py --harness opencode "$RAW_LOG"
+python3 skills/ppm-submit/scripts/parse_usage.py --harness opencode --model deepseek-v4.1-flash "$RAW_LOG"
 ```
 
 Windows（PowerShell）：
 
 ```powershell
-python skills/ppm-submit/scripts/parse_usage.py --harness opencode $RawLog
+python skills/ppm-submit/scripts/parse_usage.py --harness opencode --model deepseek-v4.1-flash $RawLog
 ```
 
 ## 注意事项与常见坑
 
-- **必须同时覆盖 `XDG_CONFIG_HOME` 与 `OPENCODE_CONFIG_DIR`**：OpenCode 全局配置读取器使用 `XDG_CONFIG_HOME/opencode`，仅设 `OPENCODE_CONFIG_DIR` 仍会合并读取 `~/.config/opencode/opencode.json` 中的个人 MCP 与配置；同时设两个变量并保持 `XDG_DATA_HOME` 不变，才能既彻底清空全局配置又保留 `auth.json` 登录态。
+- **v2.x 务必使用 `--standalone` + `--title` + `auth export/import`**：不加 `--standalone` 会连上用户日常后台服务导致个人配置/MCP/技能泄漏；不加 `--title` 会触发后台 `title` Agent 产生额外的非目标模型调用；仅复制旧版 `auth.json` 在 v2.x 中可能导致 401 鉴权失败，应使用 `opencode auth export` / `opencode auth import --standalone`。
+- **必须同时覆盖 `XDG_CONFIG_HOME`、`OPENCODE_CONFIG_DIR` 与 Windows `APPDATA`**：仅设 `OPENCODE_CONFIG_DIR` 仍会合并读取 `~/.config/opencode/opencode.json`，Windows 下不隔离 `APPDATA` 则会扫描 `%APPDATA%\opencode\skills`。
+- **切勿组合 `--standalone` 与 `--print-logs`**：`--standalone` 经由 `serve --stdio` 启动私有服务，附加 `--print-logs` 可能阻塞 stdio 通信导致进程挂起；排查问题可直接读取独立目录内的 `XDG_DATA_HOME/opencode/log/opencode.log`。
 - **不要误减 `cache.read` 或漏加 `reasoning`**：与 Codex / AGY 相反，OpenCode 的 `part.tokens.input` 已经排除缓存，而 `part.tokens.output` 已经排除 `reasoning`。
-- **Anthropic 正值 `cache_write` 默认记 `null`**：因 OpenCode 的 `part.tokens.cache.write` 合并报告写量且无 5m/1h TTL 细分字段，正值写量在 `parse_usage.py` 中会安全置为 `null`（并在 `notes` 保留原值），避免将 1h 缓存写误按 5m 费率换算。
+- **正值 `cache_write` 默认记 `null`**：因 OpenCode 的 `part.tokens.cache.write` 合并报告写量且无 5m/1h TTL 细分字段，正值写量在 `parse_usage.py` 中会安全置为 `null`（并在 `notes` 保留原值），避免将 1h 缓存写误按 5m 费率换算。
 - **企业远端配置提醒**：若当前账号绑定了自动下发远端配置的组织（org config）或 well-known 远端配置且注入了自定义 MCP / 规则，请核查后如实标注 `setup: "custom"`。
 - **禁止切回默认非 JSON 输出**：`--format default` 仅输出人类可读文本，不包含每步 `tokens` 统计；务必保持 `--format json`。
