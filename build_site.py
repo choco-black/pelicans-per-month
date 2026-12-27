@@ -120,7 +120,7 @@ def card(s, report, preview_dir=None, *, session=None, archived=None):
         previews = ensure_raster_previews(sample, path, preview_dir, session=session)
         image = f'<img loading="lazy" alt="作品动态预览" src="{escape(previews["webp"])}">'
         strip = (
-            f'<img loading="lazy" class="strip" alt="6 帧关键时刻总览（0–5 秒）" '
+            f'<img loading="lazy" class="strip" alt="6 帧关键时刻总览（0 / 0.5 / 1.25 / 2.25 / 3.5 / 4.75 秒）" '
             f'src="{escape(previews["strip"])}">'
         )
     status = _card_status(s, report, archived)
