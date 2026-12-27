@@ -11,7 +11,12 @@ import {
   drawer,
   reduce,
 } from './ui.js'
-import { sampleIndex, partitionWorks } from './model.js'
+import {
+  sampleIndex,
+  partitionWorks,
+  previewUrl,
+  stripPreviewUrl,
+} from './model.js'
 import { cacheInfo } from './cache.js'
 import { telemetrySection, telemetrySummary } from './telemetry.js'
 import { board } from './board.js'
@@ -21,15 +26,15 @@ const repo = 'https://github.com/klarkxy/pelicans-per-month'
 // Editorial picks, independent of rank. Missing or archived samples are skipped.
 const featured = []
 const preview = (s) =>
-  '<img loading="lazy" src="previews/' +
-  encodeURIComponent(s.sample) +
-  '.webp" alt="' +
+  '<img loading="lazy" src="' +
+  esc(previewUrl(s.sample)) +
+  '" alt="' +
   esc(model(s.model)) +
   ' 的杂技鹈鹕动态预览">'
 const stripPreview = (s) =>
-  '<img loading="lazy" class="strip" src="previews/' +
-  encodeURIComponent(s.sample) +
-  '_strip.png" alt="' +
+  '<img loading="lazy" class="strip" src="' +
+  esc(stripPreviewUrl(s.sample)) +
+  '" alt="' +
   esc(model(s.model)) +
   ' 6 帧关键时刻总览（0 / 0.5 / 1.25 / 2.25 / 3.5 / 4.75 秒）">'
 const caption = (s) =>

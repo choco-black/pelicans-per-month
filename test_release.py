@@ -175,3 +175,5 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('实验记录（未达标归档 · 1 幅）', page)
         self.assertIn('双翅未有效挥动', page)
         self.assertIn('blob/main/submissions/', page)
+        self.assertIn("img-src 'self'", page)
+        self.assertNotIn('.webp', page)
