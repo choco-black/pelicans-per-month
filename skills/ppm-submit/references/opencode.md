@@ -52,12 +52,19 @@ for f in prompt.txt TASK.md svg_v1.py render_probe.py acceptance.py ppm.py; do
   [ -f "$SANDBOX/$f" ] || { echo "缺少 $SANDBOX/$f" >&2; exit 1; }
 done
 
-# 覆盖 HOME 前锁定宿主机 Playwright 浏览器缓存路径，保证 acceptance.py 正常启动 Chromium
-if [ "$(uname -s)" = "Darwin" ]; then
-  PW_BROWSERS="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/Library/Caches/ms-playwright}"
+# 覆盖 HOME 前锁定宿主机 Playwright 浏览器缓存路径与用户级 Python 包目录（推荐使用 venv），保证 acceptance.py 正常导入依赖并启动 Chromium
+if [ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]; then
+  if [ "$PLAYWRIGHT_BROWSERS_PATH" = "0" ] || [ "${PLAYWRIGHT_BROWSERS_PATH#/}" != "$PLAYWRIGHT_BROWSERS_PATH" ]; then
+    PW_BROWSERS="$PLAYWRIGHT_BROWSERS_PATH"
+  else
+    PW_BROWSERS="$(cd "$PLAYWRIGHT_BROWSERS_PATH" && pwd -P)"
+  fi
+elif [ "$(uname -s)" = "Darwin" ]; then
+  PW_BROWSERS="$HOME/Library/Caches/ms-playwright"
 else
-  PW_BROWSERS="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+  PW_BROWSERS="${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright"
 fi
+PY_USERBASE="${PYTHONUSERBASE:-$(python3 -m site --user-base)}"
 
 # 计时前：将模型目录缓存（只读）与凭据导入本次独立 XDG_DATA_HOME（不落盘明文导出文件）
 [ -f "${XDG_CACHE_HOME:-$HOME/.cache}/opencode/models.json" ] && \
@@ -72,6 +79,7 @@ fi
   export \
     HOME="$ENV_ROOT/home" \
     PLAYWRIGHT_BROWSERS_PATH="$PW_BROWSERS" \
+    PYTHONUSERBASE="$PY_USERBASE" \
     XDG_CONFIG_HOME="$ENV_ROOT/xdg_config" \
     OPENCODE_CONFIG_DIR="$ENV_ROOT/xdg_config" \
     XDG_STATE_HOME="$ENV_ROOT/xdg_state" \
@@ -102,6 +110,7 @@ PROMPT_TEXT="$(cat "$SANDBOX/prompt.txt")"
   unset OLDPWD OPENCODE_CONFIG
   HOME="$ENV_ROOT/home" \
   PLAYWRIGHT_BROWSERS_PATH="$PW_BROWSERS" \
+  PYTHONUSERBASE="$PY_USERBASE" \
   XDG_CONFIG_HOME="$ENV_ROOT/xdg_config" \
   OPENCODE_CONFIG_DIR="$ENV_ROOT/xdg_config" \
   XDG_STATE_HOME="$ENV_ROOT/xdg_state" \
@@ -235,7 +244,7 @@ try {
 # Remove-Item -LiteralPath $XdgData -Recurse -Force
 ```
 
-> **旧版 OpenCode v1.x 兼容备注**：若仍使用 `1.x` 系列 CLI（支持 `--pure`、`--dir <sandbox>`、`--variant <level>` 且凭据存放在 `XDG_DATA_HOME/opencode/auth.json`），**仍须保留上述全部共用隔离环境变量**（清除 `OPENCODE_CONFIG`、重定向 `XDG_CONFIG_HOME`/`OPENCODE_CONFIG_DIR` 与 Windows `APPDATA`、设置 `OPENCODE_DISABLE_CLAUDE_CODE=1`、`OPENCODE_DISABLE_EXTERNAL_SKILLS=1`、`OPENCODE_DISABLE_DEFAULT_PLUGINS=1`、`OPENCODE_DISABLE_PROJECT_CONFIG=1` 以及 `OPENCODE_CONFIG_CONTENT='{"mcp":{},"instructions":[],"permission":{"task":"deny"}}'`），仅保持 `XDG_DATA_HOME` 不变以复用 `auth.json`，并将 CLI 参数替换为 `--pure --dir "$SANDBOX" --variant <level>`。
+> **旧版 OpenCode v1.x 兼容备注**：若仍使用 `1.x` 系列 CLI（支持 `--pure`、`--dir <sandbox>`、`--variant <level>` 且凭据存放在 `XDG_DATA_HOME/opencode/auth.json`），**仍须保留上述全部共用隔离环境变量**（清除 `OPENCODE_CONFIG`、重定向 `XDG_CONFIG_HOME`/`OPENCODE_CONFIG_DIR` 与 Windows `APPDATA`、设置 `OPENCODE_DISABLE_CLAUDE_CODE=1`、`OPENCODE_DISABLE_EXTERNAL_SKILLS=1`、`OPENCODE_DISABLE_DEFAULT_PLUGINS=1`、`OPENCODE_DISABLE_PROJECT_CONFIG=1` 以及 `OPENCODE_CONFIG_CONTENT='{"mcp":{},"instructions":[],"permission":{"task":"deny","skill":"deny"}}'`），并将 CLI 参数替换为 `--pure --dir "$SANDBOX" --variant <level>`；若同时重定向 `HOME`（Linux/macOS），务必在覆盖 `HOME` 前先记录宿主机实际生效的数据目录（如 `HOST_XDG_DATA="${XDG_DATA_HOME:-$HOME/.local/share}"`）并显式传入 `XDG_DATA_HOME="$HOST_XDG_DATA"`，以免默认数据路径随 `HOME` 改变而找不到原有 `auth.json`。
 
 ## 模型与思考档参数
 
