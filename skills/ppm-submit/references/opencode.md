@@ -6,7 +6,7 @@
 | --- | --- |
 | 建议 `harness` ID | `opencode` |
 | 版本查看命令 | `opencode --version`（v2.x 输出形如 `opencode v2.6.7`，写入 `metadata.json` 的 `version` 时去掉前缀，仅写 `2.6.7`；v1.x 直接输出如 `1.19.6`） |
-| 纯净隔离等级 | **原生支持 `setup: "clean"`**（可通过 `--standalone` 私有服务 + 独立 `XDG_*` / `APPDATA` 目录彻底隔离用户全局配置、规则、插件、技能与外部 MCP） |
+| 纯净隔离等级 | **原生支持 `setup: "clean"`**（可通过 `--standalone` 私有服务 + 独立 `HOME`/`USERPROFILE`、`XDG_*`、`APPDATA` 目录及 `"skill": "deny"` 彻底隔离用户全局配置、规则、插件、技能与外部 MCP） |
 | 推荐原始输出 | `opencode run --standalone --archived --auto --title ppm-v1 --format json`（stdout 输出 JSONL 事件流） |
 | 凭据与登录态 | v2.x 将凭据存放在 `XDG_DATA_HOME/opencode/opencode.db`（`credential` 表），计时前通过 `opencode auth export` 管道导入至本次独立的 `XDG_DATA_HOME`（`opencode auth import --standalone`，不落盘打印密钥）；v1.x 使用 `XDG_DATA_HOME/opencode/auth.json` |
 
@@ -23,13 +23,13 @@ OpenCode 会分别读取 `XDG_CONFIG_HOME/opencode`（全局 `opencode.json` / `
 - `--format json`：向 stdout 输出结构化 JSONL 事件流（**切勿**同时传入 `--print-logs`，否则在 Windows/stdio 私有服务模式下可能导致挂起）。
 - `-m <provider/model>#<variant>`：v2.x 使用 `#variant` 后缀替代旧版 `--variant`（无思考变体或使用默认档时直接传 `-m <provider/model>`）。
 - 进程工作目录（`cwd`）直接设为 `$SANDBOX`（v2.x 移除了旧版 `--dir` 与 `--pure`）。
-- 隔离全部运行时目录：`XDG_CONFIG_HOME`、`OPENCODE_CONFIG_DIR`、`XDG_STATE_HOME`、`XDG_CACHE_HOME`、`XDG_DATA_HOME`，以及 Windows 下的 `APPDATA`，均指向本次新建的空子目录；并清除 `OPENCODE_CONFIG` 与 `OLDPWD`。
+- 隔离全部运行时目录：`HOME`（Windows 同时设 `USERPROFILE`）、`XDG_CONFIG_HOME`、`OPENCODE_CONFIG_DIR`、`XDG_STATE_HOME`、`XDG_CACHE_HOME`、`XDG_DATA_HOME`，以及 Windows 下的 `APPDATA`，均指向本次新建的空子目录；并清除 `OPENCODE_CONFIG` 与 `OLDPWD`。**关键**：实测 OpenCode `v2.6.7` 会忽略 `OPENCODE_DISABLE_EXTERNAL_SKILLS=1` 并继续扫描宿主机 `~/.agents/skills`，因此必须同时隔离 `HOME`（Windows 为 `HOME` + `USERPROFILE`）并在 `permission` 中显式拒绝 `skill`！Linux/macOS 覆盖 `HOME` 前请保留 `PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"`（macOS 为 `$HOME/Library/Caches/ms-playwright`），确保沙箱内 `acceptance.py` 仍能找到宿主机已安装的 Chromium（Windows 下 Playwright 读取 `LOCALAPPDATA`，保持 `LOCALAPPDATA` 不变即可）。
 - 计时前通过 `opencode auth export` 导入本次专属的 `XDG_DATA_HOME`（`opencode auth import --standalone`，全程内存传递、不落盘明文导出文件，但凭据会写入独立 `opencode.db`，务必在运行及用量核验完毕后或异常退出时删除 `$ENV_ROOT/xdg_data`）；如需使用最新/Beta 模型目录，可将宿主机只读的 `~/.cache/opencode/models.json` 复制到本次 `XDG_CACHE_HOME/opencode/models.json`。
 - `OPENCODE_DISABLE_CLAUDE_CODE=1`：禁用 `~/.claude/CLAUDE.md`、`CLAUDE.md` 与 `~/.claude/skills` 自动读取。
-- `OPENCODE_DISABLE_EXTERNAL_SKILLS=1`：禁用 `~/.agents/skills` 等外部技能扫描。
+- `OPENCODE_DISABLE_EXTERNAL_SKILLS=1`：禁用 `~/.agents/skills` 等外部技能扫描（兼容旧版；v2.6.7 起仍须配合独立 `HOME`/`USERPROFILE` 与 `"skill": "deny"`）。
 - `OPENCODE_DISABLE_DEFAULT_PLUGINS=1`：关闭默认内置外部插件。
 - `OPENCODE_DISABLE_PROJECT_CONFIG=1`：禁止向上递归查找项目配置与规则文件。
-- `OPENCODE_CONFIG_CONTENT='{"mcp":{},"instructions":[],"permission":{"task":"deny"}}'`：显式清空 MCP 与附加指令，并拒绝子 Agent 委派（v2.6.7 中自动映射为 `subagent: deny`）。
+- `OPENCODE_CONFIG_CONTENT='{"mcp":{},"instructions":[],"permission":{"task":"deny","skill":"deny"}}'`：显式清空 MCP 与附加指令，并拒绝子 Agent 委派（v2.6.7 中自动映射为 `subagent: deny`）与 `skill` 技能加载。
 
 启动前可在**应用上述同一组隔离环境变量且位于 `$SANDBOX` 工作目录**下运行 `opencode debug paths` 与 `opencode debug config --standalone` 验证隔离：前者全部路径均位于本次临时目录内，后者仅列出本次空配置目录与内联 `OPENCODE_CONFIG_CONTENT` 文档（无任何宿主机规则/MCP/插件/自定义 Agent）。
 
@@ -42,6 +42,7 @@ SANDBOX="$RUN_DIR/sandbox"
 ENV_ROOT="$RUN_DIR/config/opencode-env"
 RAW_LOG="$RUN_DIR/logs/opencode-raw.jsonl"
 mkdir -p \
+  "$ENV_ROOT/home" \
   "$ENV_ROOT/xdg_config" \
   "$ENV_ROOT/xdg_state" \
   "$ENV_ROOT/xdg_cache/opencode" \
@@ -50,6 +51,13 @@ mkdir -p \
 for f in prompt.txt TASK.md svg_v1.py render_probe.py acceptance.py ppm.py; do
   [ -f "$SANDBOX/$f" ] || { echo "缺少 $SANDBOX/$f" >&2; exit 1; }
 done
+
+# 覆盖 HOME 前锁定宿主机 Playwright 浏览器缓存路径，保证 acceptance.py 正常启动 Chromium
+if [ "$(uname -s)" = "Darwin" ]; then
+  PW_BROWSERS="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/Library/Caches/ms-playwright}"
+else
+  PW_BROWSERS="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+fi
 
 # 计时前：将模型目录缓存（只读）与凭据导入本次独立 XDG_DATA_HOME（不落盘明文导出文件）
 [ -f "${XDG_CACHE_HOME:-$HOME/.cache}/opencode/models.json" ] && \
@@ -62,6 +70,8 @@ done
   cd "$SANDBOX"
   unset OLDPWD OPENCODE_CONFIG
   export \
+    HOME="$ENV_ROOT/home" \
+    PLAYWRIGHT_BROWSERS_PATH="$PW_BROWSERS" \
     XDG_CONFIG_HOME="$ENV_ROOT/xdg_config" \
     OPENCODE_CONFIG_DIR="$ENV_ROOT/xdg_config" \
     XDG_STATE_HOME="$ENV_ROOT/xdg_state" \
@@ -71,7 +81,7 @@ done
     OPENCODE_DISABLE_EXTERNAL_SKILLS=1 \
     OPENCODE_DISABLE_DEFAULT_PLUGINS=1 \
     OPENCODE_DISABLE_PROJECT_CONFIG=1 \
-    OPENCODE_CONFIG_CONTENT='{"mcp":{},"instructions":[],"permission":{"task":"deny"}}'
+    OPENCODE_CONFIG_CONTENT='{"mcp":{},"instructions":[],"permission":{"task":"deny","skill":"deny"}}'
   printf '%s' "$EXPORTED_CREDS" | opencode auth import --standalone >/dev/null
   unset EXPORTED_CREDS
   # 可选：在计时前使用同一组隔离变量核验隔离路径与配置
@@ -90,6 +100,8 @@ PROMPT_TEXT="$(cat "$SANDBOX/prompt.txt")"
 (
   cd "$SANDBOX" || exit 1
   unset OLDPWD OPENCODE_CONFIG
+  HOME="$ENV_ROOT/home" \
+  PLAYWRIGHT_BROWSERS_PATH="$PW_BROWSERS" \
   XDG_CONFIG_HOME="$ENV_ROOT/xdg_config" \
   OPENCODE_CONFIG_DIR="$ENV_ROOT/xdg_config" \
   XDG_STATE_HOME="$ENV_ROOT/xdg_state" \
@@ -99,7 +111,7 @@ PROMPT_TEXT="$(cat "$SANDBOX/prompt.txt")"
   OPENCODE_DISABLE_EXTERNAL_SKILLS=1 \
   OPENCODE_DISABLE_DEFAULT_PLUGINS=1 \
   OPENCODE_DISABLE_PROJECT_CONFIG=1 \
-  OPENCODE_CONFIG_CONTENT='{"mcp":{},"instructions":[],"permission":{"task":"deny"}}' \
+  OPENCODE_CONFIG_CONTENT='{"mcp":{},"instructions":[],"permission":{"task":"deny","skill":"deny"}}' \
     opencode run \
       --standalone \
       --archived \
@@ -127,12 +139,13 @@ $Sandbox  = Join-Path $RunDir "sandbox"
 $EnvRoot  = Join-Path (Join-Path $RunDir "config") "opencode-env"
 $LogsDir  = Join-Path $RunDir "logs"
 $RawLog   = Join-Path $LogsDir "opencode-raw.jsonl"
+$FakeHome = Join-Path $EnvRoot "home"
 $XdgCfg   = Join-Path $EnvRoot "xdg_config"
 $XdgState = Join-Path $EnvRoot "xdg_state"
 $XdgCache = Join-Path $EnvRoot "xdg_cache"
 $XdgData  = Join-Path $EnvRoot "xdg_data"
 $AppData  = Join-Path $EnvRoot "appdata"
-New-Item -ItemType Directory -Force -Path $XdgCfg, $XdgState, (Join-Path $XdgCache "opencode"), (Join-Path $XdgData "opencode"), $AppData, $LogsDir | Out-Null
+New-Item -ItemType Directory -Force -Path $FakeHome, $XdgCfg, $XdgState, (Join-Path $XdgCache "opencode"), (Join-Path $XdgData "opencode"), $AppData, $LogsDir | Out-Null
 foreach ($f in @("prompt.txt", "TASK.md", "svg_v1.py", "render_probe.py", "acceptance.py", "ppm.py")) {
   $p = Join-Path $Sandbox $f
   if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "缺少 $p" }
@@ -157,6 +170,8 @@ $pushed            = $false
 $prevConsoleOutEnc = [Console]::OutputEncoding
 $envBackup         = @{}
 $overrides         = @{
+  HOME                             = $FakeHome
+  USERPROFILE                      = $FakeHome
   XDG_CONFIG_HOME                  = $XdgCfg
   OPENCODE_CONFIG_DIR              = $XdgCfg
   XDG_STATE_HOME                   = $XdgState
@@ -168,7 +183,7 @@ $overrides         = @{
   OPENCODE_DISABLE_EXTERNAL_SKILLS = "1"
   OPENCODE_DISABLE_DEFAULT_PLUGINS = "1"
   OPENCODE_DISABLE_PROJECT_CONFIG  = "1"
-  OPENCODE_CONFIG_CONTENT          = '{"mcp":{},"instructions":[],"permission":{"task":"deny"}}'
+  OPENCODE_CONFIG_CONTENT          = '{"mcp":{},"instructions":[],"permission":{"task":"deny","skill":"deny"}}'
 }
 
 try {
@@ -292,7 +307,7 @@ python skills/ppm-submit/scripts/parse_usage.py --harness opencode --model deeps
 ## 注意事项与常见坑
 
 - **v2.x 务必使用 `--standalone` + `--title` + `auth export/import`**：不加 `--standalone` 会连上用户日常后台服务导致个人配置/MCP/技能泄漏；不加 `--title` 会触发后台 `title` Agent 产生额外的非目标模型调用；仅复制旧版 `auth.json` 在 v2.x 中可能导致 401 鉴权失败，应使用 `opencode auth export` / `opencode auth import --standalone`。
-- **必须同时覆盖 `XDG_CONFIG_HOME`、`OPENCODE_CONFIG_DIR` 与 Windows `APPDATA`**：仅设 `OPENCODE_CONFIG_DIR` 仍会合并读取 `~/.config/opencode/opencode.json`，Windows 下不隔离 `APPDATA` 则会扫描 `%APPDATA%\opencode\skills`。
+- **必须同时隔离 `HOME`/`USERPROFILE`、`XDG_CONFIG_HOME`、`OPENCODE_CONFIG_DIR` 与 Windows `APPDATA` 并拒绝 `skill`**：仅设 `OPENCODE_CONFIG_DIR` 仍会合并读取 `~/.config/opencode/opencode.json`；Windows 下不隔离 `APPDATA` 会扫描 `%APPDATA%\opencode\skills`；且 OpenCode `v2.6.7` 会忽略 `OPENCODE_DISABLE_EXTERNAL_SKILLS=1` 并继续从宿主机 `~/.agents/skills` 注入技能摘要到 `instruction_blob`，只有同时重定向 `HOME`（Windows 含 `USERPROFILE`）并设置 `"skill": "deny"` 才能彻底杜绝外部技能目录泄漏。
 - **切勿组合 `--standalone` 与 `--print-logs`**：`--standalone` 经由 `serve --stdio` 启动私有服务，附加 `--print-logs` 可能阻塞 stdio 通信导致进程挂起；排查问题可直接读取独立目录内的 `XDG_DATA_HOME/opencode/log/opencode.log`。
 - **不要误减 `cache.read` 或漏加 `reasoning`**：与 Codex / AGY 相反，OpenCode 的 `part.tokens.input` 已经排除缓存，而 `part.tokens.output` 已经排除 `reasoning`。
 - **正值 `cache_write` 默认记 `null`**：因 OpenCode 的 `part.tokens.cache.write` 合并报告写量且无 5m/1h TTL 细分字段，正值写量在 `parse_usage.py` 中会安全置为 `null`（并在 `notes` 保留原值），避免将 1h 缓存写误按 5m 费率换算。
