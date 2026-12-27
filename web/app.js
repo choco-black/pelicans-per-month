@@ -11,26 +11,70 @@ import {
   drawer,
   reduce,
 } from './ui.js'
-import { sampleIndex } from './model.js'
+import { sampleIndex, partitionWorks } from './model.js'
 import { cacheInfo } from './cache.js'
+import { telemetrySection, telemetrySummary } from './telemetry.js'
 import { board } from './board.js'
 import { matrix } from './matrix.js'
 
 const repo = 'https://github.com/klarkxy/pelicans-per-month'
-// Editorial picks, independent of rank. Missing samples are skipped.
-const featured = [
-  'klarkxy_20261226T182455Z',
-  'klarkxy_20261227T042104Z',
-  'klarkxy_20261226T172915Z',
-]
+// Editorial picks, independent of rank. Missing or archived samples are skipped.
+const featured = []
 const preview = (s) =>
   '<img loading="lazy" src="previews/' +
   encodeURIComponent(s.sample) +
-  '.svg" alt="' +
+  '.webp" alt="' +
   esc(model(s.model)) +
-  ' 的杂技鹈鹕">'
+  ' 的杂技鹈鹕动态预览">'
+const stripPreview = (s) =>
+  '<img loading="lazy" class="strip" src="previews/' +
+  encodeURIComponent(s.sample) +
+  '_strip.png" alt="' +
+  esc(model(s.model)) +
+  ' 6 帧关键时刻总览（0–5 秒）">'
 const caption = (s) =>
   esc(model(s.model) + ' · ' + s.effort + ' · @' + s.author)
+
+function gateSummary(s) {
+  const entries = Object.entries(s.checks || {})
+  const passed = entries.filter(([, v]) => v == null).length
+  return `${passed}/${entries.length} 项硬门禁通过`
+}
+
+function gateList(s) {
+  const entries = Object.entries(s.checks || {})
+  if (!entries.length) return ''
+  return (
+    '<ul class="gate-list">' +
+    entries
+      .map(
+        ([k, v]) =>
+          '<li><b>' +
+          esc(k) +
+          '</b> · ' +
+          esc(v == null ? '通过' : v) +
+          '</li>',
+      )
+      .join('') +
+    '</ul>'
+  )
+}
+
+function usageSummary(s) {
+  const u = s.usage || {}
+  const parts = [
+    ['input', '输入'],
+    ['cache_read', '缓存读'],
+    ['cache_write', '缓存写'],
+    ['output', '输出'],
+  ].map(([k, name]) => `${name} ${u[k] != null ? fmt(u[k]) : '—'}`)
+  const dur =
+    s.duration_ms != null
+      ? (s.duration_ms / 1000).toFixed(2) + ' 秒'
+      : '耗时未知'
+  return parts.join(' · ') + '<br>' + dur
+}
+
 function carousel(works, open) {
   const slides = featured
     .map((id) => works.find((w) => w.sample === id))
@@ -39,7 +83,7 @@ function carousel(works, open) {
   if (!slides.length) return
   $('cover').innerHTML = `<div class="intro"><small>PELICANS PER MONTH</small>
  <h1>你的 AI 订阅，<br>一个月能画<em>几只鹈鹕？</em></h1>
- <p>一辆独轮车，三颗杂技球。用同一道题，看看每份订阅能交出多少幅作品。</p>
+ <p>一辆独轮车，三颗杂技球。9 项浏览器渲染硬门禁，看看每份订阅能交出多少幅达标作品。</p>
  <div class="row"><button id="prev" aria-label="上一幅">${icon('chevron-left')}</button><b id="pageNo"></b>
  <button id="next" aria-label="下一幅">${icon('chevron-right')}</button><button id="pause"></button></div></div>
  <button id="art"></button>`
@@ -95,22 +139,41 @@ function carousel(works, open) {
   })
   show()
 }
+
 function start(data) {
-  const { works, ranked, projections = [] } = data
+  const { works = [], ranked = [], projections = [] } = data
+  const { galleryWorks, archiveWorks } = partitionWorks(data)
   const fallback = $('fallback')
   const cards = [...fallback.querySelectorAll('.entry')]
   const byId = new Map(
     cards.map((c) => [
-      c.querySelector('a').getAttribute('href').split('/').at(-2),
+      c.dataset.sample ||
+        c.querySelector('a')?.getAttribute('href')?.split('/').at(-2),
       c,
     ]),
   )
   const bySample = new Map(works.map((w) => [w.sample, w]))
+  const archiveIds = new Set(archiveWorks.map((w) => w.sample))
   const samplesFor = (r) =>
     r.samples.map((id) => bySample.get(id)).filter(Boolean)
   let linked = null,
     origin,
     returnY
+
+  function statusText(s) {
+    const fallbackStatus = byId.get(s.sample)?.querySelector('p')?.textContent
+    if (fallbackStatus) return fallbackStatus
+    if (archiveIds.has(s.sample)) {
+      return (
+        '实验记录（未达标归档） · ' +
+        ((s.reasons || []).join('、') || '验收未全过')
+      )
+    }
+    return (s.reasons || []).length
+      ? '默认图鉴 · ' + s.reasons.join('、')
+      : s.harness
+  }
+
   function thumbnail(r) {
     if (!r) return ''
     const s = bySample.get(r.samples[0])
@@ -121,6 +184,7 @@ function start(data) {
           '</div>'
       : ''
   }
+
   function openGallery(rows) {
     linked = sampleIndex(rows)
     origin = $('rank').hidden ? 'compare' : 'rank'
@@ -129,15 +193,16 @@ function start(data) {
     for (const f of $('filters').children) f.value = ''
     location.hash = 'gallery'
   }
+
   const tabs = ['rank', 'compare', 'gallery']
   $('app').innerHTML =
     `<header><nav class="wrap"><a class="brand" href="#rank"><i></i>PPM<span>鹈鹕榜</span></a>
- <div class="tabs">${tabs.map((t, i) => '<a href="#' + t + '">' + icon(['chart-no-axes-combined', 'grid-2x2', 'images'][i]) + ['排行榜', '自由比较', '展览馆'][i] + '</a>').join('')}</div>
+ <div class="tabs">${tabs.map((t, i) => '<a href="#' + t + '">' + icon(['chart-no-axes-combined', 'grid-2x2', 'images'][i]) + ['排行榜', '自由比较', '默认图鉴'][i] + '</a>').join('')}</div>
  <a class="btn primary" href="${repo}/blob/main/SUBMISSION_PROMPT.md">投一只 ${icon('arrow-up-right')}</a></nav></header>
  <main class="wrap"><section id="rank"><div id="cover"></div><div id="board"></div></section>
  <section id="compare" hidden></section>
- <section id="gallery" hidden><div class="line"><h1>鹈鹕展览馆</h1><b id="total"></b></div>
- <div id="linked" class="line" hidden><button id="returnTo">${icon('arrow-left')} <span></span></button><button id="clearLink">查看全部作品</button></div>
+ <section id="gallery" hidden><div class="line"><h1>默认图鉴（达标作品）</h1><b id="total"></b></div>
+ <div id="linked" class="line" hidden><button id="returnTo">${icon('arrow-left')} <span></span></button><button id="clearLink">查看全部达标作品</button></div>
  <div id="filters" class="row">${[
    ['model', '模型'],
    ['author', '作者'],
@@ -151,22 +216,41 @@ function start(data) {
        '" name="' +
        k +
        '">' +
-       opts([['', '全部' + t], ...unique(works.map((w) => w[k]))]) +
+       opts([['', '全部' + t], ...unique(galleryWorks.map((w) => w[k]))]) +
        '</select>',
    )
-   .join('')}</div><div id="grid"></div></section>
- <footer><p>纯娱乐，不构成购买建议。只统计达标交付，不统计成功率。每日北京时间 00:00 启动更新。</p>
+   .join('')}</div><div id="grid"></div>
+ <details id="archiveBox" class="archive-box" hidden><summary id="archiveSummary"></summary>
+ <p>以下投稿通过了安全与格式检查，但未全部通过 9 项浏览器运动硬门禁；为避免幸存者偏差予以留档，不进入默认图鉴和任何榜单。</p>
+ <div id="archiveGrid" class="archive-grid"></div></details></section>
+ <footer><p>纯娱乐，不构成购买建议。只用 9 项硬门禁全过的纯净作品估算产量，不统计成功率。每日北京时间 00:00 启动更新。</p>
  <div class="row"><a href="${repo}/blob/main/TASK.md">题面</a><a href="${repo}/blob/main/SPEC.md">计算规范</a><a href="report.json">数据 JSON</a><a href="${repo}">GitHub ↗</a></div></footer></main>
  <dialog id="drawer"><button id="close" aria-label="关闭">${icon('x')}</button><div id="content"></div></dialog><div role="status" id="status"></div>`
   $('close').onclick = () => $('drawer').close()
   $('drawer').onclose = () => $('content').replaceChildren()
+
+  function workCardHtml(s) {
+    const setupLabel = s.setup === 'clean' ? '纯净环境' : '非纯净环境'
+    const archived = archiveIds.has(s.sample)
+    return `<article class="entry work-detail${archived ? ' archived' : ''}">
+      ${preview(s)}
+      <strong>${esc(s.model)}</strong>
+      <small>${esc([s.harness, s.effort, setupLabel, '@' + s.author].join(' · '))}</small>
+      <p>${esc(statusText(s))}</p>
+      <small>${usageSummary(s)}</small>
+      ${telemetrySection(s.profile)}
+      <details open><summary>6 帧关键时刻总览（0–5 秒）</summary>${stripPreview(s)}</details>
+      <details${archived ? ' open' : ''}><summary>${esc(gateSummary(s))}</summary>${gateList(s)}</details>
+      <a href="${repo}/blob/main/submissions/${encodeURIComponent(s.sample)}/pelican.html">作品源码 ↗</a>
+    </article>`
+  }
+
   function work(s) {
     const plans = ranked.filter((r) => r.samples.includes(s.sample))
-    drawer(
-      '作品详情',
-      (byId.get(s.sample)?.outerHTML || preview(s)) + cacheInfo([s], plans),
-    )
+    const heading = archiveIds.has(s.sample) ? '实验记录详情（未达标归档）' : '作品详情'
+    drawer(heading, workCardHtml(s) + cacheInfo([s], plans))
   }
+
   function detail(r) {
     const samples = samplesFor(r)
     drawer(
@@ -180,10 +264,11 @@ function start(data) {
    ${cacheInfo(samples, [r])}
    <details><summary>查看换算依据</summary><p>${esc(r.workload)} 负载<br>输入、缓存读、缓存写、输出权重分别为 ${esc(r.weights.join(' / '))}<br>数据日期 ${esc(r.data_date)}</p>
    <a href="${repo}/blob/main/SPEC.md">完整公式 ↗</a></details>
-   ${samples.map((s) => byId.get(s.sample)?.outerHTML || preview(s)).join('')}`,
+   ${samples.map((s) => workCardHtml(s)).join('')}`,
     )
     $('groupGallery').onclick = () => openGallery([r])
   }
+
   const links = { detail, thumbnail, openGallery }
   $('returnTo').onclick = () => {
     location.hash = origin
@@ -193,12 +278,53 @@ function start(data) {
     for (const f of $('filters').children) f.value = ''
     gallery()
   }
+
+  function renderArchive() {
+    const box = $('archiveBox')
+    if (linked || !archiveWorks.length) {
+      box.hidden = true
+      $('archiveGrid').replaceChildren()
+      return
+    }
+    const sorted = [...archiveWorks].sort((a, b) =>
+      b.sample.split('_')[1].localeCompare(a.sample.split('_')[1]),
+    )
+    box.hidden = false
+    $('archiveSummary').textContent =
+      `实验记录（未达标归档 · ${sorted.length} 幅）`
+    $('archiveGrid').innerHTML = sorted
+      .map((w, i) => {
+        const failed = Object.entries(w.checks || {})
+          .filter(([, v]) => v != null)
+          .map(([k]) => k)
+        return (
+          '<button data-ai="' +
+          i +
+          '">' +
+          preview(w) +
+          '<strong>' +
+          caption(w) +
+          '</strong><small>' +
+          esc(gateSummary(w)) +
+          (failed.length ? ' · 未过：' + esc(failed.join('、')) : '') +
+          '</small><small>' +
+          esc(statusText(w)) +
+          '</small></button>'
+        )
+      })
+      .join('')
+    $('archiveGrid').onclick = (e) => {
+      const b = e.target.closest('button')
+      if (b) work(sorted[b.dataset.ai])
+    }
+  }
+
   function gallery() {
     $('linked').hidden = !linked
     if (linked)
       $('returnTo').querySelector('span').textContent =
         origin === 'rank' ? '返回排行榜' : '返回自由比较'
-    const list = works
+    const list = galleryWorks
       .filter((w) => !linked || linked.has(w.sample))
       .filter((w) =>
         [...$('filters').children].every(
@@ -208,11 +334,12 @@ function start(data) {
       .sort((a, b) =>
         b.sample.split('_')[1].localeCompare(a.sample.split('_')[1]),
       )
-    $('total').textContent = list.length + ' 幅作品'
+    $('total').textContent = list.length + ' 幅达标作品'
     $('grid').innerHTML =
       list
-        .map(
-          (w, i) =>
+        .map((w, i) => {
+          const tel = telemetrySummary(w.profile)
+          return (
             '<button data-i="' +
             i +
             '">' +
@@ -225,21 +352,25 @@ function start(data) {
                 esc([...linked.get(w.sample)].join(' · ')) +
                 '</small>'
               : '') +
+            (tel
+              ? '<small class="telemetry-summary">' + esc(tel) + '</small>'
+              : '') +
             '<small>' +
-            esc(
-              byId.get(w.sample)?.querySelector('p').textContent || w.harness,
-            ) +
-            '</small></button>',
-        )
-        .join('') || '<p>这个组合还没有投稿。</p>'
+            esc(statusText(w)) +
+            '</small></button>'
+          )
+        })
+        .join('') || '<p>还没有通过全部 9 项硬门禁的匹配作品。</p>'
     $('grid').onclick = (e) => {
       const b = e.target.closest('button')
       if (b) work(list[b.dataset.i])
     }
+    renderArchive()
     enter($('grid'))
   }
+
   $('filters').onchange = gallery
-  carousel(works, work)
+  carousel(galleryWorks, work)
   let chart, table, transfer
   function route() {
     const [id, hash] = location.hash.slice(1).split('=')
@@ -259,6 +390,7 @@ function start(data) {
     if (tab === 'gallery') gallery()
     else {
       $('grid').replaceChildren()
+      $('archiveGrid').replaceChildren()
       linked = null
       if (returning) config = undefined
     }

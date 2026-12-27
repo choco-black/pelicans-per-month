@@ -1,350 +1,483 @@
+"""Unit and live-Chromium calibration tests for PPM v1 Layer B (`render_probe.py` + `acceptance.py`)."""
+from __future__ import annotations
+
 import json
 import math
+import os
+import re
 import subprocess
 import sys
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from acceptance import BALLS, COLORS, SIDES, TIMES, ball, evaluate, wing
-from build_site import preview, preview_svg
-from ppm import check_html, report, samples
-from test_ppm import C, HTML, P, R, batch
+import numpy as np
+from PIL import Image
+
+import acceptance
+import render_probe
+from acceptance import (
+    GATES,
+    PROFILE_KEYS,
+    BrowserSession,
+    EvaluationResult,
+    check_browser_runtime,
+    evaluate,
+    evaluate_bytes,
+    render_previews,
+)
+from render_probe import (
+    ProbeInfraError,
+    build_breakpoint_pairs,
+    extract_subcycle_resets,
+)
+from svg_v1 import ROLE_IDS, SVG, PreflightResult, sanitize_and_preflight
 
 ROOT = Path(__file__).resolve().parent
+FIXTURES_DIR = ROOT / 'fixtures' / 'v1'
+
+POSITIVE_FIXTURES: tuple[str, ...] = (
+    'pos_stroke_legs.html',
+    'pos_fill_nested_feet.html',
+    'pos_brief_occlusion.html',
+    'pos_spline_easing.html',
+    'pos_translating_wheel.html',
+    'pos_cross_seam_catch.html',
+)
+
+NEGATIVE_EXPECTED_GATES: dict[str, str] = {
+    'neg_same_color_camo.html': 'visibility',
+    'neg_always_occluded_leg.html': 'visibility',
+    'neg_stub_bill.html': 'bird_beak',
+    'neg_symmetric_wheel_no_phase.html': 'wheel_road',
+    'neg_reversed_ground.html': 'wheel_road',
+    'neg_plain_line_ground.html': 'wheel_road',
+    'neg_hairline_bridge.html': 'pedaling',
+    'neg_giant_blob.html': 'pedaling',
+    'neg_detached_foot.html': 'pedaling',
+    'neg_static_wings_dot.html': 'wings',
+    'neg_serial_one_ball.html': 'juggling',
+    'neg_teleport_jump.html': 'loop',
+    'neg_subcycle_reset_jump.html': 'loop',
+}
 
 
-def _fmt(val):
-    return f'{val:.6f}'.rstrip('0').rstrip('.') or '0'
+class GeometryAndSignalTests(unittest.TestCase):
+    """Fast pure-numpy / pure-Python unit tests for Layer B geometry & signal primitives."""
 
+    def test_connected_components_separates_detached_dot(self):
+        mask = np.zeros((100, 120), dtype=bool)
+        mask[20:40, 10:50] = True   # attached wing body (800 px)
+        mask[25:33, 70:78] = True   # detached orbiting dot (64 px)
+        labels, areas = acceptance._connected_components(mask)
+        self.assertEqual(len(areas), 2)
+        self.assertEqual(sorted(areas.values()), [64, 800])
+        self.assertNotEqual(int(labels[30, 25]), int(labels[28, 74]))
 
-def valid_pelican_html(
-    *,
-    spokes='<line x1="600" y1="690" x2="600" y2="570" stroke="#111111"/>',
-    roads='<line x1="0" y1="810" x2="3600" y2="810" stroke="#111111"/>',
-    bill_extra='',
-    extra_svg='',
-    order=None,
-):
-    wheel_vals = ';'.join(f'{9 * i} 600 690' for i in TIMES)
-    ground_vals = ';'.join(f'{_fmt(-6 * math.pi * i)} 0' for i in TIMES)
-    pedal_vals = {
-        side: ';'.join(
-            f'{_fmt(600 + (2 * j - 1) * 48 * math.cos(i * math.pi / 20))} '
-            f'{_fmt(690 + (2 * j - 1) * 48 * math.sin(i * math.pi / 20))}'
-            for i in TIMES
+    def test_fit_circle_gn_ring_vs_solid_disc(self):
+        h, w = 450, 600
+        yy, xx = np.mgrid[0:h, 0:w]
+        cx, cy, R = 300.0, 345.0, 60.0  # half-res => canvas (600, 690, R=120)
+        dist = np.hypot(xx + 0.5 - cx, yy + 0.5 - cy)
+        ring = np.abs(dist - R) <= 2.5
+        fit = acceptance._fit_circle_gn(ring, scale=0.5)
+        self.assertIsNotNone(fit)
+        assert fit is not None
+        self.assertAlmostEqual(fit['cx'], 600.0, delta=1.5)
+        self.assertAlmostEqual(fit['cy'], 690.0, delta=1.5)
+        self.assertAlmostEqual(fit['R'], 120.0, delta=1.5)
+        self.assertGreaterEqual(fit['ang_covered'], 35.0)
+        self.assertLess(fit['inner_frac'], 0.01)
+
+        disc = dist <= R
+        fit_disc = acceptance._fit_circle_gn(disc, scale=0.5)
+        self.assertIsNotNone(fit_disc)
+        assert fit_disc is not None
+        self.assertGreater(fit_disc['inner_frac'], 0.08)
+        self.assertGreater(fit_disc['rms_r'] / fit_disc['R'], 0.25)
+
+    def test_wheel_delta_deg_sign_and_symmetry(self):
+        n_r, n_theta = 24, 360
+        thetas = np.arange(n_theta, dtype=np.float64)
+
+        def make_spokes(offset_deg: float, n_spokes: int) -> np.ndarray:
+            strip = np.zeros((n_r, n_theta, 4), dtype=np.float64)
+            for k in range(n_spokes):
+                ang = (offset_deg + k * (360.0 / n_spokes)) % 360.0
+                d = np.abs(((thetas - ang + 180.0) % 360.0) - 180.0)
+                spoke = d <= 3.0
+                strip[:, spoke, :] = 255.0
+            return strip
+
+        # Clockwise +15 deg rotation in SVG (+y down) must return positive +15.0 deg.
+        s0 = make_spokes(0.0, 6)
+        s1 = make_spokes(15.0, 6)
+        c_rms, sym = acceptance._wheel_angular_metrics(s0)
+        self.assertGreater(c_rms, 30.0)
+        self.assertEqual(sym, 6)
+        ddeg, pk, sh = acceptance._wheel_delta_deg(s0, s1, max_search_deg=28.0)
+        self.assertAlmostEqual(ddeg, 15.0, delta=0.6)
+        self.assertGreater(pk, 0.95)
+        self.assertGreater(sh, 0.50)
+
+        # Counterclockwise -12 deg must return negative -12.0 deg.
+        s_ccw = make_spokes(-12.0, 6)
+        ddeg_ccw, _, _ = acceptance._wheel_delta_deg(s0, s_ccw, max_search_deg=28.0)
+        self.assertAlmostEqual(ddeg_ccw, -12.0, delta=0.6)
+
+        # Featureless uniform disc must have ~0 angular contrast.
+        uniform = np.full((n_r, n_theta, 4), 200.0, dtype=np.float64)
+        c_flat, sym_flat = acceptance._wheel_angular_metrics(uniform)
+        self.assertLess(c_flat, 1e-3)
+        self.assertGreaterEqual(sym_flat, 36)
+
+    def test_ground_horizontal_shift_left_right_and_plain_line(self):
+        h, w = 450, 600
+
+        def make_dashed_road(shift_px: int) -> np.ndarray:
+            rgba = np.zeros((h, w, 4), dtype=np.uint8)
+            # Solid asphalt slab
+            rgba[400:440, :, :3] = 80
+            rgba[400:440, :, 3] = 255
+            # Bright white dashes every 40 half-res px
+            for x in range(-80, w + 80, 40):
+                xa = max(0, x + shift_px)
+                xb = min(w, x + shift_px + 14)
+                if xb > xa:
+                    rgba[415:422, xa:xb, :3] = 245
+            return rgba
+
+        g0 = make_dashed_road(0)
+        g_left = make_dashed_road(-9)    # -18 canvas px (leftward)
+        g_right = make_dashed_road(+9)   # +18 canvas px (rightward)
+        dx_l, pk_l, tex_l = acceptance._ground_horizontal_shift(g0, g_left, scale=0.5)
+        dx_r, pk_r, _ = acceptance._ground_horizontal_shift(g0, g_right, scale=0.5)
+        self.assertIsNotNone(dx_l)
+        self.assertIsNotNone(dx_r)
+        self.assertAlmostEqual(dx_l, -18.0, delta=0.5)
+        self.assertAlmostEqual(dx_r, +18.0, delta=0.5)
+        self.assertGreater(pk_l, 0.95)
+        self.assertGreater(pk_r, 0.95)
+        self.assertGreater(tex_l, 20.0)
+
+        # Plain featureless horizontal line has zero horizontal texture energy.
+        plain = np.zeros((h, w, 4), dtype=np.uint8)
+        plain[405:410, :, :3] = 40
+        plain[405:410, :, 3] = 255
+        dx_p, _, tex_p = acceptance._ground_horizontal_shift(plain, plain, scale=0.5)
+        self.assertIsNone(dx_p)
+        self.assertLess(tex_p, 1.0)
+
+    def test_extract_subcycle_resets_and_breakpoint_pairs(self):
+        svg = ET.fromstring(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" width="1200" height="900">'
+            '<g id="a"><animateTransform attributeName="transform" type="translate" '
+            'values="0 0;10 0" dur="2s" repeatCount="indefinite"/></g>'
+            '<g id="b"><animateTransform attributeName="transform" type="translate" '
+            'values="0 0;10 0" begin="-500ms" dur="2s" repeatCount="indefinite"/></g>'
+            '<g id="c"><animateTransform attributeName="transform" type="translate" '
+            'values="0 0;10 0" begin="-0.25" dur="3s" repeatCount="indefinite"/></g>'
+            '</svg>'
         )
-        for j, side in enumerate(SIDES)
-    }
-    wing_vals = {
-        side: ';'.join(f'{_fmt(wing(i, j)[0])} {_fmt(wing(i, j)[1])}' for i in TIMES)
-        for j, side in enumerate(SIDES)
-    }
-    ball_vals = {
-        name: ';'.join(f'{_fmt(ball(i, j)[0])} {_fmt(ball(i, j)[1])}' for i in TIMES)
-        for j, name in enumerate(BALLS)
-    }
-    nodes = {
-        'ground': (
-            f'<g id="ground">{roads}'
-            f'<animateTransform attributeName="transform" type="translate" dur="6s" '
-            f'repeatCount="indefinite" values="{ground_vals}"/></g>'
-        ),
-        'wheel': (
-            f'<g id="wheel"><circle id="rim" cx="600" cy="690" r="120" stroke="#111111" fill="none"/>'
-            f'{spokes}<animateTransform attributeName="transform" type="rotate" dur="6s" '
-            f'repeatCount="indefinite" values="{wheel_vals}"/></g>'
-        ),
-        'pelican': (
-            f'<g id="pelican"><ellipse id="body-shape" cx="600" cy="420" rx="80" ry="60" fill="#ffffff"/>'
-            f'<path id="bill" d="M660 400 L760 420 L660 440 Z" fill="#ee883a"{bill_extra}/></g>'
-        ),
-        'pedal-left': (
-            f'<circle id="pedal-left" cx="0" cy="0" r="10" fill="#111111">'
-            f'<animateTransform attributeName="transform" type="translate" dur="6s" '
-            f'repeatCount="indefinite" values="{pedal_vals["left"]}"/></circle>'
-        ),
-        'pedal-right': (
-            f'<circle id="pedal-right" cx="0" cy="0" r="10" fill="#111111">'
-            f'<animateTransform attributeName="transform" type="translate" dur="6s" '
-            f'repeatCount="indefinite" values="{pedal_vals["right"]}"/></circle>'
-        ),
-        'wing-left': (
-            f'<circle id="wing-left" cx="0" cy="0" r="14" fill="#333333">'
-            f'<animateTransform attributeName="transform" type="translate" dur="6s" '
-            f'repeatCount="indefinite" values="{wing_vals["left"]}"/></circle>'
-        ),
-        'wing-right': (
-            f'<circle id="wing-right" cx="0" cy="0" r="14" fill="#333333">'
-            f'<animateTransform attributeName="transform" type="translate" dur="6s" '
-            f'repeatCount="indefinite" values="{wing_vals["right"]}"/></circle>'
-        ),
-        'ball-red': (
-            f'<circle id="ball-red" cx="0" cy="0" r="18" fill="{COLORS[0]}">'
-            f'<animateTransform attributeName="transform" type="translate" dur="6s" '
-            f'repeatCount="indefinite" values="{ball_vals["ball-red"]}"/></circle>'
-        ),
-        'ball-yellow': (
-            f'<circle id="ball-yellow" cx="0" cy="0" r="18" fill="{COLORS[1]}">'
-            f'<animateTransform attributeName="transform" type="translate" dur="6s" '
-            f'repeatCount="indefinite" values="{ball_vals["ball-yellow"]}"/></circle>'
-        ),
-        'ball-blue': (
-            f'<circle id="ball-blue" cx="0" cy="0" r="18" fill="{COLORS[2]}">'
-            f'<animateTransform attributeName="transform" type="translate" dur="6s" '
-            f'repeatCount="indefinite" values="{ball_vals["ball-blue"]}"/></circle>'
-        ),
-    }
-    seq = order or list(nodes.keys())
-    body = extra_svg + ''.join(nodes[k] for k in seq)
-    return (
-        '<!doctype html><html><body style="margin:0">'
-        '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900">'
-        f'{body}</svg></body></html>'
-    ).encode('utf8')
+        resets = extract_subcycle_resets(svg)
+        self.assertEqual(resets, [1500, 2000, 2750, 3500, 4000, 5500, 5750])
+        pf = PreflightResult(
+            ok=True,
+            error=None,
+            svg_root=svg,
+            canonical_svg_bytes=b'<svg/>',
+            instrumented_svg_bytes=b'<svg/>',
+            role_leaf_map={r: [] for r in ROLE_IDS},
+            breakpoint_times_ms=[0, 1500, 2000, 2750, 3500, 4000, 5500, 5750, 6000],
+            stats={},
+        )
+        r_out, pairs = build_breakpoint_pairs(pf)
+        self.assertEqual(r_out, [1500, 2000, 2750, 3500, 4000, 5500, 5750])
+        self.assertIn((1995, 2005), pairs)
+        self.assertIn((2745, 2755), pairs)
+        self.assertIn((3995, 4005), pairs)
+
+    def test_save_previews_rejects_path_traversal_sample_id(self):
+        frames = [np.zeros((16, 16, 3), dtype=np.uint8) for _ in range(6)]
+        with TemporaryDirectory() as tmp:
+            for bad in ('../escape', 'sub/name', 'sub\\name', '..', '.hidden', ''):
+                with self.assertRaises(ValueError):
+                    render_probe.save_previews_from_frames(frames, tmp, bad)
+            ok_paths = render_probe.save_previews_from_frames(frames, tmp, 'alice_20261227T100000Z')
+            self.assertTrue(ok_paths['webp'].is_file())
+            self.assertTrue(ok_paths['strip'].is_file())
+
+    def test_eval_pedals_missing_frame_preserves_phase_timestamps(self):
+        # 16 iso frames at 375ms intervals, wheel turning 2 full clockwise revs/6s (120 deg/s).
+        ts = list(render_probe.ISO_16_TIMES_MS)
+        h, w = 450, 600
+        cx, cy, R, r_crank = 600.0, 690.0, 110.0, 50.0
+        omega = 2.0 * math.pi / 3.0  # 2 turns / 6s
+        masks_l = np.zeros((len(ts), h, w), dtype=bool)
+        masks_r = np.zeros((len(ts), h, w), dtype=bool)
+        yy, xx = np.mgrid[0:h, 0:w]
+        for i, t_ms in enumerate(ts):
+            if i in (4, 11):  # Drop 2 non-consecutive frames (12.5% missing < 20% limit)
+                continue
+            theta = omega * (t_ms / 1000.0)
+            for masks, off in ((masks_l, math.pi), (masks_r, 0.0)):
+                px = (cx + r_crank * math.cos(theta + off)) * 0.5
+                py = (cy + r_crank * math.sin(theta + off)) * 0.5
+                masks[i] = ((xx + 0.5 - px) ** 2 + (yy + 0.5 - py) ** 2) <= 16.0
+        probe = render_probe.ProbeData(
+            scale=0.5,
+            width=w,
+            height=h,
+            ch1_times_ms=[],
+            ch1_uniform_indices=[],
+            ch1_seam_indices={},
+            breakpoint_pairs_ms=[],
+            reset_times_ms=[],
+            ch1_labels=np.zeros((1, 1, 1), dtype=np.uint8),
+            iso_times_24_ms=ts,
+            iso_times_12_ms=[],
+            iso_masks_24={'pedal-left': masks_l, 'pedal-right': masks_r},
+            iso_masks_12={},
+        )
+        wheel_state = {
+            'R': R,
+            'rim_ts': ts,
+            'rim_cx': [cx] * len(ts),
+            'rim_cy': [cy] * len(ts),
+            'theta_total_rad': 4.0 * math.pi,
+            'omega_ts': ts,
+            'omega_rad_s': [omega] * len(ts),
+        }
+        err, _ = acceptance._eval_pedals(probe, wheel_state)
+        self.assertIsNone(err)
+
+    def test_contract_constants_and_no_v2_wording(self):
+        self.assertEqual(len(GATES), 9)
+        self.assertEqual(
+            GATES,
+            ('structure', 'visibility', 'bird_beak', 'wheel_road', 'pedals', 'pedaling', 'wings', 'juggling', 'loop'),
+        )
+        self.assertEqual(len(PROFILE_KEYS), 8)
+        for fname in ('render_probe.py', 'acceptance.py'):
+            src = (ROOT / fname).read_text(encoding='utf-8')
+            self.assertIsNone(
+                re.search(r'(?<![a-z0-9_])v2(?![a-z0-9_])', src, re.IGNORECASE),
+                f'Found forbidden v2 wording in {fname}',
+            )
 
 
-class AcceptanceTests(unittest.TestCase):
-    def test_cascade(self):
-        # Independent global schedule: first yellow throw is right, not left.
-        self.assertEqual(ball(10, 1), (730, 400))
-        self.assertEqual(ball(4, 1), (835, 400))
-        for turn in range(12):
-            j = turn % 3
-            i = 10 * turn
-            self.assertEqual(ball(i, j), wing(i, turn % 2))
-            self.assertEqual(ball(i + 12, j)[1], 80)
-            for frame in range(i + 24, i + 31):
-                self.assertEqual(ball(frame, j), wing(frame, 1 - turn % 2))
-        for j in range(3):
-            self.assertEqual(ball(0, j), ball(120, j))
+class CLIRuntimeAndErrorTests(unittest.TestCase):
+    """CLI exit codes (0/1/2/3), --preflight-only, --json, and infra error handling."""
 
-    def test_valid_pelican_passes_all_14(self):
-        res = evaluate(check_html(valid_pelican_html()))
-        self.assertEqual(len(res), 14)
-        self.assertTrue(all(v is None for v in res.values()), res)
+    def _sample_valid_bytes(self) -> bytes:
+        p = FIXTURES_DIR / POSITIVE_FIXTURES[0]
+        if p.exists():
+            return p.read_bytes()
+        self.skipTest(f'Fixture {p} not present yet')
 
-    def test_rim_spokes_and_decorative_lines(self):
-        # Hub -> rim, reversed rim -> hub, vertical diameter, diagonal diameter
-        good_spokes = [
-            '<line x1="600" y1="690" x2="600" y2="570" stroke="#111111"/>',
-            '<line x1="600" y1="570" x2="600" y2="690" stroke="#111111"/>',
-            '<line x1="600" y1="570" x2="600" y2="810" stroke="#111111"/>',
-            '<line x1="684.85" y1="774.85" x2="515.15" y2="605.15" stroke="#111111"/>',
-            # Decorative malformed/omitted/transformed lines before a valid spoke must NOT abort checking
-            '<line x2="10"/><line x1="bad" y1="10%" x2="NaN" y2="inf"/>'
-            '<line x1="600" y1="690" x2="600" y2="570" transform="translate(50,0)"/>'
-            '<line x1="600" y1="690" x2="720" y2="690" stroke="#111111"/>',
-        ]
-        for spokes in good_spokes:
-            with self.subTest(spokes=spokes):
-                res = evaluate(check_html(valid_pelican_html(spokes=spokes)))
-                self.assertIsNone(res['rim'], res['rim'])
+    def test_preflight_only_flag_and_no_browser_env(self):
+        raw = self._sample_valid_bytes()
+        with TemporaryDirectory() as tmp:
+            fp = Path(tmp) / 'pelican.html'
+            fp.write_bytes(raw)
 
-        # Off-center chords and transformed spokes must fail
-        bad_spokes = [
-            '<line x1="600" y1="570" x2="720" y2="690" stroke="#111111"/>',
-            '<line x1="610" y1="570" x2="610" y2="810" stroke="#111111"/>',
-            '<line x1="600" y1="570" x2="600" y2="570" stroke="#111111"/>',
-            '<line x1="600" y1="690" x2="600" y2="570" transform="translate(10,0)" stroke="#111111"/>',
-            '<line x2="10"/>',
-        ]
-        for spokes in bad_spokes:
-            with self.subTest(spokes=spokes):
-                res = evaluate(check_html(valid_pelican_html(spokes=spokes)))
-                self.assertIsNotNone(res['rim'])
+            # 1) --preflight-only exits 0 with explicit notice (not full verification)
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / 'acceptance.py'), str(fp), '--preflight-only'],
+                capture_output=True,
+                text=True,
+                encoding='utf-8',
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn('仅预检通过（未做浏览器运动验收）', proc.stdout)
 
-    def test_road_bounds_and_decorative_lines(self):
-        good_roads = [
-            '<line x1="0" y1="810" x2="3500" y2="810" stroke="#111111"/>',
-            '<line x1="-120" y1="810" x2="3800" y2="810" stroke="#111111"/>',
-            # Omitted x1 defaults to 0 in SVG
-            '<line y1="810" x2="3500" y2="810" stroke="#111111"/>',
-            # Decorative malformed/transformed lines before valid road must NOT abort checking
-            '<line x2="50"/><line x1="bad" y1="NaN" x2="10%" y2="810"/>'
-            '<line x1="0" y1="810" x2="3600" y2="810" transform="translate(0,20)"/>'
-            '<line x1="-50" y1="810" x2="3600" y2="810" stroke="#111111"/>',
-        ]
-        for roads in good_roads:
-            with self.subTest(roads=roads):
-                res = evaluate(check_html(valid_pelican_html(roads=roads)))
-                self.assertIsNone(res['road'], res['road'])
+            # 2) Default mode with PPM_NO_BROWSER=1 exits 2 (NEVER fake green!)
+            env = dict(os.environ, PPM_NO_BROWSER='1')
+            proc2 = subprocess.run(
+                [sys.executable, str(ROOT / 'acceptance.py'), str(fp)],
+                capture_output=True,
+                text=True,
+                encoding='utf-8',
+                env=env,
+            )
+            self.assertEqual(proc2.returncode, 2, proc2.stdout + proc2.stderr)
+            self.assertIn('预检通过，运动未验证（未终审）', proc2.stdout)
 
-        bad_roads = [
-            '<line x1="1" y1="810" x2="3600" y2="810" stroke="#111111"/>',
-            '<line x1="0" y1="810" x2="3499" y2="810" stroke="#111111"/>',
-            '<line x1="0" y1="809" x2="3600" y2="809" stroke="#111111"/>',
-            '<line x1="3600" y1="810" x2="0" y2="810" stroke="#111111"/>',
-            '<line x1="0" y1="810" x2="3600" y2="810" transform="translate(0,10)" stroke="#111111"/>',
-        ]
-        for roads in bad_roads:
-            with self.subTest(roads=roads):
-                res = evaluate(check_html(valid_pelican_html(roads=roads)))
-                self.assertIsNotNone(res['road'])
+            # 3) --json with PPM_NO_BROWSER=1 returns structured preflight_only JSON with None profile metrics
+            proc3 = subprocess.run(
+                [sys.executable, str(ROOT / 'acceptance.py'), str(fp), '--json'],
+                capture_output=True,
+                text=True,
+                encoding='utf-8',
+                env=env,
+            )
+            self.assertEqual(proc3.returncode, 2, proc3.stdout + proc3.stderr)
+            data = json.loads(proc3.stdout)
+            self.assertEqual(data['status'], 'preflight_only')
+            self.assertEqual(data['exit_code'], 2)
+            self.assertIsNone(data['checks']['structure'])
+            for g in GATES[1:]:
+                self.assertIsNotNone(data['checks'][g])
+            for k in PROFILE_KEYS:
+                if k != 'eval_ms':
+                    self.assertIsNone(data['profile'][k])
 
-    def test_bird_bill_transform_forbidden(self):
-        res = evaluate(check_html(valid_pelican_html(bill_extra=' transform="translate(5,0)"')))
-        self.assertIsNotNone(res['pelican'])
+    def test_structure_failure_marks_all_9_gates_non_pass(self):
+        bad = b'<!doctype html><html><body style="margin:0"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" width="1200" height="900"><script>alert(1)</script></svg></body></html>'
+        res = evaluate_bytes(bad, browser=False)
+        self.assertIsInstance(res, EvaluationResult)
+        self.assertEqual(res.status, 'fail')
+        self.assertEqual(res['exit_code'], 1)
+        self.assertFalse(res.passed)
+        for g in GATES:
+            self.assertIsNotNone(res.checks[g], f'Gate {g} must not be None when structure fails')
 
-    def test_scene_forbids_stop_opacity(self):
-        grad = '<defs><linearGradient id="g"><stop offset="0" stop-color="#111111" stop-opacity="0.5"/></linearGradient></defs>'
-        res = evaluate(check_html(valid_pelican_html(extra_svg=grad)))
-        self.assertIsNotNone(res['scene'])
+    def test_infra_error_returns_exit_3(self):
+        raw = self._sample_valid_bytes()
+        with patch('acceptance.check_browser_runtime', return_value=(True, None)), \
+             patch.object(BrowserSession, 'probe_document', side_effect=ProbeInfraError('simulated crash')):
+            res = evaluate_bytes(raw, browser=True)
+        self.assertEqual(res.status, 'infra_error')
+        self.assertEqual(res.exit_code, 3)
+        self.assertIsNone(res.checks['structure'])
+        for g in GATES[1:]:
+            self.assertIsNotNone(res.checks[g])
 
-    def test_scene_z_order_balls_after_wings(self):
-        base = ['ground', 'wheel', 'pelican', 'pedal-left', 'pedal-right',
-                'wing-left', 'wing-right', 'ball-red', 'ball-yellow', 'ball-blue']
-        # Swapping wing order is fine as long as all 3 balls come after both wings
-        swapped = ['ground', 'wheel', 'pelican', 'pedal-left', 'pedal-right',
-                   'wing-right', 'wing-left', 'ball-blue', 'ball-red', 'ball-yellow']
-        self.assertIsNone(evaluate(check_html(valid_pelican_html(order=swapped)))['scene'])
-
-        # Any ball placed before any wing must fail scene
-        bad_orders = [
-            ['ground', 'wheel', 'pelican', 'pedal-left', 'pedal-right',
-             'ball-red', 'wing-left', 'wing-right', 'ball-yellow', 'ball-blue'],
-            ['ground', 'wheel', 'pelican', 'pedal-left', 'pedal-right',
-             'wing-left', 'ball-yellow', 'wing-right', 'ball-red', 'ball-blue'],
-            ['ground', 'wheel', 'pelican', 'pedal-left', 'pedal-right',
-             'wing-left', 'ball-blue', 'wing-right', 'ball-red', 'ball-yellow'],
-        ]
-        for seq in bad_orders:
-            with self.subTest(order=seq):
-                res = evaluate(check_html(valid_pelican_html(order=seq)))
-                self.assertIsNotNone(res['scene'])
-
-    def test_cli_clean_errors_and_pass(self):
-        script = str(ROOT / 'acceptance.py')
-        # Missing CLI arg
-        proc = subprocess.run([sys.executable, script], capture_output=True, text=True)
-        self.assertEqual(proc.returncode, 1)
-        self.assertTrue(proc.stderr.strip())
+    def test_cli_missing_file_and_bad_args_no_traceback(self):
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / 'acceptance.py')],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+        )
+        self.assertNotEqual(proc.returncode, 0)
         self.assertNotIn('Traceback', proc.stderr)
 
+        proc2 = subprocess.run(
+            [sys.executable, str(ROOT / 'acceptance.py'), str(ROOT / 'does_not_exist_12345.html')],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+        )
+        self.assertEqual(proc2.returncode, 1)
+        self.assertNotIn('Traceback', proc2.stderr)
+
+
+class LiveChromiumCalibrationTests(unittest.TestCase):
+    """End-to-end live Chromium calibration against all 6 positive + 13 negative v1 fixtures."""
+
+    session: BrowserSession | None = None
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        ok, reason = check_browser_runtime()
+        if not ok:
+            raise unittest.SkipTest(f'Pinned Chromium unavailable: {reason}')
+        if not FIXTURES_DIR.is_dir():
+            raise unittest.SkipTest(f'Fixtures directory not found: {FIXTURES_DIR}')
+        cls.session = BrowserSession()
+        cls.session.__enter__()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if cls.session is not None:
+            cls.session.close()
+            cls.session = None
+
+    def test_all_6_positive_fixtures_pass_9_of_9(self):
+        for fname in POSITIVE_FIXTURES:
+            path = FIXTURES_DIR / fname
+            with self.subTest(fixture=fname):
+                self.assertTrue(path.is_file(), f'Missing positive fixture {path}')
+                res = evaluate(path, session=self.session)
+                self.assertEqual(res.status, 'pass', f'{fname} failed: {res.checks}')
+                self.assertEqual(res.exit_code, 0)
+                self.assertTrue(res.passed)
+                for g in GATES:
+                    self.assertIsNone(res.checks[g], f'{fname} failed gate {g}: {res.checks[g]}')
+                # Continuous telemetry must be populated with real physical measurements.
+                prof = res.profile
+                self.assertIsNotNone(prof['wheel_radius_px'])
+                self.assertGreater(prof['wheel_radius_px'], 40.0)
+                self.assertIsNotNone(prof['wing_sweep_r'])
+                self.assertGreater(prof['wing_sweep_r'], 0.2)
+                self.assertIsNotNone(prof['ball_airborne_ratio'])
+                self.assertGreater(prof['ball_airborne_ratio'], 0.2)
+                self.assertGreaterEqual(prof['max_simultaneous_airborne'], 2)
+                self.assertGreater(prof['mean_simultaneous_airborne'], 0.8)
+                self.assertIsNotNone(prof['velocity_smoothness_r_per_s'])
+                self.assertGreater(prof['eval_ms'], 0)
+
+    def test_all_13_negative_fixtures_fail_exact_gate(self):
+        for fname, expected_gate in NEGATIVE_EXPECTED_GATES.items():
+            path = FIXTURES_DIR / fname
+            with self.subTest(fixture=fname, expected_gate=expected_gate):
+                self.assertTrue(path.is_file(), f'Missing negative fixture {path}')
+                res = evaluate(path, session=self.session)
+                self.assertEqual(res.status, 'fail', f'{fname} unexpectedly passed!')
+                self.assertEqual(res.exit_code, 1)
+                self.assertIsNone(res.checks['structure'], f'{fname} should pass Layer A: {res.checks["structure"]}')
+                self.assertIsNotNone(
+                    res.checks[expected_gate],
+                    f'{fname} did NOT fail expected gate {expected_gate!r}! Full checks: {res.checks}',
+                )
+
+    def test_raster_previews_and_zero_raw_svg_published(self):
+        path = FIXTURES_DIR / POSITIVE_FIXTURES[0]
+        raw = path.read_bytes()
         with TemporaryDirectory() as tmp:
-            # ParseError
-            bad_xml = Path(tmp) / 'bad.html'
-            bad_xml.write_text('<html><body><svg><unclosed></svg></body></html>', encoding='utf8')
-            proc = subprocess.run([sys.executable, script, str(bad_xml)], capture_output=True, text=True)
-            self.assertEqual(proc.returncode, 1)
-            self.assertTrue(proc.stderr.strip())
-            self.assertNotIn('Traceback', proc.stderr)
+            out_dir = Path(tmp) / 'previews'
+            res = evaluate_bytes(raw, preview_dir=out_dir, sample_id='sample_a', session=self.session)
+            self.assertEqual(res.status, 'pass')
+            self.assertEqual(res.previews, {'webp': 'sample_a.webp', 'strip': 'sample_a_strip.png'})
+            webp_p = out_dir / 'sample_a.webp'
+            strip_p = out_dir / 'sample_a_strip.png'
+            self.assertTrue(webp_p.is_file())
+            self.assertTrue(strip_p.is_file())
+            self.assertEqual(list(out_dir.glob('*.svg')), [])
+            with Image.open(webp_p) as im:
+                self.assertTrue(getattr(im, 'is_animated', False))
+                self.assertEqual(getattr(im, 'n_frames', 0), 24)
+            with Image.open(strip_p) as im:
+                self.assertEqual(im.size, (1204, 602))
 
-            # ValueError from check_html
-            bad_html = Path(tmp) / 'script.html'
-            bad_html.write_bytes(HTML.replace(b'</svg>', b'<script/></svg>'))
-            proc = subprocess.run([sys.executable, script, str(bad_html)], capture_output=True, text=True)
-            self.assertEqual(proc.returncode, 1)
-            self.assertTrue(proc.stderr.strip())
-            self.assertNotIn('Traceback', proc.stderr)
+            # Also verify standalone render_previews() using canonical_svg_bytes
+            assert res.preflight.canonical_svg_bytes is not None
+            written = render_previews(
+                res.preflight.canonical_svg_bytes,
+                out_dir,
+                'sample_b',
+                session=self.session,
+            )
+            self.assertTrue(written['webp'].is_file())
+            self.assertTrue(written['strip'].is_file())
 
-            # Valid 14/14 pelican HTML
-            good = Path(tmp) / 'good.html'
-            good.write_bytes(valid_pelican_html())
-            proc = subprocess.run([sys.executable, script, str(good)], capture_output=True, text=True)
-            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            self.assertIn('14/14', proc.stdout)
+    def test_cli_live_pass_and_fail_exit_codes(self):
+        pos = FIXTURES_DIR / POSITIVE_FIXTURES[0]
+        neg = FIXTURES_DIR / 'neg_reversed_ground.html'
+        proc_pos = subprocess.run(
+            [sys.executable, str(ROOT / 'acceptance.py'), str(pos)],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+        )
+        self.assertEqual(proc_pos.returncode, 0, proc_pos.stdout + proc_pos.stderr)
+        self.assertIn('9/9', proc_pos.stdout)
 
-    def test_zero_can_exhibit(self):
-        with TemporaryDirectory() as tmp:
-            d = Path(tmp) / 'alice_20261226T150000Z'
-            d.mkdir()
-            m = batch(1)[0]
-            del m['author'], m['sample']
-            m.update(spec='v1', version='1', duration_ms=None)
-            m['usage']['output'] = None
-            (d / 'metadata.json').write_text(json.dumps(m), encoding='utf8')
-            (d / 'pelican.html').write_bytes(HTML)
-            row, = samples(Path(tmp))
-            self.assertEqual(len(row['checks']), 14)
-            self.assertTrue(all(row['checks'].values()))
-            self.assertFalse(row['qualified'])
-            self.assertEqual(row['setup'], 'clean')
-            self.assertNotIn('旧版作品', row['reasons'])
-            self.assertNotIn('非纯净环境', row['reasons'])
-            self.assertTrue(preview(HTML).startswith('data:image/svg+xml;base64,'))
-            self.assertTrue(preview_svg(HTML).startswith(b'<svg'))
+        proc_neg = subprocess.run(
+            [sys.executable, str(ROOT / 'acceptance.py'), str(neg), '--json'],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+        )
+        self.assertEqual(proc_neg.returncode, 1, proc_neg.stdout + proc_neg.stderr)
+        payload = json.loads(proc_neg.stdout)
+        self.assertEqual(payload['status'], 'fail')
+        self.assertIsNotNone(payload['checks']['wheel_road'])
+        self.assertIsNone(payload['checks']['structure'])
 
-            # v2 spec must be rejected
-            m['spec'] = 'v2'
-            (d / 'metadata.json').write_text(json.dumps(m), encoding='utf8')
-            with self.assertRaises(ValueError):
-                list(samples(Path(tmp)))
 
-    @patch.dict('ppm.CLIENT_PLANS', {'cli': {'example'}})
-    def test_clean_vs_custom_setup_qualification(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            # 4 clean 14/14 samples from 2 authors + 2 custom 14/14 samples from a 3rd author
-            specs = [
-                ('alice_20261226T150001Z', 'clean', 100, 1000, '1'),
-                ('alice_20261226T150002Z', 'clean', 100, 1000, '2'),
-                ('bob_20261226T150003Z', 'clean', 100, 1000, '3'),
-                ('bob_20261226T150004Z', 'clean', 100, 1000, '4'),
-                ('carol_20261226T150005Z', 'custom', 99999, 999999, '5'),
-                ('dave_20261226T150006Z', 'custom', 99999, 999999, '6'),
-            ]
-            for name, setup_val, out_tok, dur, idx in specs:
-                d = root / name
-                d.mkdir()
-                m = batch(1)[0]
-                del m['author'], m['sample']
-                m.update(spec='v1', version='1', setup=setup_val, duration_ms=dur)
-                m['usage']['output'] = out_tok
-                (d / 'metadata.json').write_text(json.dumps(m), encoding='utf8')
-                # Unique HTML per sample via desc comment to pass duplicate check while staying 14/14
-                html = valid_pelican_html(extra_svg=f'<desc>sample-{idx}</desc>')
-                (d / 'pelican.html').write_bytes(html)
-
-            rows = list(samples(root))
-            by_sample = {r['sample']: r for r in rows}
-            self.assertTrue(by_sample['alice_20261226T150001Z']['qualified'])
-            self.assertEqual(by_sample['alice_20261226T150001Z']['reasons'], [])
-            self.assertFalse(by_sample['carol_20261226T150005Z']['qualified'])
-            self.assertEqual(by_sample['carol_20261226T150005Z']['reasons'], ['非纯净环境'])
-
-            plans = {'test': [dict(P, plan_id='example', plan_name='Example Plan')]}
-            with patch('ppm.upstream', return_value=(dict(C, updatedAt='test'), plans, {'test': R})):
-                out = report(rows, None)
-            # custom samples cannot raise n from 4 -> 6 to reach medium, nor shift medians
-            self.assertEqual(out['estimates'], [])
-            self.assertEqual(len(out['ranked']), 1)
-            row = out['ranked'][0]
-            self.assertEqual((row['n'], row['authors'], row['confidence'], row['ppm'], row['pph']),
-                             (4, 2, 'low', 245, 3600.0))
-            self.assertEqual(len(out['works']), 6)
-            self.assertEqual(set(out['gallery']), {'carol_20261226T150005Z', 'dave_20261226T150006Z'})
-
-            # Only custom samples -> never enter ranked or estimates even with >=5 samples & >=2 authors
-            custom_only = [dict(by_sample['carol_20261226T150005Z'], sample=f'c{i}', author=str(i % 2))
-                           for i in range(5)]
-            with patch('ppm.upstream', return_value=(dict(C, updatedAt='test'), plans, {'test': R})):
-                out_custom = report(custom_only, None)
-            self.assertEqual(out_custom['ranked'], [])
-            self.assertEqual(out_custom['estimates'], [])
-            self.assertEqual(len(out_custom['gallery']), 5)
-
-    @patch.dict('ppm.CLIENT_PLANS', {'cli': {'example'}})
-    def test_gallery_cannot_raise_confidence(self):
-        rows = [dict(s, qualified=True) for s in batch(5, 2)]
-        plans = {'test': [dict(P, plan_id='example', plan_name='Example Plan')]}
-        with patch('ppm.upstream', return_value=(dict(C, updatedAt='test'), plans, {'test': R})):
-            ranked = report(rows, None)['ranked']
-            self.assertEqual(len(ranked), 1)
-            self.assertEqual(ranked[0]['plan_name'], 'Example Plan')
-            self.assertEqual(ranked[0]['confidence'], 'medium')
-            rows[0].update(qualified=False)
-            out = report(rows, None)
-            self.assertEqual(out['estimates'], [])
-            self.assertEqual(len(out['ranked']), 1)
-            self.assertEqual(out['ranked'][0]['n'], 4)
-            self.assertEqual(out['ranked'][0]['confidence'], 'low')
-            self.assertEqual(len(out['works']), 5)
-            self.assertEqual(out['gallery'], ['0'])
-
-    def test_unsafe_animation(self):
-        for fragment in [b'<set/>', b'<animateTransform attributeName="href"/>', b'<foreignObject/>',
-                         b'<script/>', b'<g style="display:none"/>']:
-            with self.assertRaises(ValueError):
-                check_html(HTML.replace(b'</svg>', fragment + b'</svg>'))
+if __name__ == '__main__':
+    unittest.main()

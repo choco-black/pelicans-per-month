@@ -12,7 +12,7 @@
 
 ## 纯净沙箱启动命令
 
-复用 `SKILL.md` 第 1 步在仓库外部创建的唯一临时根目录 `$RUN_DIR` / `$RunDir`（其下 `sandbox/` 已仅复制 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`），将同级 `config/` 作为隔离 `COPILOT_HOME`，并在 `config/settings.json` 中排除跨工具全局技能目录 `~/.agents/skills`：
+复用 `SKILL.md` 第 1 步在仓库外部创建的唯一临时根目录 `$RUN_DIR` / `$RunDir`（其下 `sandbox/` 已仅复制 `prompt.txt`、`TASK.md`、`svg_v1.py`、`render_probe.py`、`acceptance.py`、`ppm.py`），将同级 `config/` 作为隔离 `COPILOT_HOME`，并在 `config/settings.json` 中排除跨工具全局技能目录 `~/.agents/skills`：
 
 ```json
 {
@@ -35,13 +35,13 @@
 ### Linux / macOS（bash）
 
 ```bash
-: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制四个题目文件到 \$RUN_DIR/sandbox}"
+: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制六个题目文件到 \$RUN_DIR/sandbox}"
 RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"
 CLEAN_HOME="$RUN_DIR/config"
 RAW_LOG="$RUN_DIR/logs/copilot-raw.jsonl"
 mkdir -p "$CLEAN_HOME" "$RUN_DIR/logs" || exit 1
-for f in prompt.txt TASK.md acceptance.py ppm.py; do
+for f in prompt.txt TASK.md svg_v1.py render_probe.py acceptance.py ppm.py; do
   [ -f "$SANDBOX/$f" ] || { echo "缺少 $SANDBOX/$f" >&2; exit 1; }
 done
 
@@ -79,14 +79,14 @@ PROMPT_TEXT="$(cat "$SANDBOX/prompt.txt")"
 ### Windows（PowerShell）
 
 ```powershell
-if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制四个题目文件到 `$RunDir\sandbox" }
+if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制六个题目文件到 `$RunDir\sandbox" }
 $RunDir    = (Resolve-Path -LiteralPath $RunDir -ErrorAction Stop).Path
 $Sandbox   = Join-Path $RunDir "sandbox"
 $CleanHome = Join-Path $RunDir "config"
 $LogDir    = Join-Path $RunDir "logs"
 $RawLog    = Join-Path $LogDir "copilot-raw.jsonl"
 New-Item -ItemType Directory -Force -Path $CleanHome, $LogDir | Out-Null
-foreach ($f in @("prompt.txt", "TASK.md", "acceptance.py", "ppm.py")) {
+foreach ($f in @("prompt.txt", "TASK.md", "svg_v1.py", "render_probe.py", "acceptance.py", "ppm.py")) {
   $p = Join-Path $Sandbox $f
   if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "缺少 $p" }
 }

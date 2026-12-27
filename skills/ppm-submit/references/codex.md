@@ -12,7 +12,7 @@
 
 ## 纯净沙箱启动命令
 
-复用 `SKILL.md` 第 1 步创建的独立临时目录 `$RUN_DIR`（Windows 为 `$RunDir`，内含 `sandbox/` 与 `logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`），并将 JSONL 事件流写入 `logs/` 目录下。
+复用 `SKILL.md` 第 1 步创建的独立临时目录 `$RUN_DIR`（Windows 为 `$RunDir`，内含 `sandbox/` 与 `logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`svg_v1.py`、`render_probe.py`、`acceptance.py`、`ppm.py`），并将 JSONL 事件流写入 `logs/` 目录下。
 
 **零挪动隔离原理**：在 `codex-cli 0.179.0` 中，`-c project_doc_max_bytes=0` **不会**阻止读取 `$CODEX_HOME/AGENTS.md`，且默认仍会扫描宿主机 `~/.agents/skills` 与内置系统技能。为此，每次运行须将 `CODEX_HOME` 指向一个**位于 `$TMPDIR` / `%TEMP%` 之外**的全新空目录（放进系统临时目录会触发辅助二进制路径警告），仅拷贝认证文件 `auth.json`（不拷贝 `config.toml`、`AGENTS.md`、`AGENTS.override.md`、`skills/`、`rules/` 或记忆库），并关闭技能提示注入与内置技能。
 
@@ -64,12 +64,12 @@ CODEX_HOME="$ISOLATED_CODEX_HOME" codex \
 ### Linux / macOS（bash）
 
 ```bash
-: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制四个题目文件到 \$RUN_DIR/sandbox}"
+: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制六个题目文件到 \$RUN_DIR/sandbox}"
 RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"
 RAW_LOG="$RUN_DIR/logs/codex-raw.jsonl"
 mkdir -p "$RUN_DIR/logs" || exit 1
-for f in prompt.txt TASK.md acceptance.py ppm.py; do
+for f in prompt.txt TASK.md svg_v1.py render_probe.py acceptance.py ppm.py; do
   [ -f "$SANDBOX/$f" ] || { echo "缺少 $SANDBOX/$f" >&2; exit 1; }
 done
 
@@ -140,13 +140,13 @@ done
 > **Windows 沙箱与审计提示**：在 Windows 原生终端的新建未受信任临时目录中，即使同时传入 `-s workspace-write` 与 `-c approval_policy="never"`，Codex 仍会静默降级为 `read-only` 沙箱并拦截写入。因此在 Windows 下直接使用 `--dangerously-bypass-approvals-and-sandbox`；**务必严格保持独立空沙箱 `$Sandbox` 隔离**，并在会话结束后逐条审计 `$RawLog`（`codex-raw.jsonl`）中的 `command_execution` 事件，确认无越界读写或外部模型调用（同时在 PR 的 `Method` 中说明实际参数）。
 
 ```powershell
-if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制四个题目文件到 `$RunDir\sandbox" }
+if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制六个题目文件到 `$RunDir\sandbox" }
 $RunDir  = (Resolve-Path -LiteralPath $RunDir).Path
 $Sandbox = Join-Path $RunDir "sandbox"
 $LogsDir = Join-Path $RunDir "logs"
 $RawLog  = Join-Path $LogsDir "codex-raw.jsonl"
 New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
-foreach ($f in @("prompt.txt", "TASK.md", "acceptance.py", "ppm.py")) {
+foreach ($f in @("prompt.txt", "TASK.md", "svg_v1.py", "render_probe.py", "acceptance.py", "ppm.py")) {
   $p = Join-Path $Sandbox $f
   if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "缺少 $p" }
 }

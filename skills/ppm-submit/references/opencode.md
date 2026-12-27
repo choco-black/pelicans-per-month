@@ -12,7 +12,7 @@
 
 ## 纯净沙箱启动命令
 
-复用 `SKILL.md` 第 1 步创建的独立临时目录 `$RUN_DIR`（Windows 为 `$RunDir`，内含 `sandbox/`、`config/`、`logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`）。
+复用 `SKILL.md` 第 1 步创建的独立临时目录 `$RUN_DIR`（Windows 为 `$RunDir`，内含 `sandbox/`、`config/`、`logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`svg_v1.py`、`render_probe.py`、`acceptance.py`、`ppm.py`）。
 
 OpenCode 会分别读取 `XDG_CONFIG_HOME/opencode`（全局 `opencode.json` / `config.json` / `AGENTS.md`）、`OPENCODE_CONFIG_DIR`、父目录项目配置、Claude Code 兼容路径（`~/.claude/CLAUDE.md` 与 skills）以及外部技能目录（`~/.agents/skills`）。通过以下环境变量与 CLI 参数组合，可在**不修改 `XDG_DATA_HOME`**（完整保留 `auth.json` 凭据）的前提下实现完全纯净隔离：
 
@@ -31,13 +31,13 @@ OpenCode 会分别读取 `XDG_CONFIG_HOME/opencode`（全局 `opencode.json` / `
 ### Linux / macOS（bash）
 
 ```bash
-: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制四个题目文件到 \$RUN_DIR/sandbox}"
+: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制六个题目文件到 \$RUN_DIR/sandbox}"
 RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"
 EMPTY_CFG="$RUN_DIR/config/opencode-empty"
 RAW_LOG="$RUN_DIR/logs/opencode-raw.jsonl"
 mkdir -p "$EMPTY_CFG" "$RUN_DIR/logs" || exit 1
-for f in prompt.txt TASK.md acceptance.py ppm.py; do
+for f in prompt.txt TASK.md svg_v1.py render_probe.py acceptance.py ppm.py; do
   [ -f "$SANDBOX/$f" ] || { echo "缺少 $SANDBOX/$f" >&2; exit 1; }
 done
 
@@ -68,14 +68,14 @@ PROMPT_TEXT="$(cat "$SANDBOX/prompt.txt")"
 ### Windows（PowerShell）
 
 ```powershell
-if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制四个题目文件到 `$RunDir\sandbox" }
+if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制六个题目文件到 `$RunDir\sandbox" }
 $RunDir   = (Resolve-Path -LiteralPath $RunDir).Path
 $Sandbox  = Join-Path $RunDir "sandbox"
 $EmptyCfg = Join-Path (Join-Path $RunDir "config") "opencode-empty"
 $LogsDir  = Join-Path $RunDir "logs"
 $RawLog   = Join-Path $LogsDir "opencode-raw.jsonl"
 New-Item -ItemType Directory -Force -Path $EmptyCfg, $LogsDir | Out-Null
-foreach ($f in @("prompt.txt", "TASK.md", "acceptance.py", "ppm.py")) {
+foreach ($f in @("prompt.txt", "TASK.md", "svg_v1.py", "render_probe.py", "acceptance.py", "ppm.py")) {
   $p = Join-Path $Sandbox $f
   if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "缺少 $p" }
 }

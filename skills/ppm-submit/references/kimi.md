@@ -15,7 +15,7 @@
 ## 纯净/非交互启动命令
 
 复用 `SKILL.md` 第 1 步在仓库外部创建的唯一临时根目录 `$RUN_DIR` / `$RunDir`，在其下使用互不嵌套的目录：
-1. `sandbox/`：已仅复制 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`；
+1. `sandbox/`：已仅复制 `prompt.txt`、`TASK.md`、`svg_v1.py`、`render_probe.py`、`acceptance.py`、`ppm.py`；
 2. `empty-skills/`：空目录（传给 `--skills-dir`，用于彻底替换自动发现的用户、项目与 `~/.agents/skills/` 技能目录，并覆盖 `merge_all_available_skills`）；
 3. `kimi-home/`：独立 `KIMI_CODE_HOME` 目录（或经核查满足纯净条件的默认 `~/.kimi-code`）：
    - **订阅 / OAuth 登录（独立目录）**：先在 `$RUN_DIR/kimi-home` 执行一次 `KIMI_CODE_HOME="$RUN_DIR/kimi-home" kimi login`（不安装任何插件、MCP、hooks、`[secondary_model]` 或 `AGENTS.md`）；
@@ -34,7 +34,7 @@
 ### Linux / macOS（bash）
 
 ```bash
-: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制四个题目文件到 \$RUN_DIR/sandbox}"
+: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制六个题目文件到 \$RUN_DIR/sandbox}"
 RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"
 # 默认使用独立隔离目录；若复用经核查纯净的默认目录，请预先 export KIMI_HOME="$HOME/.kimi-code"
@@ -42,7 +42,7 @@ KIMI_HOME="${KIMI_HOME:-$RUN_DIR/kimi-home}"
 EMPTY_SKILLS="$RUN_DIR/empty-skills"
 STDOUT_LOG="$RUN_DIR/logs/kimi-stdout.jsonl"
 mkdir -p "$KIMI_HOME" "$EMPTY_SKILLS" "$RUN_DIR/logs" || exit 1
-for f in prompt.txt TASK.md acceptance.py ppm.py; do
+for f in prompt.txt TASK.md svg_v1.py render_probe.py acceptance.py ppm.py; do
   [ -f "$SANDBOX/$f" ] || { echo "缺少 $SANDBOX/$f" >&2; exit 1; }
 done
 PROMPT_TEXT="$(cat "$SANDBOX/prompt.txt"; printf x)" || exit 1
@@ -100,7 +100,7 @@ echo "Wire log: $WIRE_LOG"
 ### Windows（PowerShell）
 
 ```powershell
-if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制四个题目文件到 `$RunDir\sandbox" }
+if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制六个题目文件到 `$RunDir\sandbox" }
 $RunDir      = (Resolve-Path -LiteralPath $RunDir -ErrorAction Stop).Path
 $Sandbox     = Join-Path $RunDir "sandbox"
 # 默认使用独立隔离目录；若复用经核查纯净的默认目录，请预先设置 $KimiHome = Join-Path $HOME ".kimi-code"
@@ -109,7 +109,7 @@ $EmptySkills = Join-Path $RunDir "empty-skills"
 $LogDir      = Join-Path $RunDir "logs"
 $StdoutLog   = Join-Path $LogDir "kimi-stdout.jsonl"
 New-Item -ItemType Directory -Force -Path $KimiHome, $EmptySkills, $LogDir | Out-Null
-foreach ($f in @("prompt.txt", "TASK.md", "acceptance.py", "ppm.py")) {
+foreach ($f in @("prompt.txt", "TASK.md", "svg_v1.py", "render_probe.py", "acceptance.py", "ppm.py")) {
   $p = Join-Path $Sandbox $f
   if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "缺少 $p" }
 }

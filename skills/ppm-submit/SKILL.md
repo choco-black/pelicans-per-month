@@ -8,9 +8,10 @@ description: Orchestrate a clean, isolated PPM v1 pelican submission using any l
 > **核心原则**：表层使用什么 Agent 无所谓——你**只当考官、计时员与裁判，绝不自己下场画鹈鹕**，也不替底层 CLI 修改作品或代写答案。
 
 本 Skill 定义了用任意本地 Agent 编排任意底层 CLI 完成一次 **PPM v1** 投稿的标准 6 步协议，确保：
-1. **环境隔离可核查**：满足独立空沙箱 + 官方纯净启动配置时标 `"setup": "clean"`（可参与正式榜聚合）；存在未隔离的个人规则/插件/MCP 或 GUI 手动操作时，如实标 `"setup": "custom"`（仍可在展览馆展出）。
-2. **Token 计量口径一致**：通过内置 [parse_usage.py](scripts/parse_usage.py) 按 [SPEC.md](../../SPEC.md) 精确归一化四栏互斥 Token（`input`、`cache_read`、`cache_write`、`output`）。
-3. **两条公平红线不可逾越**：
+1. **环境隔离可核查**：满足独立空沙箱 + 官方纯净启动配置时标 `"setup": "clean"`（9/9 达标且计量完整可参与正式榜聚合）；存在未隔离的个人规则/插件/MCP 或 GUI 手动操作时，如实标 `"setup": "custom"`（9/9 达标后仍可在默认图鉴展出）。
+2. **浏览器渲染验收提前就绪**：计时开始前确认本机已安装锁定版本的 Playwright Chromium、Pillow 与 NumPy，确保底层 CLI 在沙箱内运行 `python3 acceptance.py pelican.html` 时能执行完整的 9 项浏览器运动终审（而非报退出码 `2` 缺少浏览器）。
+3. **Token 计量口径一致**：通过内置 [parse_usage.py](scripts/parse_usage.py) 按 [SPEC.md](../../SPEC.md) 精确归一化四栏互斥 Token（`input`、`cache_read`、`cache_write`、`output`）。
+4. **两条公平红线不可逾越**：
    - **禁止外部模型代打**：严禁通过 MCP、插件、脚本或子 Agent 调用其他外部 LLM、VLM、视觉评审模型或生图模型代画、代改或代审；全程仅使用本次申报的同一底层模型与客户端自带能力。
    - **禁止针对本题的专用外挂**：严禁预先安装或注入针对本题（独轮车鹈鹕、抛接三球、公开验收器）的专用 Skill、答案模板、预制生成器或作弊提示词；允许底层 CLI 在独立作画会话内现场读题并自行编写临时脚本生成或自测。
 
@@ -20,7 +21,7 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
 
 ## 支持的底层 CLI 配方清单
 
-所有预置配方均位于 `references/` 目录，按「官方纯净隔离（`setup: "clean"`）」与「条件纯净 / 需人工核查」清楚区分；凡未彻底隔离用户全局规则/插件/MCP 的运行，一律如实标 `"setup": "custom"`（作品照常进入展览馆）。
+所有预置配方均位于 `references/` 目录，按「官方纯净隔离（`setup: "clean"`）」与「条件纯净 / 需人工核查」清楚区分；凡未彻底隔离用户全局规则/插件/MCP 的运行，一律如实标 `"setup": "custom"`（9/9 达标后照常进入默认图鉴）。
 
 | 底层 CLI | 建议 `harness` ID | 纯净隔离分级 | 推荐原始日志 | `parse_usage.py` | 配方文件 |
 | --- | --- | --- | --- | --- | --- |
@@ -46,33 +47,39 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
 
 ## 6 步标准协议
 
-### 第 1 步：准备与隔离
+### 第 1 步：准备、Playwright 预检与隔离（全部在计时前完成）
 
 1. **检查基础工具与区分试跑/投稿**：
    - `python3 --version`（需 Python 3.11+）
    - `git --version`
    - **正式提 PR**：检查 `gh auth status`，并用 `gh api user --jq .login` 获取本人 GitHub 登录名（转小写）。
    - **仅本地试跑**：可跳过 `gh auth status`，临时使用合规的小写占位登录名（例如 `localtest`）命名目录以便运行 `python3 ppm.py`；若后续决定正式提交 PR，**必须**将投稿目录重命名为真实小写 GitHub 登录名 `<login>_<UTC>` 并重新执行第 5 步复测。
-2. **拉取仓库到独立目录 A（`repo_dir`）**：
+2. **拉取仓库到独立目录 A（`repo_dir`）并完成浏览器验收环境预检**：
    ```sh
    git clone --branch submissions https://github.com/klarkxy/pelicans-per-month.git <repo_dir>
    ```
-   先阅读 `<repo_dir>/SPEC.md` 与 `<repo_dir>/CONTRIBUTING.md`。
+   先阅读 `<repo_dir>/SPEC.md` 与 `<repo_dir>/CONTRIBUTING.md`，并在**开始作画计时之前**确保本机已完成锁定依赖安装与 Playwright Chromium 可用性预检（此步骤不计入 `duration_ms`）：
+   ```sh
+   pip install -r <repo_dir>/requirements.txt
+   python3 -m playwright install chromium
+   python3 -c "import playwright, PIL, numpy; from playwright.sync_api import sync_playwright; p = sync_playwright().start(); b = p.chromium.launch(); b.close(); p.stop(); print('Chromium OK')"
+   ```
+   - 若该预检失败，**切勿启动计时或开跑**！因为缺少匹配 Chromium 时 `acceptance.py` 会返回退出码 `2`（仅预检、未做浏览器运动终审），会导致模型无法得到真实运动反馈且 CI 拒绝合入。
 3. **为本次运行创建唯一临时根目录 `$RUN_DIR`（供全部配方直接复用）**：
-   - 在任何 Git 仓库和用户规则目录（如含 `AGENTS.md`/`CLAUDE.md`/`.cursor/` 的上层目录）之外，每次运行创建**独立且唯一**的临时根目录并划分三个互不嵌套的子目录：`sandbox/`（仅含 4 个题目文件）、`config/`（临时隔离配置）、`logs/`（原始日志）。
+   - 在任何 Git 仓库和用户规则目录（如含 `AGENTS.md`/`CLAUDE.md`/`.cursor/` 的上层目录）之外，每次运行创建**独立且唯一**的临时根目录并划分三个互不嵌套的子目录：`sandbox/`（仅含 6 个题目与验收模块文件）、`config/`（临时隔离配置）、`logs/`（原始日志）。
    - **Linux / macOS（bash）**：
      ```bash
      RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-run-XXXXXX")" || exit 1
      RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
      mkdir -p "$RUN_DIR/sandbox" "$RUN_DIR/config" "$RUN_DIR/logs" || exit 1
-     cp "$REPO_DIR/prompt.txt" "$REPO_DIR/TASK.md" "$REPO_DIR/acceptance.py" "$REPO_DIR/ppm.py" "$RUN_DIR/sandbox/" || exit 1
+     cp "$REPO_DIR/prompt.txt" "$REPO_DIR/TASK.md" "$REPO_DIR/svg_v1.py" "$REPO_DIR/render_probe.py" "$REPO_DIR/acceptance.py" "$REPO_DIR/ppm.py" "$RUN_DIR/sandbox/" || exit 1
      ```
    - **Windows（PowerShell）**：
      ```powershell
      $RunDir = Join-Path $env:TEMP ("ppm-run-" + [guid]::NewGuid().ToString("N"))
      New-Item -ItemType Directory -Force -Path (Join-Path $RunDir "sandbox"), (Join-Path $RunDir "config"), (Join-Path $RunDir "logs") | Out-Null
      $RunDir = (Resolve-Path -LiteralPath $RunDir).Path
-     foreach ($f in @("prompt.txt", "TASK.md", "acceptance.py", "ppm.py")) {
+     foreach ($f in @("prompt.txt", "TASK.md", "svg_v1.py", "render_probe.py", "acceptance.py", "ppm.py")) {
        Copy-Item -LiteralPath (Join-Path $RepoDir $f) -Destination (Join-Path $RunDir "sandbox") -Force
      }
      ```
@@ -88,7 +95,7 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
 1. 根据用户指定的底层 CLI，在上方清单中找到对应配方并完整阅读 `references/<cli>.md`。
 2. 确认该 CLI 的隔离等级：
    - **支持官方纯净模式（`clean`）**：严格按配方参数启动，关闭用户全局规则、自定义 Skill、钩子、第三方 MCP、非内置插件与外挂子 Agent，同时保留现有订阅/OAuth/API 登录态。
-   - **受限 / 需确认 / 仅 `custom`**：若配方注明该 CLI 无法通过参数或隔离配置彻底关闭全局规则/插件/MCP，或用户主动要求在日常自定义环境/GUI 下运行，须提前告知用户本次将标记 `"setup": "custom"`（进馆展示，不参与正式榜排名）。
+   - **受限 / 需确认 / 仅 `custom`**：若配方注明该 CLI 无法通过参数或隔离配置彻底关闭全局规则/插件/MCP，或用户主动要求在日常自定义环境/GUI 下运行，须提前告知用户本次将标记 `"setup": "custom"`（9/9 达标后进默认图鉴，不参与正式榜排名）。
 3. **未预置的新 CLI**：
    - 必须先运行 `<cli> --help` 及相关子命令 `--help` 核实真实的非交互启动参数、配置隔离参数与 JSON/导出输出参数，**绝不瞎猜或编造参数**。
    - 若无法实锤已彻底隔离用户全局配置，一律如实标记 `"setup": "custom"`。
@@ -108,7 +115,7 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
    - **原始日志存 `logs/` 目录**：将完整 stdout（JSON/JSONL）或 CLI 导出文件重定向/写入到 **`sandbox/` 之外**的 `<log_dir>/raw.log`，既保留完整用量依据，又不污染沙箱。
 3. **立即停表计算 `duration_ms`**：
    - 当底层 CLI 会话结束（交付最终 `pelican.html` 并完成最后一轮自测）后，立即读取单调时钟，换算为正整数毫秒 `duration_ms`。
-   - 计入全程读题、排队、推理、工具往返、视觉自查与返工；**严禁**把前期安装/克隆或后续解析、复测、打包和提 PR 的耗时计入 `duration_ms`。
+   - 计入全程读题、排队、推理、工具往返、视觉自查与返工；**严禁**把前期安装/克隆/Playwright 预检或后续解析、复测、打包和提 PR 的耗时计入 `duration_ms`。
 
 ### 第 4 步：核查公平红线、自动解析 Usage 与编写 `metadata.json`
 
@@ -133,10 +140,10 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
          "notes": ["..."]
        }
        ```
-   - **不在 `parse_usage.py --list` 中的 CLI（如 `cursor-cli`、`aider` 或未预置的新 CLI）**：跳过 `parse_usage.py`，直接按对应 `references/<cli>.md` 与 [SPEC.md](../../SPEC.md) 手工核算原始日志；凡无法核实的精确整数项或无法拆分的缓存项，一律填 `null`（作品仍可进入展览馆，切勿猜填 `0` 或把舍入文本当整数）。
+   - **不在 `parse_usage.py --list` 中的 CLI（如 `cursor-cli`、`aider` 或未预置的新 CLI）**：跳过 `parse_usage.py`，直接按对应 `references/<cli>.md` 与 [SPEC.md](../../SPEC.md) 手工核算原始日志；凡无法核实的精确整数项或无法拆分的缓存项，一律填 `null`（9/9 达标作品仍可进入默认图鉴，切勿猜填 `0` 或把舍入文本当整数）。
 3. **核对四栏与 `notes`**：
    - `input`、`cache_read`、`cache_write`（仅独立计费 5 分钟缓存写）、`output`（含推理/思考 Token）四栏严格互斥。
-   - **绝不把未知或缺失字段填成 `0`**；除明确证实无 1h 写（例如显式 `ephemeral_1h_input_tokens == 0` 细分，或无头 `goose run` 固定 5m TTL）外，凡日志中未证明为纯 5 分钟 TTL 的正缓存写，`parse_usage.py` 均按 `SPEC.md` 保守原则将 `cache_write` 默认置为 `null` 并在 `notes` 中保留原始写量，避免 1h 缓存写混入 5m 统计（该作品照常进入展览馆）。
+   - **绝不把未知或缺失字段填成 `0`**；除明确证实无 1h 写（例如显式 `ephemeral_1h_input_tokens == 0` 细分，或无头 `goose run` 固定 5m TTL）外，凡日志中未证明为纯 5 分钟 TTL 的正缓存写，`parse_usage.py` 均按 `SPEC.md` 保守原则将 `cache_write` 默认置为 `null` 并在 `notes` 中保留原始写量，避免 1h 缓存写混入 5m 统计（9/9 达标作品照常进入默认图鉴）。
 4. **编写 `metadata.json`**：
    ```json
    {
@@ -163,10 +170,14 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
 2. 切换到 `<repo_dir>`，使用**仓库原版**脚本复测（防止沙箱内脚本被改动）：
    ```sh
    python3 acceptance.py submissions/<login>_<UTC>/pelican.html
-   python3 ppm.py
+   python3 ppm.py --require-browser
    ```
-   - `acceptance.py` 退出码为 `0` 表示 14 项全过；**仅当输出了完整的 14 项检查结果时**，退出码 `1` 才表示部分运动/几何项未通过（0～13/14，作品仍可进展览馆展出）；若 `acceptance.py` 因文件缺失、XML 语法错误或安全白名单违规而以退出码 `1` 报错，属于格式/安全不合格（`ppm.py` 也会拒收），必须停止或修复。
-   - `python3 ppm.py` **必须退出码 0 通过**！若报 XML 安全白名单、体积、结构、`metadata.json` 格式或重复 HTML 错误，立即停止，严禁绕过检查。
+   - `acceptance.py` 退出码说明：
+     - **`0`**：Layer A + Layer B 全部 **9 项硬门禁通过**（可进入默认图鉴；满足纯净 + 计量完整 + 上游有换算依据时进入正式榜）。
+     - **`1`**：存在未通过项。若 `structure` 通过（文件安全与格式合规）而仅部分运动门禁未通过（`0～8/9`），作品仍可合入「实验记录（未达标归档）」，但不会进入默认图鉴和任何榜单；若 `structure` 失败（文件缺失、XML 语法错误或安全白名单违规），属于格式/安全不合格（`ppm.py` 也会拒收），必须停止或修复。
+     - **`2`**：仅 Layer A 预检通过，但本机缺少匹配的 Playwright / Chromium 浏览器（打印「预检通过，运动未验证（未终审）」）——**绝对不是通过！** 请修复本机浏览器环境后重新复测。
+     - **`3`**：渲染超时或基础设施异常，需排查环境后重试。
+   - `python3 ppm.py --require-browser` **必须退出码 0 通过**！若报安全白名单、体积、结构、`metadata.json` 格式、重复 HTML 或浏览器未就绪错误，立即停止，严禁绕过检查。
 3. 若用户要求「仅本地试跑，不推送」，到此步即可停止并输出完整报告（后续如需转正提 PR，请将临时占位目录重命名为真实 GitHub 登录名并重新运行本步检查）。
 
 ### 第 6 步：打包与提 PR
@@ -199,7 +210,7 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
      ```sh
      gh pr create --repo klarkxy/pelicans-per-month --base submissions --head <login>:pelican/<login>-<UTC> --title "<生成的标题>" --body-file <仓库外正文文件>
      ```
-   - 执行 `gh pr view` 确认目标分支与链接。非草稿投稿经 Submission CI 校验通过后会自动合入，**请勿手动合并**。
+   - 执行 `gh pr view` 确认目标分支与链接。非草稿投稿经 Submission CI 完成完整 Chromium 验收后会自动合入，**请勿手动合并**。
 5. **向用户汇报结果**：
-   - 给出作品目录路径、PR 链接、`setup`（`clean` / `custom`）、验收通过数与未通过项、总耗时 `duration_ms` 及四项 `usage` 用量。
-   - **不得声称「通过即上榜」**：正式上榜还需满足纯净环境（`setup: "clean"`）、计量完整、上游存在可用订阅与价格换算依据，并经每日发布重算（单份达标样本起按 `low` 档展示；本地样本门槛 ≥5 份且 ≥2 位作者对应 `medium`，≥10 份且 ≥3 位作者对应 `high`，最终置信度同时受离散度与上游置信度约束）。
+   - 给出作品目录路径、PR 链接、`setup`（`clean` / `custom`）、9 项硬门禁通过数与未通过项（明确说明 9/9 通过进入默认图鉴，未全过仅入实验归档）、总耗时 `duration_ms` 及四项 `usage` 用量。
+   - **不得声称「通过即上榜」**：正式上榜还需满足 9/9 通过、纯净环境（`setup: "clean"`）、计量完整、上游存在可用订阅与价格换算依据，并经每日发布重算（单份达标样本起按 `low` 档展示；本地样本门槛 ≥5 份且 ≥2 位作者对应 `medium`，≥10 份且 ≥3 位作者对应 `high`，最终置信度同时受离散度与上游置信度约束）。

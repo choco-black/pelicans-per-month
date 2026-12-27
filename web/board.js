@@ -47,7 +47,7 @@ export function board(
 ) {
   const root = $('board')
   if (!data.length) {
-    root.textContent = '还没有可换算的组合，先去展览馆看看吧。'
+    root.textContent = '还没有可换算的组合，先去默认图鉴看看吧。'
     return
   }
   const efforts = unique(['high', ...data.map((r) => r.group[2])])

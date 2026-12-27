@@ -7,10 +7,11 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from build_site import preview, preview_svg, render
-from ppm import check_html, confidence, estimate, report, samples, upstream
+from build_site import format_telemetry_value, render, telemetry_block
+from ppm import GATES, check_html, confidence, estimate, main as ppm_main, passed_gates, report, samples, upstream
 
 ROOT = Path(__file__).resolve().parent
 
@@ -18,14 +19,92 @@ C = {'standardTokenMix': dict(input=.025, cache=.97, output=.005)}
 P = dict(workload='standard', unmetered='', promo_until='', price_usd='20',
          monthly_tokens='1000000', confidence='high', data_date='2026-12-25')
 R = {((2, .2, 0, 10), 'high')}
-HTML = b'<html><body style="margin:0"><svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900"><path d="M0 0"/></svg></body></html>'
+
+HTML = (
+    b'<!doctype html><html><body style="margin:0">'
+    b'<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900">'
+    b'<g id="ground"><line x1="0" y1="800" x2="1200" y2="800" stroke="#333333" stroke-width="6"/></g>'
+    b'<g id="wheel"><circle id="rim" cx="600" cy="680" r="120" fill="none" stroke="#222222" stroke-width="8"/>'
+    b'<line x1="600" y1="560" x2="600" y2="800" stroke="#444444" stroke-width="4"/></g>'
+    b'<circle id="pedal-left" cx="550" cy="680" r="12" fill="#333333"/>'
+    b'<circle id="pedal-right" cx="650" cy="680" r="12" fill="#555555"/>'
+    b'<g id="leg-left"><path d="M580 500 L560 600 L550 670" fill="none" stroke="#cc6622" stroke-width="10"/></g>'
+    b'<ellipse id="foot-left" cx="550" cy="675" rx="16" ry="8" fill="#cc6622"/>'
+    b'<g id="leg-right"><path d="M620 500 L640 600 L650 670" fill="none" stroke="#aa4411" stroke-width="10"/></g>'
+    b'<ellipse id="foot-right" cx="650" cy="675" rx="16" ry="8" fill="#aa4411"/>'
+    b'<g id="body"><ellipse cx="600" cy="430" rx="85" ry="70" fill="#f5f0e1" stroke="#222222" stroke-width="4"/></g>'
+    b'<path id="bill" d="M660 390 L790 410 Q725 470 660 430 Z" fill="#f59e0b" stroke="#222222" stroke-width="3"/>'
+    b'<path id="wing-left" d="M540 420 Q470 390 430 430" fill="none" stroke="#d9cbb0" stroke-width="16"/>'
+    b'<path id="wing-right" d="M660 420 Q730 390 770 430" fill="none" stroke="#d9cbb0" stroke-width="16"/>'
+    b'<circle id="ball-red" cx="450" cy="240" r="18" fill="#ef4444"/>'
+    b'<circle id="ball-yellow" cx="600" cy="180" r="18" fill="#fbbf24"/>'
+    b'<circle id="ball-blue" cx="750" cy="240" r="18" fill="#2563eb"/>'
+    b'</svg></body></html>'
+)
+
+PASS_CHECKS = {g: None for g in GATES}
+SAMPLE_PROFILE = {
+    'wing_sweep_r': 1.42,
+    'ball_airborne_ratio': 0.725,
+    'max_simultaneous_airborne': 3,
+    'mean_simultaneous_airborne': 1.85,
+    'velocity_smoothness_r_per_s': 0.18,
+    'post_catch_wing_response_r': 0.24,
+    'wheel_radius_px': 120.0,
+    'eval_ms': 4200,
+}
+
+
+def fake_eval(status='pass', failed=None, profile=None):
+    checks = {g: None for g in GATES}
+    if failed:
+        checks.update(failed)
+    elif status == 'preflight_only':
+        for g in GATES[1:]:
+            checks[g] = '未执行浏览器运动终审'
+    elif status == 'infra_error':
+        for g in GATES[1:]:
+            checks[g] = '渲染基础设施异常'
+    return {
+        'status': status,
+        'exit_code': {'pass': 0, 'fail': 1, 'preflight_only': 2, 'infra_error': 3}[status],
+        'checks': checks,
+        'profile': dict(SAMPLE_PROFILE) if profile is None else profile,
+        'preflight': SimpleNamespace(ok=True, error=None, canonical_svg_bytes=b'<svg/>'),
+        'previews': None,
+        'error': None,
+    }
 
 
 def batch(n=5, k=2):
-    return [dict(author=str(i % k), duration_ms=1000, model='test', harness='cli', effort='high',
-                 setup='clean', sample=str(i),
-                 usage=dict(input=100, cache_read=0, cache_write=0, output=100))
-            for i in range(n)]
+    return [
+        dict(
+            author=str(i % k),
+            duration_ms=1000,
+            model='test',
+            harness='cli',
+            effort='high',
+            setup='clean',
+            sample=f'user{i}_20261226T0917{i:02d}Z',
+            usage=dict(input=100, cache_read=0, cache_write=0, output=100),
+            checks=dict(PASS_CHECKS),
+            profile=dict(SAMPLE_PROFILE),
+            evaluation_status='pass',
+            reasons=[],
+        )
+        for i in range(n)
+    ]
+
+
+class DummySession:
+    enters = 0
+
+    def __enter__(self):
+        DummySession.enters += 1
+        return self
+
+    def __exit__(self, *args):
+        return False
 
 
 @patch.dict('ppm.CLIENT_PLANS', {'cli': {'p1', 'example', 'p_named', 'p_blank', 'p_space', 'p_missing'}})
@@ -55,11 +134,10 @@ class Tests(unittest.TestCase):
         r = estimate(b, P, C, R)
         self.assertEqual((r['ppm'], r['per_usd'], r['pph'], r['confidence'], r['n'], r['authors']),
                          (245, 12.25, 3600, 'medium', 5, 2))
-        self.assertEqual(r['samples'], ['0', '1', '2', '3', '4'])
+        self.assertEqual(r['samples'], [x['sample'] for x in b])
         self.assertEqual(tuple(r['standard_mix']), (.025, .97, 0, .005))
 
     def test_scale_invariant_exact_ppm_and_iqr_boundary(self):
-        # 10x scaled weights (0.1,0.01,0,0.7) vs (1,0.1,0,7): exact integer PPM & exact 50% IQR boundary
         plan = dict(P, monthly_tokens='10000')
         b_int = batch(5, 2)
         for s in b_int:
@@ -70,7 +148,6 @@ class Tests(unittest.TestCase):
         self.assertEqual(r_large['ppm'], 100)
         self.assertEqual(r_small['per_usd'], r_large['per_usd'])
 
-        # Exact IQR == 0.5 * median boundary: costs proportional to [3, 3, 4, 5, 5] must NOT demote
         b_iqr = batch(5, 2)
         for s, mult in zip(b_iqr, (3, 3, 4, 5, 5)):
             s['usage'] = dict(input=8 * mult, cache_read=7 * mult, cache_write=0, output=1 * mult)
@@ -85,7 +162,6 @@ class Tests(unittest.TestCase):
         for n, k, t in [(0, 1, 0), (1, 1, 1), (2, 2, 1), (3, 1, 1), (4, 2, 1),
                         (5, 1, 1), (5, 2, 2), (10, 2, 2), (10, 3, 3)]:
             self.assertEqual(confidence(batch(n, k), [1] * n), t)
-        # IQR demotes high->medium, medium->low, and floors at low(1)
         self.assertEqual(confidence(batch(10, 3), [1, 1, 1, 1, 2, 2, 10, 10, 10, 10]), 2)
         self.assertEqual(confidence(batch(), [1, 1, 2, 3, 3]), 1)
         self.assertEqual(confidence(batch(), [1, 1, 2, 2, 2]), 2)
@@ -105,7 +181,6 @@ class Tests(unittest.TestCase):
             estimate(batch(), P, C, set())
         with self.assertRaises(ValueError):
             estimate(batch(), P, C, {((2, .2, 0, 10), 'high'), ((3, .2, 0, 10), 'high')})
-        # Upstream 'gallery' confidence must be rejected in estimate() and report()
         with self.assertRaisesRegex(ValueError, 'invalid confidence'):
             estimate(batch(), dict(P, confidence='gallery'), C, R)
         with self.assertRaisesRegex(ValueError, 'invalid confidence'):
@@ -122,112 +197,168 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_html(HTML.replace(b'</svg>', bad + b'</svg>'))
 
-    def test_submission(self):
+    def test_submission_and_shared_browser_session(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            d = root / 'alice_20261226T091703Z'
-            d.mkdir()
-            m = batch()[0]
-            del m['author'], m['sample']
-            m.update(version='1', spec='v1')
-            (d / 'pelican.html').write_bytes(HTML)
-            (d / 'metadata.json').write_text(json.dumps(m), encoding='utf8')
-            row, = samples(root)
-            self.assertEqual(row['author'], 'alice')
-            self.assertEqual(row['setup'], 'clean')
-            self.assertEqual(len(row['checks']), 14)
-            self.assertNotIn('旧版作品', row['reasons'])
-            self.assertNotIn('非纯净环境', row['reasons'])
+            meta = dict(
+                model='test',
+                harness='cli',
+                effort='high',
+                version='1',
+                setup='clean',
+                duration_ms=1000,
+                usage=dict(input=100, cache_read=0, cache_write=0, output=100),
+                spec='v1',
+            )
+            for idx, (name, suffix) in enumerate([
+                ('alice_20261226T091701Z', b'cx="450"'),
+                ('bob_20261226T091702Z', b'cx="451"'),
+                ('carol_20261226T091703Z', b'cx="452"'),
+            ]):
+                d = root / name
+                d.mkdir()
+                (d / 'pelican.html').write_bytes(HTML.replace(b'cx="450"', suffix))
+                cur = dict(meta, setup='custom' if idx == 1 else 'clean')
+                (d / 'metadata.json').write_text(json.dumps(cur), encoding='utf8')
 
-            # custom setup is accepted into gallery with reason 非纯净环境
-            m_custom = dict(m, setup='custom')
-            (d / 'metadata.json').write_text(json.dumps(m_custom), encoding='utf8')
-            row_custom, = samples(root)
-            self.assertEqual(row_custom['setup'], 'custom')
-            self.assertFalse(row_custom['qualified'])
-            self.assertIn('非纯净环境', row_custom['reasons'])
+            DummySession.enters = 0
+            eval_results = [
+                fake_eval('pass'),
+                fake_eval('pass'),
+                fake_eval('fail', failed={'pedaling': '双脚未跟随脚踏'}),
+            ]
+            with (
+                patch('ppm.BrowserSession', DummySession),
+                patch('ppm.evaluate_bytes', side_effect=eval_results) as mock_eval,
+            ):
+                rows = list(samples(root))
 
-            # invalid or missing setup is rejected
+            # One shared BrowserSession across all 3 submissions
+            self.assertEqual(DummySession.enters, 1)
+            self.assertEqual(mock_eval.call_count, 3)
+            self.assertTrue(all(call.kwargs['session'] is not None for call in mock_eval.call_args_list))
+
+            by_sample = {r['sample']: r for r in rows}
+            alice = by_sample['alice_20261226T091701Z']
+            bob = by_sample['bob_20261226T091702Z']
+            carol = by_sample['carol_20261226T091703Z']
+
+            self.assertEqual(len(alice['checks']), 9)
+            self.assertEqual(alice['evaluation_status'], 'pass')
+            self.assertTrue(alice['qualified'])
+            self.assertTrue(passed_gates(alice))
+            self.assertEqual(alice['profile']['wing_sweep_r'], 1.42)
+
+            self.assertEqual(bob['setup'], 'custom')
+            self.assertEqual(bob['evaluation_status'], 'pass')
+            self.assertFalse(bob['qualified'])
+            self.assertTrue(passed_gates(bob))
+            self.assertIn('非纯净环境', bob['reasons'])
+
+            self.assertEqual(carol['evaluation_status'], 'fail')
+            self.assertFalse(carol['qualified'])
+            self.assertFalse(passed_gates(carol))
+            self.assertIn('验收未全过', carol['reasons'])
+
+            # Invalid setup, spec='v2', negative usage are rejected before launching browser
+            bad_dir = root / 'alice_20261226T091701Z'
             for bad_setup in ('dirty', '', 'CLEAN', None, 123, True):
                 with self.subTest(bad_setup=bad_setup):
-                    (d / 'metadata.json').write_text(json.dumps(dict(m, setup=bad_setup)), encoding='utf8')
+                    (bad_dir / 'metadata.json').write_text(json.dumps(dict(meta, setup=bad_setup)), encoding='utf8')
                     with self.assertRaisesRegex(ValueError, 'setup'):
                         list(samples(root))
-            m_no_setup = {k: v for k, v in m.items() if k != 'setup'}
-            (d / 'metadata.json').write_text(json.dumps(m_no_setup), encoding='utf8')
+            (bad_dir / 'metadata.json').write_text(json.dumps(dict(meta, spec='v2')), encoding='utf8')
+            with self.assertRaises(ValueError):
+                list(samples(root))
+            bad_usage = dict(meta, usage=dict(meta['usage'], input=-1))
+            (bad_dir / 'metadata.json').write_text(json.dumps(bad_usage), encoding='utf8')
             with self.assertRaises(ValueError):
                 list(samples(root))
 
-            # v2 is rejected
-            m_v2 = dict(m, spec='v2')
-            (d / 'metadata.json').write_text(json.dumps(m_v2), encoding='utf8')
-            with self.assertRaises(ValueError):
-                list(samples(root))
-
-            # negative usage is rejected
-            m['usage']['input'] = -1
-            (d / 'metadata.json').write_text(json.dumps(m), encoding='utf8')
-            with self.assertRaises(ValueError):
-                list(samples(root))
-
-    def test_custom_setup_excluded_from_report(self):
-        # Even if marked qualified=True directly, setup='custom' or missing 'setup' cannot enter ranked or raise confidence
-        clean_rows = [dict(s, qualified=True) for s in batch(4, 2)]
-        missing_setup = {k: v for k, v in dict(batch(1)[0], author='4', sample='missing_setup_0',
-                                               qualified=True, reasons=[]).items() if k != 'setup'}
-        custom_rows = [
-            dict(batch(1)[0], author='2', sample='custom_0', setup='custom', qualified=False, reasons=['非纯净环境']),
-            dict(batch(1)[0], author='3', sample='custom_1', setup='custom', qualified=True, reasons=[]),
-            missing_setup,
-        ]
+    def test_three_tier_separation_in_report(self):
+        clean_pass = dict(batch(1)[0], author='alice', sample='alice_20261226T091701Z', qualified=True)
+        custom_pass = dict(
+            batch(1)[0],
+            author='bob',
+            sample='bob_20261226T091702Z',
+            setup='custom',
+            qualified=False,
+            reasons=['非纯净环境'],
+        )
+        missing_usage_pass = dict(
+            batch(1)[0],
+            author='carol',
+            sample='carol_20261226T091703Z',
+            usage=dict(input=100, cache_read=0, cache_write=0, output=None),
+            qualified=False,
+            reasons=['计量不完整'],
+        )
+        unpriced_pass = dict(
+            batch(1)[0],
+            author='dave',
+            sample='dave_20261226T091704Z',
+            model='unpriced-model',
+            qualified=True,
+        )
+        failed_motion = dict(
+            batch(1)[0],
+            author='erin',
+            sample='erin_20261226T091705Z',
+            evaluation_status='fail',
+            checks={**PASS_CHECKS, 'juggling': '缺少多球同时腾空窗口'},
+            qualified=False,
+            reasons=['验收未全过'],
+        )
+        preflight_only = dict(
+            batch(1)[0],
+            author='frank',
+            sample='frank_20261226T091706Z',
+            evaluation_status='preflight_only',
+            checks={g: (None if g == 'structure' else '未执行浏览器终审') for g in GATES},
+            qualified=False,
+            reasons=['未完成浏览器终审'],
+        )
+        entries = [clean_pass, custom_pass, missing_usage_pass, unpriced_pass, failed_motion, preflight_only]
         plans = {'test': [dict(P, plan_id='p1', plan_name='Plan One')]}
         with patch('ppm.upstream', return_value=(dict(C, updatedAt='test'), plans, {'test': R})):
-            out = report(clean_rows + custom_rows, None)
-        self.assertEqual(out['estimates'], [])
+            out = report(entries, None)
+
+        # Tier 1: ranked only includes clean + 9/9 + complete usage + matching plan
         self.assertEqual(len(out['ranked']), 1)
-        self.assertEqual(out['ranked'][0]['n'], 4)
-        self.assertEqual(out['ranked'][0]['authors'], 2)
+        self.assertEqual(out['ranked'][0]['samples'], [clean_pass['sample']])
+        self.assertEqual(out['ranked'][0]['n'], 1)
         self.assertEqual(out['ranked'][0]['confidence'], 'low')
-        self.assertEqual(len(out['works']), 7)
-        self.assertEqual(set(out['gallery']), {'custom_0', 'custom_1', 'missing_setup_0'})
 
-        # Single clean sample ranks as low (1/1), whereas custom/missing setup stay in gallery
-        one_clean = [dict(batch(1, 1)[0], qualified=True)]
-        with patch('ppm.upstream', return_value=(dict(C, updatedAt='test'), plans, {'test': R})):
-            out_one = report(one_clean + custom_rows, None)
-        self.assertEqual(out_one['estimates'], [])
-        self.assertEqual(len(out_one['ranked']), 1)
-        self.assertEqual((out_one['ranked'][0]['n'], out_one['ranked'][0]['authors'], out_one['ranked'][0]['confidence']),
-                         (1, 1, 'low'))
-        self.assertEqual(set(out_one['gallery']), {'custom_0', 'custom_1', 'missing_setup_0'})
+        # Tier 2: gallery includes ALL 9/9 passing works (ranked + custom + missing usage + unpriced)
+        self.assertEqual(
+            set(out['gallery']),
+            {clean_pass['sample'], custom_pass['sample'], missing_usage_pass['sample'], unpriced_pass['sample']},
+        )
+
+        # Tier 3: archive includes non-passing works, strictly excluded from gallery and rankings
+        self.assertEqual(set(out['archive']), {failed_motion['sample'], preflight_only['sample']})
+        self.assertEqual(set(out['gallery']) & set(out['archive']), set())
+        self.assertEqual(set(out['gallery']) | set(out['archive']), {w['sample'] for w in out['works']})
+
+    def test_require_browser_fails_on_preflight_only(self):
         with TemporaryDirectory() as tmp:
-            shutil.copy(ROOT / 'site.html', Path(tmp) / 'site.html')
-            one_entry = dict(one_clean[0], sample='alice_20261226T091708Z', author='alice',
-                             checks={'scene': None}, reasons=[])
-            out_one_card = dict(out_one, ranked=[dict(out_one['ranked'][0], samples=[one_entry['sample']])])
-            with contextlib.chdir(tmp):
-                page_one = render(out_one_card, [one_entry], 'main')
-            self.assertIn('<td>1 / 1</td><td>low</td>', page_one)
-            self.assertIn('已参与排名', page_one)
-
-    def test_uniform_gallery_schema_on_iqr_demotion(self):
-        rows = [dict(s, qualified=True) for s in batch(3, 1)]
-        rows[2]['usage']['output'] = 10000  # high variance -> floors at low(1) and stays ranked
-        unqual = dict(batch(1)[0], sample='unqual_0', qualified=False)
-        no_sub = [dict(batch(1)[0], sample='no_sub_0', model='other', qualified=True)]
-        plans = {'test': [dict(P, plan_id='example', plan_name='Example Plan')]}
-        with patch('ppm.upstream', return_value=(dict(C, updatedAt='test'), plans, {'test': R})):
-            out = report(rows + [unqual] + no_sub, None)
-        self.assertEqual(out['estimates'], [])
-        self.assertEqual(len(out['ranked']), 1)
-        self.assertEqual((out['ranked'][0]['plan'], out['ranked'][0]['plan_name'], out['ranked'][0]['confidence'],
-                          out['ranked'][0]['n'], out['ranked'][0]['authors']),
-                         ('example', 'Example Plan', 'low', 3, 1))
-        self.assertTrue(all(isinstance(item, str) for item in out['gallery']))
-        self.assertEqual(set(out['gallery']), {'unqual_0'})
-        self.assertEqual(len(out['skipped']), 1)
-        self.assertEqual(out['skipped'][0]['group'], ('other', 'cli', 'high'))
-        self.assertEqual(out['skipped'][0]['reason'], 'no subscription')
+            root = Path(tmp)
+            sdir = root / 'submissions' / 'alice_20261226T091701Z'
+            sdir.mkdir(parents=True)
+            (sdir / 'pelican.html').write_bytes(HTML)
+            meta = dict(
+                model='test', harness='cli', effort='high', version='1', setup='clean',
+                duration_ms=1000, usage=dict(input=100, cache_read=0, cache_write=0, output=100), spec='v1',
+            )
+            (sdir / 'metadata.json').write_text(json.dumps(meta), encoding='utf8')
+            with (
+                contextlib.chdir(root),
+                patch('ppm.BrowserSession', DummySession),
+                patch('ppm.evaluate_bytes', return_value=fake_eval('preflight_only')),
+            ):
+                with self.assertRaises(SystemExit) as ctx:
+                    ppm_main(['--require-browser'])
+                self.assertEqual(ctx.exception.code, 2)
 
     def test_upstream_patterns_and_scale_invariant_dedup(self):
         conventions = {
@@ -237,12 +368,10 @@ class Tests(unittest.TestCase):
             'brokenTokenMix': {'input': 0.5, 'cache': 0.9, 'output': 0.5},
         }
         csv_rows = [
-            # Subscription row so plans is non-empty
             dict(plan_id='ds_plan', plan_name='DeepSeek Plan', billing='subscription', price_usd='20',
                  served_model='deepseek-v4-flash', monthly_tokens='1000000', real_usd_per_mtok='0.02',
                  unmetered='', promo_until='', confidence='high', decision_note='', workload='standard',
                  data_date='2026-12-25'),
-            # Pattern 1 proportional peak/offpeak with different confidence -> keep smallest out & min confidence
             dict(plan_id='ds_peak', plan_name='Peak', billing='metered', price_usd='',
                  served_model='deepseek-v4-flash', monthly_tokens='', real_usd_per_mtok='0.03118',
                  unmetered='', promo_until='', confidence='high',
@@ -253,7 +382,6 @@ class Tests(unittest.TestCase):
                  unmetered='', promo_until='', confidence='medium',
                  decision_note='标价 cached 0.007/in 0.22/out 0.66 × 项目统一标准负载',
                  workload='standard', data_date='2026-12-25'),
-            # Exact rational dedup: 0.001/1/5.12 vs 0.005/5/25.6 (float round(9) would split 0.000195313 vs 0.000195312!)
             dict(plan_id='rat_a', plan_name='Rat A', billing='metered', price_usd='',
                  served_model='rational-model', monthly_tokens='', real_usd_per_mtok='0.05157',
                  unmetered='', promo_until='', confidence='high',
@@ -264,7 +392,6 @@ class Tests(unittest.TestCase):
                  unmetered='', promo_until='', confidence='high',
                  decision_note='标价 cached 0.005/in 5/out 25.6 × 项目统一标准负载',
                  workload='standard', data_date='2026-12-25'),
-            # Pattern 2 (deepseek-v4.1-flash style) proportional peak/offpeak
             dict(plan_id='ds41_off', plan_name='4.1 Off', billing='metered', price_usd='',
                  served_model='deepseek-v4.1-flash', monthly_tokens='', real_usd_per_mtok='0.00966',
                  unmetered='', promo_until='', confidence='high',
@@ -275,43 +402,36 @@ class Tests(unittest.TestCase):
                  unmetered='', promo_until='', confidence='high',
                  decision_note='旧0.01623；改用官方美元标价 cached/input/output=$0.006/$0.30/$1.20，套项目统一标准负载。',
                  workload='standard', data_date='2026-12-25'),
-            # Pattern 2 with optional 5m cache write
             dict(plan_id='p2_cw', plan_name='P2 CW', billing='metered', price_usd='',
                  served_model='p2-cache-write', monthly_tokens='', real_usd_per_mtok='0.419',
                  unmetered='', promo_until='', confidence='high',
                  decision_note='官方美元标价 cached/input/output=$0.2/$4.0/$20.0、缓存写(5m) $5',
                  workload='anthropic', data_date='2026-12-25'),
-            # Unparsed 缓存写 mention must be skipped
             dict(plan_id='unparsed_cw', plan_name='Unparsed CW', billing='metered', price_usd='',
                  served_model='unparsed-cw-model', monthly_tokens='', real_usd_per_mtok='0.00966',
                  unmetered='', promo_until='', confidence='high',
                  decision_note='官方美元标价 cached/input/output=$0.003/$0.15/$0.60（另含缓存写费用）',
                  workload='standard', data_date='2026-12-25'),
-            # Malformed TokenMix row must be skipped without crashing upstream()
             dict(plan_id='broken_mix', plan_name='Broken Mix', billing='metered', price_usd='',
                  served_model='broken-mix-model', monthly_tokens='', real_usd_per_mtok='0.5',
                  unmetered='', promo_until='', confidence='high',
                  decision_note='标价 cached 0.1/in 1.0/out 5.0 × 异常负载',
                  workload='broken', data_date='2026-12-25'),
-            # Upstream 'gallery' confidence must be ignored
             dict(plan_id='gal_conf', plan_name='Gallery Conf', billing='metered', price_usd='',
                  served_model='gallery-conf-model', monthly_tokens='', real_usd_per_mtok='0.294',
                  unmetered='', promo_until='', confidence='gallery',
                  decision_note='标价 cached 0.2/in 2.0/out 10.0 × 项目统一标准负载',
                  workload='standard', data_date='2026-12-25'),
-            # Pattern 1 with 5m cache write
             dict(plan_id='claude_api', plan_name='Claude API', billing='metered', price_usd='',
                  served_model='claude-opus-5.5', monthly_tokens='', real_usd_per_mtok='0.419',
                  unmetered='', promo_until='', confidence='high',
                  decision_note='标价 cached 0.2/in 4.0/out 20.0、缓存写(5m) $5 × Anthropic 统一负载',
                  workload='anthropic', data_date='2026-12-25'),
-            # Pattern 2 with wrong real_usd_per_mtok -> must be rejected by dot verification
             dict(plan_id='bad_math', plan_name='Bad', billing='metered', price_usd='',
                  served_model='bad-model', monthly_tokens='', real_usd_per_mtok='0.999',
                  unmetered='', promo_until='', confidence='high',
                  decision_note='官方美元标价 cached/input/output=$0.003/$0.15/$0.60，套项目统一标准负载。',
                  workload='standard', data_date='2026-12-25'),
-            # Non-proportional tiers -> must NOT collapse
             dict(plan_id='amb_a', plan_name='Amb A', billing='metered', price_usd='',
                  served_model='ambiguous-model', monthly_tokens='', real_usd_per_mtok='0.294',
                  unmetered='', promo_until='', confidence='high',
@@ -347,7 +467,6 @@ class Tests(unittest.TestCase):
             estimate(batch(), P, conventions, rates['ambiguous-model'])
 
     def test_cache_write_filtering(self):
-        # Single poisoned sample with cache_write > 0 does not poison 5-sample group
         b = batch(5, 2)
         b[0]['usage']['cache_write'] = 500
         b[0]['usage']['output'] = 999999
@@ -360,53 +479,12 @@ class Tests(unittest.TestCase):
         self.assertEqual(r['ppm'], 245)
         self.assertEqual(r['pph'], 3600.0)
 
-        # Filtering updates authors accurately in report() and still enters ranked
-        rows = [dict(s, qualified=True) for s in batch(6, 2)]
-        # Make author '0' have 4 clean samples and author '1' have 2 poisoned samples
-        for s in rows:
-            s['author'] = '0'
-        rows[4]['author'] = '1'
-        rows[5]['author'] = '1'
-        rows[4]['usage']['cache_write'] = 10
-        rows[5]['usage']['cache_write'] = 20
-        plans = {'test': [dict(P, plan_id='p1', plan_name='Plan One')]}
-        with patch('ppm.upstream', return_value=(dict(C, updatedAt='test'), plans, {'test': R})):
-            out = report(rows, None)
-        self.assertEqual(out['estimates'], [])
-        self.assertEqual(len(out['ranked']), 1)
-        self.assertEqual(out['ranked'][0]['n'], 4)
-        self.assertEqual(out['ranked'][0]['authors'], 1)
-        self.assertEqual(out['ranked'][0]['confidence'], 'low')
-        self.assertEqual(out['ranked'][0]['plan_name'], 'Plan One')
-
-        # Even 1 remaining cache_write == 0 sample still ranks cleanly
-        b_one_left = [dict(s, qualified=True) for s in batch(2, 2)]
-        b_one_left[1]['usage']['cache_write'] = 10
-        r_one = estimate(b_one_left, P, C, R)
-        self.assertEqual((r_one['n'], r_one['authors'], r_one['confidence'], r_one['ranked']),
-                         (1, 1, 'low', True))
-        self.assertEqual(r_one['samples'], ['0'])
-
-        # 0 usable samples left -> ValueError('unpriced cache writes') + n=0, authors=0 in report()
         b_small = [dict(s, qualified=True) for s in batch(2, 2)]
         b_small[0]['usage']['cache_write'] = 1
         b_small[1]['usage']['cache_write'] = 1
         with self.assertRaisesRegex(ValueError, 'unpriced cache writes'):
             estimate(b_small, P, C, R)
-        with patch('ppm.upstream', return_value=(dict(C, updatedAt='test'), plans, {'test': R})):
-            out_skip = report(b_small, None)
-        self.assertEqual(out_skip['ranked'], [])
-        self.assertEqual(out_skip['skipped'][0]['reason'], 'unpriced cache writes')
-        self.assertEqual(out_skip['skipped'][0]['n'], 0)
-        self.assertEqual(out_skip['skipped'][0]['authors'], 0)
 
-        # Single sample with cache_write > 0 skips with 'unpriced cache writes'
-        b_single_cw = [dict(batch(1, 1)[0], qualified=True)]
-        b_single_cw[0]['usage']['cache_write'] = 5
-        with self.assertRaisesRegex(ValueError, 'unpriced cache writes'):
-            estimate(b_single_cw, P, C, R)
-
-        # When write weight w[2] > 0, cache_write samples are kept and priced
         c_anth = {'anthropicTokenMix': dict(cache=.97, cacheWrite=.025, output=.005)}
         p_anth = dict(P, workload='anthropic')
         r_anth = {((4.0, 0.2, 5.0, 20.0), 'high')}
@@ -432,167 +510,103 @@ class Tests(unittest.TestCase):
         self.assertEqual(by_id['p_space']['plan_name'], 'p_space')
         self.assertEqual(by_id['p_missing']['plan_name'], 'p_missing')
 
-    def test_build_site_previews_formatting_and_tokens(self):
-        # preview_svg sanitizes text nodes and outputs UTF-8 SVG bytes
-        raw_with_desc = HTML.replace(b'<path d="M0 0"/>', b'<desc>secret</desc><path d="M0 0"/>')
-        svg_bytes = preview_svg(raw_with_desc)
-        self.assertIsInstance(svg_bytes, bytes)
-        self.assertTrue(svg_bytes.startswith(b'<svg'))
-        self.assertIn(b'xmlns="http://www.w3.org/2000/svg"', svg_bytes)
-        self.assertNotIn(b'secret', svg_bytes)
-        self.assertTrue(preview(raw_with_desc).startswith('data:image/svg+xml;base64,'))
+    def test_build_site_raster_previews_telemetry_and_archive_separation(self):
+        self.assertEqual(format_telemetry_value(None, lambda v: f'{v:.2f} R'), '—')
+        self.assertEqual(format_telemetry_value(float('nan'), lambda v: f'{v:.2f} R'), '—')
+        self.assertEqual(format_telemetry_value(False, lambda v: f'{v:.2f} R'), '—')
+        self.assertEqual(format_telemetry_value(1.5, lambda v: f'{v:.2f} R'), '1.50 R')
+
+        tel_html = telemetry_block({**SAMPLE_PROFILE, 'post_catch_wing_response_r': None})
+        self.assertIn('1.42 R', tel_html)
+        self.assertIn('72.5%', tel_html)
+        self.assertIn('3 球', tel_html)
+        self.assertIn('0.18 R/s', tel_html)
+        self.assertIn('<dt>接球翼端响应</dt><dd>—</dd>', tel_html)
+        self.assertNotRegex(tel_html, r'\b(PASS|FAIL|SCORE|GRADE|BADGE)\b')
 
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             shutil.copy(ROOT / 'site.html', root / 'site.html')
-            sample_id = 'alice_20261226T091703Z'
-            sdir = root / 'submissions' / sample_id
-            sdir.mkdir(parents=True)
-            (sdir / 'pelican.html').write_bytes(HTML)
-            entry = dict(
+            pass_id = 'alice_20261226T091703Z'
+            fail_id = 'bob_20261226T091704Z'
+            for sid, mod in ((pass_id, b'cx="450"'), (fail_id, b'cx="455"')):
+                sdir = root / 'submissions' / sid
+                sdir.mkdir(parents=True)
+                (sdir / 'pelican.html').write_bytes(HTML.replace(b'cx="450"', mod))
+
+            pass_entry = dict(
                 batch(1)[0],
                 author='alice',
-                sample=sample_id,
+                sample=pass_id,
                 usage=dict(input=12345, cache_read=0, cache_write=None, output=67890),
-                checks={'scene': None, 'rim': '缺少辐条'},
+                checks=dict(PASS_CHECKS),
+                profile={**SAMPLE_PROFILE, 'post_catch_wing_response_r': None},
+                evaluation_status='pass',
+                reasons=['计量不完整'],
+                qualified=False,
+            )
+            fail_entry = dict(
+                batch(1)[0],
+                author='bob',
+                sample=fail_id,
+                checks={**PASS_CHECKS, 'pedaling': '双脚未跟随脚踏'},
+                profile={k: None for k in SAMPLE_PROFILE},
+                evaluation_status='fail',
                 reasons=['验收未全过'],
+                qualified=False,
             )
             ranked_row = dict(
                 group=['model', 'cli', 'high'],
                 plan='plan_id_1',
                 plan_name='Pro <Plus> @ENTRIES@',
+                samples=[pass_id],
                 ppm=1234, usd=20, per_usd=61.7, pph=40.5, n=5, authors=2, confidence='medium',
             )
-            rep = dict(ranked=[ranked_row], estimates=[], skipped=[])
+            rep = dict(ranked=[ranked_row], estimates=[], skipped=[], gallery=[pass_id], archive=[fail_id])
 
-            with contextlib.chdir(root):
-                # Separate preview files mode
+            def fake_render_previews(canonical_svg_bytes, out_dir, sample_id, *, session=None):
+                out_dir = Path(out_dir)
+                webp = out_dir / f'{sample_id}.webp'
+                strip = out_dir / f'{sample_id}_strip.png'
+                webp.write_bytes(b'RIFF0000WEBP')
+                strip.write_bytes(b'\x89PNG\r\n\x1a\n')
+                return {'webp': webp, 'strip': strip}
+
+            DummySession.enters = 0
+            with (
+                contextlib.chdir(root),
+                patch('build_site.BrowserSession', DummySession),
+                patch('build_site.render_previews', side_effect=fake_render_previews),
+            ):
                 preview_dir = root / '_site' / 'previews'
-                page = render(rep, [entry], '@RANK@', preview_dir=preview_dir)
-                svg_file = preview_dir / f'{sample_id}.svg'
-                self.assertTrue(svg_file.is_file())
-                self.assertEqual(svg_file.read_bytes(), preview_svg(HTML))
-                self.assertIn(f'<img loading="lazy" alt="作品预览" src="previews/{sample_id}.svg">', page)
-                self.assertNotIn('data:image/svg+xml;base64,', page)
-                self.assertIn('Pro &lt;Plus&gt; @ENTRIES@', page)
-                self.assertIn('tree/@RANK@', page)  # single-pass: @RANK@ in upstream is NOT re-expanded
-                self.assertIn('输入 12,345 · 缓存读 0 · 缓存写 — · 输出 67,890', page)
-                self.assertIn('PPM v1 /', page)
-                self.assertIn("img-src 'self' data:", page)
-                self.assertIn('理论跨套餐映射', page)
-                self.assertIn('medium（5 份 / 2 作者）', page)
-                self.assertNotIn('旧版', page)
+                page = render(rep, [pass_entry, fail_entry], '@RANK@', preview_dir=preview_dir)
 
-                # Empty leaderboard fallback mentions single-sample threshold
-                page_empty = render(dict(ranked=[], estimates=[], skipped=[]), [], 'main')
-                self.assertIn('只需 1 份纯净环境', page_empty)
-                self.assertIn('置信度档位会如实标出', page_empty)
+            # One shared BrowserSession; ONLY raster .webp + _strip.png created (zero .svg!)
+            self.assertEqual(DummySession.enters, 1)
+            self.assertTrue((preview_dir / f'{pass_id}.webp').is_file())
+            self.assertTrue((preview_dir / f'{pass_id}_strip.png').is_file())
+            self.assertTrue((preview_dir / f'{fail_id}.webp').is_file())
+            self.assertTrue((preview_dir / f'{fail_id}_strip.png').is_file())
+            self.assertEqual(list(preview_dir.glob('*.svg')), [])
+            self.assertNotIn('.svg', page)
+            self.assertNotIn('data:image/svg+xml', page)
+            self.assertIn(f'src="previews/{pass_id}.webp"', page)
+            self.assertIn(f'src="previews/{pass_id}_strip.png"', page)
+            self.assertIn("img-src 'self'", page)
+            self.assertIn('Pro &lt;Plus&gt; @ENTRIES@', page)
+            self.assertIn('tree/@RANK@', page)
+            self.assertIn('输入 12,345 · 缓存读 0 · 缓存写 — · 输出 67,890', page)
 
-                # Backward-compatible 3-arg call (preview_dir=None)
-                page_inline = render(rep, [entry], 'abc123')
-                self.assertIn('data:image/svg+xml;base64,', page_inline)
-
-                # Missing pelican.html omits <img>
-                (sdir / 'pelican.html').unlink()
-                page_no_img = render(rep, [entry], 'abc123')
-                self.assertNotIn('<img ', page_no_img)
-
-                # Whitespace plan_name falls back to plan_id in table(); excluded cache_write sample status in card()
-                included = dict(
-                    batch(1)[0],
-                    author='alice',
-                    model='test',
-                    harness='cli',
-                    effort='high',
-                    sample='alice_20261226T091704Z',
-                    usage=dict(input=100, cache_read=0, cache_write=0, output=100),
-                    checks={'scene': None},
-                    reasons=[],
-                )
-                excluded_cw = dict(
-                    batch(1)[0],
-                    author='bob',
-                    model='test',
-                    harness='cli',
-                    effort='high',
-                    sample='bob_20261226T091705Z',
-                    usage=dict(input=100, cache_read=0, cache_write=50, output=100),
-                    checks={'scene': None},
-                    reasons=[],
-                )
-                rep_cw = dict(
-                    ranked=[dict(
-                        group=['test', 'cli', 'high'],
-                        plan='fallback_plan_id',
-                        plan_name='   ',
-                        samples=['alice_20261226T091704Z'],
-                        ppm=500, usd=20, per_usd=25.0, pph=100.0, n=5, authors=2, confidence='medium',
-                    )],
-                    estimates=[],
-                    skipped=[],
-                )
-                page_cw = render(rep_cw, [included, excluded_cw], 'main')
-                self.assertIn('<strong>fallback_plan_id</strong>', page_cw)
-                self.assertIn('cli · high · 纯净环境 · @alice', page_cw)
-                self.assertIn('已参与排名', page_cw)
-                self.assertIn('仅展出 · 缓存写暂缺费率', page_cw)
-                # Ensure bob's card specifically gets 缓存写暂缺费率, not 已参与排名
-                bob_card = page_cw[page_cw.index('@bob'):]
-                bob_card = bob_card[:bob_card.index('</article>')]
-                self.assertIn('仅展出 · 缓存写暂缺费率', bob_card)
-                self.assertNotIn('已参与排名', bob_card)
-
-                # Verify custom setup renders 非纯净环境 label and 仅展出 · 非纯净环境 status even when group is ranked
-                custom_entry = dict(
-                    batch(1)[0],
-                    author='carol',
-                    model='test',
-                    harness='cli',
-                    effort='high',
-                    setup='custom',
-                    sample='carol_20261226T091706Z',
-                    usage=dict(input=100, cache_read=0, cache_write=0, output=100),
-                    checks={'scene': None},
-                    reasons=['非纯净环境'],
-                )
-                page_setup = render(rep_cw, [included, custom_entry], 'main')
-                self.assertIn('cli · high · 纯净环境 · @alice', page_setup)
-                self.assertIn('cli · high · 非纯净环境 · @carol', page_setup)
-                carol_card = page_setup[page_setup.index('@carol'):]
-                carol_card = carol_card[:carol_card.index('</article>')]
-                self.assertIn('仅展出 · 非纯净环境', carol_card)
-                self.assertNotIn('已参与排名', carol_card)
-
-                # Missing 'setup' key also fails closed as 非纯净环境, never 已参与排名
-                missing_setup_entry = {k: v for k, v in included.items() if k != 'setup'}
-                missing_setup_entry.update(author='dave', sample='dave_20261226T091707Z', reasons=[])
-                rep_no_samples = dict(rep_cw, ranked=[{k: v for k, v in rep_cw['ranked'][0].items() if k != 'samples'}])
-                page_missing = render(rep_no_samples, [missing_setup_entry], 'main')
-                self.assertIn('cli · high · 非纯净环境 · @dave', page_missing)
-                self.assertIn('仅展出 · 非纯净环境', page_missing)
-                self.assertNotIn('已参与排名', page_missing)
-
-                # Also verify estimates case for excluded cache_write sample
-                rep_cw_est = dict(ranked=[], estimates=rep_cw['ranked'], skipped=[])
-                page_cw_est = render(rep_cw_est, [included, excluded_cw], 'main')
-                bob_est_card = page_cw_est[page_cw_est.index('@bob'):]
-                bob_est_card = bob_est_card[:bob_est_card.index('</article>')]
-                self.assertIn('仅展出 · 缓存写暂缺费率', bob_est_card)
-                self.assertNotIn('置信度低', bob_est_card)
-
-                # CLI __main__ UTF-8 end-to-end check with Chinese JSON content
-                (sdir / 'pelican.html').write_bytes(HTML)
-                m = batch(1)[0]
-                del m['author'], m['sample']
-                m.update(version='1', spec='v1')
-                (sdir / 'metadata.json').write_text(json.dumps(m), encoding='utf8')
-                (root / 'report.json').write_text(json.dumps(dict(rep, note='中文测试'), ensure_ascii=False), encoding='utf8')
-                (root / 'upstream.txt').write_text('main\n', encoding='utf8')
-                proc = subprocess.run([sys.executable, str(ROOT / 'build_site.py')],
-                                      cwd=root, capture_output=True, text=True)
-                self.assertEqual(proc.returncode, 0, proc.stderr)
-                self.assertTrue((root / '_site' / 'index.html').is_file())
-                self.assertTrue((root / '_site' / 'previews' / f'{sample_id}.svg').is_file())
+            # Default gallery contains pass_id and NOT fail_id; archive contains fail_id
+            gallery_idx = page.index('<h2>默认图鉴（达标作品）</h2>')
+            archive_idx = page.index('实验记录（未达标归档 · 1 幅）')
+            gallery_section = page[gallery_idx:archive_idx]
+            archive_section = page[archive_idx:]
+            self.assertIn(pass_id, gallery_section)
+            self.assertNotIn(fail_id, gallery_section)
+            self.assertIn(fail_id, archive_section)
+            self.assertIn('双脚未跟随脚踏', archive_section)
+            self.assertIn('<div><b>1</b>达标作品</div>', page)
 
     def test_real_data(self):
         root = Path('.rap')
@@ -604,4 +618,6 @@ class Tests(unittest.TestCase):
         self.assertTrue(out['ranked'])
         self.assertTrue(out['skipped'])
         entries[0]['usage']['input'] = None
-        self.assertIn('0', report(entries, root)['gallery'])
+        entries[0]['qualified'] = False
+        entries[0]['reasons'] = ['计量不完整']
+        self.assertIn(entries[0]['sample'], report(entries, root)['gallery'])

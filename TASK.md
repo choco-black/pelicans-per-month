@@ -1,40 +1,94 @@
-# PPM v1 · 题面与验收细则
+# PPM v1 · 题面与技术契约
 
-题面见 [prompt.txt](prompt.txt)。只约束验收接口和运动，构图、角色造型、配色、场景和生成方法自由。可直接读 [验收源码](acceptance.py)。只交一份成品，生成辅助程序留在本地。
+题面原文见 [prompt.txt](prompt.txt)。本规范只约束文件安全、语义角色接口、允许的 SMIL 动画子集与 9 项公开硬门禁；构图、画风、配色、角色比例、车轮位置/半径、场景装饰与生成方式完全自由。可直接阅读公开源码：[svg_v1.py](svg_v1.py)、[render_probe.py](render_probe.py)、[acceptance.py](acceptance.py)。只交付最终的 `pelican.html`，本地辅助脚本不要提交。
 
-## 文件约定
+## 1. 文件与结构约束
 
-UTF-8，≤512000 字节，元素总数 ≤3000、嵌套深度 ≤40，XML 兼容的 HTML（如使用 `<meta>` 等空标签须自闭合，例如 `<meta charset="utf-8"/>`）。结构用 `html` / 可选 `head`（内可含 `meta`、`title`）/ `body` / 唯一直接子元素 `svg`。`svg` 声明 `xmlns="http://www.w3.org/2000/svg"`，`width="1200" height="900" viewBox="0 0 1200 900"`，且 `svg` 根元素不可附加 `transform`。可加 HTML5 doctype。
+- **离线单文件、零脚本 HTML/SVG**：UTF-8 编码，`0 < 体积 ≤ 512000 字节`（512 KB），元素总数 `≤ 3000`，DOM 嵌套深度 `≤ 40`。
+- **XML 兼容结构**：允许文件开头写 `<!doctype html>`，禁止其他 `<!` 声明与 `<?` 处理指令；空标签（如 `<meta charset="utf-8"/>`）必须自闭合。
+- **固定画布**：结构为 `html` → 可选 `head`（仅允许 `meta`、`title`）+ 唯一 `body` → 唯一直接子元素 `svg`。`<svg>` 须声明 `xmlns="http://www.w3.org/2000/svg"`、`width="1200"`、`height="900"`、`viewBox="0 0 1200 900"`，且根 `<svg>` 不可附加 `transform`。
+- **HTML 标签与属性白名单**：仅允许 `html`、`head`、`meta`、`title`、`body`，属性仅限 `lang`、`charset`、`style`；其中 `style` **仅允许**写在 `body` 上且严格匹配 `margin:0` / `margin:0px`（可选尾分号）。
+- **SVG 标签白名单**：仅允许 `svg`、`g`、`defs`、`path`、`rect`、`ellipse`、`circle`、`polygon`、`polyline`、`line`、`desc`、`linearGradient`、`radialGradient`、`stop`、`animateTransform`、`animate`。
+- **严格禁用项**：`<script>`、`<style>`、CSS 动画、`<use>`、`<filter>`、`<image>`、`<foreignObject>`、`<text>`、`href` / `xlink:href`、`on*` 事件属性、任何外部 URL、`display`、`visibility`、`opacity`、`fill-opacity`、`stroke-opacity`、`stop-opacity`、`clip-path`、`mask`、`<set>`、`<animateMotion>`。
+- **颜色规则**：支持 `none`、不透明十六进制 `#rgb` / `#rrggbb`、不透明 `rgb(r,g,b)`、标准不透明 SVG 命名色（禁止 `transparent`），以及同文档渐变引用 `url(#grad-id)`（指向 `<defs>` 内校验通过的 `<linearGradient>` / `<radialGradient>`）。禁止 `rgba(...)`、`#rgba`、`#rrggbbaa`、`hsla(...)`。
 
-**HTML / SVG 白名单与常见踩坑**：
-- 无脚本、外部引用、图片、文字绘图、样式表或 `<animate>`。
-- `body` 仅允许 `style="margin:0"`（可带 `px` 或尾分号，**不可添加 `background`、`display` 等其他样式**，其他标签均禁用 `style`）。
-- HTML 标签（`html`/`head`/`meta`/`title`/`body`）仅允许 `lang`、`charset`、`style` 属性，因此 `<meta>` **仅允许 `charset` 属性，不要加 `name="viewport"` 等属性**。
-- **禁止**使用 `display`、`visibility`、`opacity`、`fill-opacity`、`stroke-opacity`、`stop-opacity`、`mask` 和 `clip-path` 属性。
-- 装饰图形允许基础矢量图元（`g`、`path`、`rect`、`ellipse`、`circle`、`polygon`、`polyline`、`line`、`desc`）与纯色渐变（`<defs>`、`<linearGradient>`、`<radialGradient>`、`<stop>`，不可含 `stop-opacity`，渐变引用仅限 `url(#id)`），但**全部验收节点必须使用显式 6 位纯色 `#xxxxxx`**。
+## 2. 16 个必选语义角色 ID 与归属规则
 
-## 节点层级与 9 条动画轨道
+全图所有 `id` 必须全局唯一。以下 **16 个语义角色 ID** 全部必须存在于 `<svg>` 内，且**不得位于 `<defs>` 内**：
 
-所有 ID 全图唯一。检查器从真实图元解析轨迹，不接受自报坐标。须严格区分以下两类层级，且**以下全部 13 个验收节点均不得附加静态 `transform`（包括嵌套的 `body-shape`、`bill` 和 `rim`）**，也不得额外套带变换的父容器：
-- **`svg` 直接子元素（10 个）**：`pelican`（`<g>`）、`wheel`（`<g>`）、`pedal-left`（`<circle>`）、`pedal-right`（`<circle>`）、`ground`（`<g>`）、`wing-left`（`<circle>`）、`wing-right`（`<circle>`）、`ball-red`（`<circle>`）、`ball-yellow`（`<circle>`）、`ball-blue`（`<circle>`）。
-- **嵌套直接子元素（3 个）**：`pelican` 下的直接子元素 `body-shape`（`<ellipse>`）和 `bill`（`<path>` 或 `<polygon>`）；`wheel` 下的直接子元素 `rim`（`<circle>`）。
+| 分类 | 必选 ID | 说明 |
+| --- | --- | --- |
+| 鹈鹕主体 | `body`、`bill` | 鹈鹕躯干/头颈与长喙喉囊 |
+| 双腿与双脚 | `leg-left`、`leg-right`、`foot-left`、`foot-right` | 真实连接身体并跟随脚踏的双腿与双脚 |
+| 双翅 | `wing-left`、`wing-right` | 锚定身体并交替抛接三球的左右双翅 |
+| 独轮车与地面 | `wheel`、`rim`、`pedal-left`、`pedal-right`、`ground` | `rim` 必须为 `wheel` 的后代节点（不限具体图元类型） |
+| 杂技三球 | `ball-red`、`ball-yellow`、`ball-blue` | 红、黄、蓝三颗杂技球 |
 
-**全图恰好 9 条 `animateTransform`**，不允许第 10 条动画或 `<animate>`，其余装饰须保持静态。除 `pelican` 外，上述其余 9 个 `svg` 直接子运动节点下各直接放一条 `animateTransform`：
-- 属性严格为 `attributeName="transform" type="translate" dur="6s" repeatCount="indefinite" values="x y;…;x y"`；`wheel` 改用 `type="rotate"`，每项为「`角度 600 690`」。
-- 所有轨道均为均匀 121 个关键帧，含首尾，步长 50 ms。省略其他动画属性。只用空格分隔的十进制数，不用科学计数。
-- `pedal-left`/`pedal-right` 与 `wing-left`/`wing-right` 均为 `<circle>`，因此踏点与翅尖直接用圆点本身表示；曲柄可画在 `wheel` 内随轮旋转，但鹈鹕躯干、腿、上臂及所有其他装饰须保持静态。允许静态装饰与合法绘图细节，禁止隐藏测试图元。
+**最近角色祖先归属规则（Nearest-Role-Ancestor Ownership）**：
+- 允许自由嵌套与组合层级（例如 `foot-left` 嵌套在 `leg-left` 内，`bill` / `wing-*` / `leg-*` 嵌套在 `body` 内，`pedal-*` 嵌套在 `wheel` 内等）。
+- 每个叶子绘制图元（`path`、`rect`、`ellipse`、`circle`、`polygon`、`polyline`、`line`）仅归属于离它**最近**且 `id` 在上述 16 个角色 ID 中的祖先节点（或自身）；其余装饰与背景图元归为普通场景元素（`__other__`）。
+- 上述 16 个必选角色各自至少拥有 1 个叶子绘制图元。描边（stroke）与填充（fill）画法均支持。
 
-## 独轮车
+## 3. 允许的 SMIL 动画子集
 
-- `pelican` 为 `svg` 直接子 `<g>`，含直接子元素 `body-shape`（`<ellipse>`）与 `bill`（`<path>` 或 `<polygon>`，带 `d` 或 `points`，不得附加 `transform`），画出长喙及喉囊。主体在轮子上方。主体和喙均用显式 `fill="#xxxxxx"`。身体中心 `x=500…700`，`y=300…540`，`rx≥55`，`ry≥55`。
-- `wheel` 为 `svg` 直接子 `<g>`，含直接子元素 `<circle id="rim">`，圆心 `(600,690)`，半径 `120`，显式 `stroke="#xxxxxx"`；加至少一根直接子 `<line>` 辐条，支持轮心 `(600,690)` ↔ 轮缘（半径 120±2 px）任意方向，或过轮心的整条直径（两端均在轮缘上）。初始 0°，顺时针每秒 180°。
-- `pedal-left` 和 `pedal-right` 是 `svg` 直接子圆形脚踏触点，直接用 `<circle cx="0" cy="0" r="…" fill="#xxxxxx">`，半径 `7…24`，用圆点本身表示踏点。用 `translate` 跟随车轮，曲柄半径 `48`，初始左踏在轮心左侧 `(552,690)`，两踏相对。
-- `ground` 为 `svg` 直接子 `<g>`，含至少一条直接子水平 `<line>`，要求 `x1≤0`、`x2≥3500` 且 `y1=y2=810`。用 `translate` 从 `(0,0)` 向左无滑动匀速移动（每秒向左 `120π` px）。自行画上均匀路标，以 `120π` 的整数分之一为间距，保证循环首尾视觉一致。
+仅支持以下原生 SMIL 白名单：
 
-## 三球与翅尖
+- **`<animateTransform>`**：
+  - `attributeName="transform"`，`type` 仅限 `translate`、`rotate`、`scale`、`skewX`、`skewY`。
+  - 全部参数须为有限数值；禁止奇异缩放（接近 `0`）或倾斜角度跨越 `±85°`。
+- **`<animate>`**（按父元素严格限定可动画几何属性）：
+  - `path`：`d`、`stroke-dashoffset`
+  - `polygon` / `polyline`：`points`、`stroke-dashoffset`
+  - `circle`：`cx`、`cy`、`r`、`stroke-dashoffset`
+  - `ellipse`：`cx`、`cy`、`rx`、`ry`、`stroke-dashoffset`
+  - `rect`：`x`、`y`、`width`、`height`、`rx`、`ry`、`stroke-dashoffset`
+  - `line`：`x1`、`y1`、`x2`、`y2`、`stroke-dashoffset`
+  - 动画 `d` 形变在全部关键帧中必须保持**同拓扑**（命令序列与参数数量完全一致），且**动画 `d` 内禁止圆弧命令 `A`/`a`**（静态 `<path>` 可自由使用圆弧）；动画 `points` 形变各帧顶点数必须一致。
+- **时序与组合规则**（同时适用于 `<animateTransform>` 与 `<animate>`）：
+  - 必须使用 `values` 且不少于 2 个关键帧（禁止 `from`、`to`、`by`）。
+  - `calcMode` 可省略，或仅限 `linear` / `spline`（禁止 `discrete`、`paced`）。若提供 `keyTimes`，须在 `[0, 1]` 内单调非递减、以 `0` 起以 `1` 止、长度与 `values` 一致。若 `calcMode="spline"`，须提供长度等于 `len(values) - 1` 的合法 `keySplines`（每段 4 个有限数且 `x1, x2 ∈ [0, 1]`）。
+  - 同一 `(元素, attributeName)` 至多挂 1 条动画轨道（禁止 `additive`、`accumulate`；多级变换请通过嵌套 `<g>` 组合）。
+  - `begin` 可省略，或为单个非正数值时间偏移（如 `0s`、`-1.5s`、`-500ms`，有限且 `≤ 0`；禁止事件或同步基触发）。
+  - 必须声明 `repeatCount="indefinite"`。
+  - `dur` 解析为正整数毫秒，须**整除 `6000` 毫秒**且 `≥ 50 ms`（`6000 % dur_ms == 0`）。
+- **复杂度预算**：全图动画节点总数 `≤ 250`，全部动画关键帧段总数 `≤ 4000`，单帧动画 `d` 路径命令数 `≤ 2000`。
 
-- `ball-red`、`ball-yellow`、`ball-blue` 均为 `svg` 直接子 `<circle>`，`cx=cy=0`，`r=18`，`fill` 分别为 `#ef4444`、`#fbbf24`、`#2563eb`。`wing-left`、`wing-right` 为 `svg` 直接子圆形翅尖（`<circle>`），`cx=cy=0`，`r` 在 `8…26` 之间，显式 `fill="#xxxxxx"`。五者均用 `translate`。**三球在 DOM 中必须绘制在 `wing-left` 与 `wing-right` 之后**（使球位于双翅尖上方，已纳入验收）。
-- `t=0` 从左翅抛红球，之后每 0.5 秒发一球，左右交替，颜色依次红黄蓝循环。`t=0` 前已在表演，勿从静止启动。
-- 左右内侧出手点分别为 `(470,400)`、`(730,400)`。每次飞行 1.2 秒，到对侧外接球点 `(835,400)` 或 `(365,400)`。横向匀速，纵向抛物线，最高点 `y=80`。落在翅尖后用 0.3 秒匀速水平移回该侧内侧出手点，随即再抛出。
-- 每个翅尖从自身出手开始 0.7 秒水平匀速移至同侧外接球点，再用 0.3 秒托球回到出手点。翅尖坐标表示与球心重合的抓握点。
-- 坐标误差最多 `2 px`，角度误差最多 `0.5°`。不评分画风。几何用例不能判断动物长相或验证所有遮挡。不得用不可见替身冒充实际对象。
+## 4. 9 项公开硬门禁（Layer A 预检 + Layer B Chromium 渲染验证）
+
+验收器先在 Layer A（`svg_v1.py`）校验安全白名单并重建规范 SVG，再在隔离的无头 Chromium（`render_probe.py`）中按确定性时钟步进真实渲染，逐项检验以下 **9 项硬门禁**：
+
+1. **`structure`（结构与安全预检）**：通过 Layer A 文件体积、结构、16 语义角色归属、SMIL 白名单与复杂度预算校验。
+2. **`visibility`（真实像素可见性）**：16 个必选角色在其活动窗口内均须产生足够的独立真彩色像素贡献；允许短暂合理遮挡，拒绝常驻被遮挡或与背景同色伪装。
+3. **`bird_beak`（鹈鹕主体与长喙喉囊）**：`body` 位于 `wheel` 上方；`bill` 与上部 `body` 连续连接、向一侧明显水平伸出，并具有非退化的下部喉囊轮廓。
+4. **`wheel_road`（车轮旋转与无滑移地面）**：`rim` 近似圆形、拟合半径 `R` 稳定且底部贴近 `ground`；车轮表面具备可追踪的角相位视觉纹理（拒绝纯光面无纹理圆盘），`ground` 具备可见移动纹理，且满足带符号无滑移滚动关系 `v_ground ≈ v_center − ωR`（车轮顺时针转动、地面相对轮心向左移动）。
+5. **`pedals`（左右脚踏曲柄运动）**：`pedal-left` 与 `pedal-right` 保持非零且近似相等的曲柄半径（约 `0.18R..0.85R`）、相位大致相对（约 `180°`）、与车轮角旋转锁定并完成整周旋转。
+6. **`pedaling`（双腿双脚真实踩踏）**：双腿近端锚定于 `body` 附近、远端连接各自 `foot-*`；双脚在各曲柄相位上通过真实着色局部面积接触跟随对应脚踏（面积支撑接触，拒绝 1px 细丝桥接或覆盖曲柄圆的静态大色块）。
+7. **`wings`（双翅锚定与有效挥动）**：`wing-left` 与 `wing-right` 持续锚定在 `body` 上，具备非退化的可见翅展与周期扫掠幅度（拒绝静态翅膀 + 独立漂浮圆点），并形成可区分的左右接球区域。
+8. **`juggling`（三球交替抛接与同时腾空）**：分别追踪 `ball-red`、`ball-yellow`、`ball-blue`，每球完成至少一次左→右与一次右→左完整传球；持球阶段随翅膀协同移动，腾空阶段具备真实水平跨度、高点位于出手点与鹈鹕上方、向下加速度（`g > 0`）、近匀速水平速度与低抛物线残差，且存在明显的多球同时腾空窗口（拒绝串行单球伪杂技）。
+9. **`loop`（6 秒无缝循环与无瞬移）**：跨 `6s` 接缝（`t=0+ε` 与 `t=6−ε`）在视觉与运动学上平滑衔接（位置与单侧速度连续，合理接球冲量除外），且周期内与子周期重置处无隐藏瞬移跳变（允许地面纹理周期性无缝循环）。
+
+除上述 9 项硬门禁外，验收器还会顺带输出一组纯客观连续物理遥测（`profile`，如翼端扫掠幅度、腾空占比等），仅用于作品页展示观测，**不设及格线、不计分、不加权、不影响排名**。
+
+## 5. 本地验收命令与退出码
+
+运行完整浏览器验收前，需安装锁定的 Python 依赖与 Chromium（Python 3.11+）：
+
+```sh
+pip install -r requirements.txt
+python3 -m playwright install chromium
+```
+
+验收命令（Windows 可将 `python3` 替换为 `python`）：
+
+```sh
+python3 acceptance.py pelican.html
+python3 acceptance.py pelican.html --json
+python3 acceptance.py pelican.html --preflight-only
+```
+
+| 退出码 | 含义 | 说明 |
+| ---: | --- | --- |
+| `0` | 默认模式：Layer A + Layer B **9/9 全部通过** | 若显式指定 `--preflight-only`，`0` 仅表示「仅预检通过（未做浏览器运动验收）」，不代表作品达标 |
+| `1` | 作品未通过 | Layer A 结构/白名单违规，或 9 项运动门禁中存在未通过项 |
+| `2` | 仅预检通过，**未终审** | 本机缺少匹配的 Playwright / Chromium 浏览器，未运行 Layer B 运动验收（打印「预检通过，运动未验证（未终审）」）。**退出码 `2` 不是通过！** |
+| `3` | 基础设施异常 | Chromium 启动失败、渲染超时或内部运行错误 |

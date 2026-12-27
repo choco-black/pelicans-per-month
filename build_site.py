@@ -1,16 +1,50 @@
-"""Publish only a generated dashboard and JSON, never contributor HTML."""
-import base64
+"""Publish only a generated dashboard, JSON, and CI-rendered raster previews — never contributor HTML or raw SVG."""
 import datetime as dt
 import json
+import math
 import re
 import shutil
-import xml.etree.ElementTree as ET
 from html import escape
 from pathlib import Path
-from acceptance import SVG
-from ppm import check_html, samples
+
+from acceptance import BrowserSession, render_previews
+from ppm import passed_gates, samples
+from svg_v1 import sanitize_and_preflight
 
 REPO = 'https://github.com/klarkxy/pelicans-per-month'
+
+TELEMETRY_FIELDS = (
+    ('wing_sweep_r', '翼端扫掠幅度', lambda v: f'{v:.2f} R'),
+    ('ball_airborne_ratio', '腾空占比', lambda v: f'{v * 100:.1f}%'),
+    ('max_simultaneous_airborne', '最大同时腾空球数', lambda v: f'{int(round(v))} 球'),
+    ('mean_simultaneous_airborne', '平均同时腾空球数', lambda v: f'{v:.2f} 球'),
+    ('velocity_smoothness_r_per_s', '非冲击速度平滑度', lambda v: f'{v:.2f} R/s'),
+    ('post_catch_wing_response_r', '接球翼端响应', lambda v: f'{v:.2f} R'),
+    ('wheel_radius_px', '拟合轮径 R', lambda v: f'{v:.1f} px'),
+)
+
+
+def format_telemetry_value(val, fmt_fn):
+    """Format a continuous physical metric; unmeasurable values always render as '—', never 0."""
+    if val is None or isinstance(val, bool) or not isinstance(val, (int, float)):
+        return '—'
+    if not math.isfinite(val):
+        return '—'
+    return fmt_fn(val)
+
+
+def telemetry_block(profile):
+    if not isinstance(profile, dict) or not profile:
+        return ''
+    items = ''.join(
+        f'<div><dt>{escape(label)}</dt><dd>{escape(format_telemetry_value(profile.get(key), fn))}</dd></div>'
+        for key, label, fn in TELEMETRY_FIELDS
+    )
+    return (
+        '<section class="telemetry" aria-label="运动遥测">'
+        '<small class="telemetry-note">运动遥测（纯客观物理观测，不设及格线、不打分、不排名）</small>'
+        f'<dl>{items}</dl></section>'
+    )
 
 
 def table(rows):
@@ -18,8 +52,8 @@ def table(rows):
         return ''
     content = []
     maximum = max(1, max(r['ppm'] for r in rows))
-    for r in sorted(rows,key=lambda x:-x['ppm']):
-        model,client,effort = map(escape,r['group'])
+    for r in sorted(rows, key=lambda x: -x['ppm']):
+        model, client, effort = map(escape, r['group'])
         name = escape((r.get('plan_name') or '').strip() or r['plan'])
         content.append(f"""<tr><td><strong>{name}</strong>
         <small>{model} · {client} · {effort}</small></td>
@@ -32,91 +66,137 @@ def table(rows):
     <th>置信度</th></tr></thead><tbody>""" + ''.join(content) + '</tbody></table></div>'
 
 
-def preview_svg(raw):
-    """Rebuild an SVG image from checked XML. Never serve HTML or user-controlled URLs."""
-    svg = check_html(raw)
-    for n in svg.iter():
-        n.tag = n.tag.removeprefix(SVG)
-        n.tail = None
-        n.text = None
-    svg.set('xmlns',SVG[1:-1])
-    return ET.tostring(svg,encoding='utf-8')
+def ensure_raster_previews(sample, html_path, preview_dir, session=None):
+    """Render CI WebP animation and 6-frame PNG strip from sanitized canonical SVG."""
+    preview_dir = Path(preview_dir)
+    preview_dir.mkdir(parents=True, exist_ok=True)
+    webp_path = preview_dir / f'{sample}.webp'
+    strip_path = preview_dir / f'{sample}_strip.png'
+    if not (webp_path.is_file() and strip_path.is_file()):
+        preflight = sanitize_and_preflight(html_path.read_bytes())
+        if not preflight.ok or not preflight.canonical_svg_bytes:
+            raise ValueError(f'Unable to sanitize {sample} for preview rendering: {preflight.error}')
+        render_previews(preflight.canonical_svg_bytes, preview_dir, sample, session=session)
+    return {
+        'webp': f'previews/{sample}.webp',
+        'strip': f'previews/{sample}_strip.png',
+    }
 
 
-def preview(raw):
-    return 'data:image/svg+xml;base64,'+base64.b64encode(preview_svg(raw)).decode('ascii')
-
-
-def card(s,report,preview_dir=None):
+def _card_status(s, report, archived):
     sample = s['sample']
-    path = Path('submissions')/sample/'pelican.html'
-    image = ''
-    if path.exists():
-        if preview_dir is not None:
-            preview_dir = Path(preview_dir)
-            preview_dir.mkdir(parents=True, exist_ok=True)
-            (preview_dir/f'{sample}.svg').write_bytes(preview_svg(path.read_bytes()))
-            image = f'<img loading="lazy" alt="作品预览" src="previews/{escape(sample)}.svg">'
-        else:
-            image = f'<img loading="lazy" alt="作品预览" src="{preview(path.read_bytes())}">'
-    group = tuple(s[k] for k in ('model','harness','effort'))
-    reasons = list(s.get('reasons',[]))
+    group = tuple(s[k] for k in ('model', 'harness', 'effort'))
+    reasons = list(s.get('reasons', []))
     if s.get('setup') != 'clean' and '非纯净环境' not in reasons:
         reasons.append('非纯净环境')
-    group_ranked = [r for r in report['ranked'] if tuple(r['group'])==group]
-    group_estimates = [r for r in report['estimates'] if tuple(r['group'])==group]
+    if archived:
+        return '实验记录（未达标归档） · ' + ('、'.join(reasons) or '验收未全过')
+    group_ranked = [r for r in report['ranked'] if tuple(r['group']) == group]
+    group_estimates = [r for r in report.get('estimates', []) if tuple(r['group']) == group]
     participating = lambda rows: any('samples' not in r or sample in r['samples'] for r in rows)
     if reasons:
-        status = '仅展出 · '+'、'.join(reasons)
-    elif participating(group_ranked):
-        status = '已参与排名'
-    elif any(sample in r['samples'] for r in report.get('projections', [])):
-        status = '仅展出 · 暂无同客户端套餐换算'
-    elif participating(group_estimates):
-        status = '仅展出 · 置信度低'
-    elif (group_ranked or group_estimates) and s['usage'].get('cache_write'):
-        status = '仅展出 · 缓存写暂缺费率'
-    elif any(tuple(r['group'])==group for r in report.get('skipped',[])):
-        status = '仅展出 · 暂无可用换算'
-    else:
-        status = '仅展出 · 样本或置信度不足'
-    checks = s.get('checks',{})
-    summary = f"{sum(v is None for v in checks.values())}/{len(checks)} 项通过"
-    detail = ''.join(f'<li>{escape(k)} · {escape(v or "通过")}</li>' for k,v in checks.items())
+        return '默认图鉴 · ' + '、'.join(reasons)
+    if participating(group_ranked):
+        return '已参与排名'
+    if any(sample in r['samples'] for r in report.get('projections', [])):
+        return '默认图鉴 · 暂无同客户端套餐换算'
+    if participating(group_estimates):
+        return '默认图鉴 · 置信度低'
+    if (group_ranked or group_estimates) and s['usage'].get('cache_write'):
+        return '默认图鉴 · 缓存写暂缺费率'
+    if any(tuple(r['group']) == group for r in report.get('skipped', [])):
+        return '默认图鉴 · 暂无可用换算'
+    return '默认图鉴 · 样本或置信度不足'
+
+
+def card(s, report, preview_dir=None, *, session=None, archived=None):
+    sample = s['sample']
+    if archived is None:
+        archived = not passed_gates(s)
+    path = Path('submissions') / sample / 'pelican.html'
+    image = ''
+    strip = ''
+    if preview_dir is not None and path.exists():
+        previews = ensure_raster_previews(sample, path, preview_dir, session=session)
+        image = f'<img loading="lazy" alt="作品动态预览" src="{escape(previews["webp"])}">'
+        strip = (
+            f'<img loading="lazy" class="strip" alt="6 帧关键时刻总览（0–5 秒）" '
+            f'src="{escape(previews["strip"])}">'
+        )
+    status = _card_status(s, report, archived)
+    checks = s.get('checks', {})
+    summary = f'{sum(v is None for v in checks.values())}/{len(checks)} 项硬门禁通过'
+    detail = ''.join(f'<li>{escape(k)} · {escape(v or "通过")}</li>' for k, v in checks.items())
     usage = ' · '.join(
         f"{name} {f'{val:,}' if (val := s['usage'][k]) is not None else '—'}"
-        for k,name in zip(('input','cache_read','cache_write','output'),('输入','缓存读','缓存写','输出'))
+        for k, name in zip(('input', 'cache_read', 'cache_write', 'output'), ('输入', '缓存读', '缓存写', '输出'))
     )
-    duration = f"{s['duration_ms']/1000:.2f} 秒" if s['duration_ms'] is not None else '耗时未知'
-    meta = [escape(s['harness']), escape(s['effort']),
-            '纯净环境' if s.get('setup') == 'clean' else '非纯净环境',
-            f"@{escape(s['author'])}"]
-    return f"""<article class="entry">{image}<strong>{escape(s['model'])}</strong>
+    duration = f"{s['duration_ms'] / 1000:.2f} 秒" if s['duration_ms'] is not None else '耗时未知'
+    meta = [
+        escape(s['harness']),
+        escape(s['effort']),
+        '纯净环境' if s.get('setup') == 'clean' else '非纯净环境',
+        f"@{escape(s['author'])}",
+    ]
+    telemetry = telemetry_block(s.get('profile'))
+    kind = ' archived' if archived else ''
+    return f"""<article class="entry{kind}" data-sample="{escape(sample)}">{image}<strong>{escape(s['model'])}</strong>
       <small>{' · '.join(meta)}</small>
       <p>{escape(status)}</p><small>{usage}<br>{duration}</small>
-      <details><summary>{summary}</summary><ul>{detail}</ul></details>
+      {telemetry}
+      <details><summary>{summary}</summary>{strip}<ul>{detail}</ul></details>
       <a href="{REPO}/blob/main/submissions/{escape(sample)}/pelican.html">作品源码 ↗</a></article>"""
 
 
-def render(report, entries, upstream, preview_dir=None):
+def render(report, entries, upstream, preview_dir=None, *, session=None):
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).strftime('%Y.%m.%d')
-    cards = []
-    for s in sorted(entries,key=lambda x:x['sample'].split('_')[1],reverse=True):
-        cards.append(card(s,report,preview_dir=preview_dir))
+    ordered = sorted(entries, key=lambda x: x['sample'].split('_')[1], reverse=True)
+    gallery_entries = [s for s in ordered if passed_gates(s)]
+    archive_entries = [s for s in ordered if not passed_gates(s)]
+
+    needs_browser = (
+        preview_dir is not None
+        and session is None
+        and any((Path('submissions') / s['sample'] / 'pelican.html').exists() for s in ordered)
+    )
+    gallery_cards = []
+    archive_cards = []
+    if needs_browser:
+        with BrowserSession() as shared_session:
+            for s in gallery_entries:
+                gallery_cards.append(card(s, report, preview_dir=preview_dir, session=shared_session, archived=False))
+            for s in archive_entries:
+                archive_cards.append(card(s, report, preview_dir=preview_dir, session=shared_session, archived=True))
+    else:
+        for s in gallery_entries:
+            gallery_cards.append(card(s, report, preview_dir=preview_dir, session=session, archived=False))
+        for s in archive_entries:
+            archive_cards.append(card(s, report, preview_dir=preview_dir, session=session, archived=True))
+
     ranked = table(report['ranked']) or """<div class="empty"><strong>等待首组达标样本</strong>
-    <p>同一模型、客户端和思考档只需 1 份纯净环境、14 项全过且计量完整的样本，且同客户端套餐有换算依据即可上榜；当前样本/作者数与置信度档位会如实标出。</p></div>"""
-    estimates = table(report['estimates'])
+    <p>同一模型、客户端和思考档只需 1 份纯净环境、9 项硬门禁全过且计量完整的样本，且同客户端套餐有换算依据即可上榜；当前样本/作者数与置信度档位会如实标出。</p></div>"""
+    estimates = table(report.get('estimates', []))
+    archive_html = ''
+    if archive_cards:
+        archive_html = (
+            f'<details class="archive-section">'
+            f'<summary>实验记录（未达标归档 · {len(archive_cards)} 幅）</summary>'
+            '<p>以下投稿通过了 Layer A 安全与格式校验，但未全部通过 9 项浏览器运动硬门禁；'
+            '为避免幸存者偏差予以留档，不进入默认图鉴和任何榜单。</p>'
+            f'<div class="cards">{"".join(archive_cards)}</div></details>'
+        )
     template = Path('site.html').read_text(encoding='utf8')
     tokens = {
         '@REPO@': REPO,
         '@DATE@': today,
-        '@COUNT@': str(len(entries)),
+        '@COUNT@': str(len(gallery_entries)),
         '@AUTHORS@': str(len({s['author'] for s in entries})),
         '@PLANS@': str(len(report['ranked'])),
         '@UPSTREAM@': escape(upstream),
         '@RANK@': ranked,
-        '@LOW@': '<h2>低置信度估算</h2>'+estimates if estimates else '',
-        '@ENTRIES@': ''.join(cards) or '<p>还没有投稿。第一只会是谁画的？</p>',
+        '@LOW@': '<h2>低置信度估算</h2>' + estimates if estimates else '',
+        '@ENTRIES@': ''.join(gallery_cards) or '<p>还没有通过全部 9 项硬门禁的达标投稿。第一只会是谁画的？</p>',
+        '@ARCHIVE@': archive_html,
     }
     pattern = re.compile('|'.join(re.escape(k) for k in tokens))
     return pattern.sub(lambda m: tokens[m.group(0)], template)
@@ -127,7 +207,13 @@ if __name__ == '__main__':
     if out.exists():
         shutil.rmtree(out)
     out.mkdir()
-    html = render(json.loads(Path('report.json').read_text(encoding='utf8')),list(samples(Path('submissions'))),
-                  Path('upstream.txt').read_text(encoding='utf8').strip(),preview_dir=out/'previews')
-    (out/'index.html').write_text(html,encoding='utf8')
-    shutil.copyfile('report.json',out/'report.json')
+    rep = json.loads(Path('report.json').read_text(encoding='utf8'))
+    entries = rep['works'] if isinstance(rep.get('works'), list) else list(samples(Path('submissions')))
+    html = render(
+        rep,
+        entries,
+        Path('upstream.txt').read_text(encoding='utf8').strip(),
+        preview_dir=out / 'previews',
+    )
+    (out / 'index.html').write_text(html, encoding='utf8')
+    shutil.copyfile('report.json', out / 'report.json')
