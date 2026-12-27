@@ -12,7 +12,7 @@
 
 ## 纯净沙箱启动命令
 
-复用 `SKILL.md` 第 1 步创建的独立临时目录 `$RUN_DIR`（Windows 为 `$RunDir`，内含 `sandbox/` 与 `logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`），并将原始 JSON 输出保存到 `logs/` 目录下。
+复用 `SKILL.md` 第 1 步创建的独立临时目录 `$RUN_DIR`（Windows 为 `$RunDir`，内含 `sandbox/` 与 `logs/` 子目录，位于 Git 仓库外部；`sandbox/` 仅放入 `prompt.txt`、`TASK.md`、`svg_v1.py`、`render_probe.py`、`acceptance.py`、`ppm.py`），并将原始 JSON 输出保存到 `logs/` 目录下。
 
 关键隔离参数说明：
 
@@ -27,12 +27,12 @@
 ### Linux / macOS（bash）
 
 ```bash
-: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制四个题目文件到 \$RUN_DIR/sandbox}"
+: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制六个题目文件到 \$RUN_DIR/sandbox}"
 RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"
 RAW_LOG="$RUN_DIR/logs/claude-raw.json"
 mkdir -p "$RUN_DIR/logs" || exit 1
-for f in prompt.txt TASK.md acceptance.py ppm.py; do
+for f in prompt.txt TASK.md svg_v1.py render_probe.py acceptance.py ppm.py; do
   [ -f "$SANDBOX/$f" ] || { echo "缺少 $SANDBOX/$f" >&2; exit 1; }
 done
 
@@ -58,13 +58,13 @@ done
 ### Windows（PowerShell）
 
 ```powershell
-if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制四个题目文件到 `$RunDir\sandbox" }
+if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制六个题目文件到 `$RunDir\sandbox" }
 $RunDir  = (Resolve-Path -LiteralPath $RunDir).Path
 $Sandbox = Join-Path $RunDir "sandbox"
 $LogsDir = Join-Path $RunDir "logs"
 $RawLog  = Join-Path $LogsDir "claude-raw.json"
 New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
-foreach ($f in @("prompt.txt", "TASK.md", "acceptance.py", "ppm.py")) {
+foreach ($f in @("prompt.txt", "TASK.md", "svg_v1.py", "render_probe.py", "acceptance.py", "ppm.py")) {
   $p = Join-Path $Sandbox $f
   if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "缺少 $p" }
 }

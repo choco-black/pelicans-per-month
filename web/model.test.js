@@ -116,3 +116,53 @@ test('24h view combines only identical paths and keeps quota-specific stops', ()
   assert.equal(copiesAt(r, 20000, { ...price, multi: false }), 1)
   assert.equal(copiesAt(r, 480, { ...time, budget: 1998 }), 0)
 })
+
+import { isPassingWork, partitionWorks } from './model.js'
+test('3-tier partition isolates failed works in archive and keeps all 9/9 works in gallery', () => {
+  const rankedClean = {
+    sample: 'alice_20261227T010000Z',
+    evaluation_status: 'pass',
+    checks: { structure: null, loop: null },
+    qualified: true,
+    reasons: [],
+  }
+  const customPass = {
+    sample: 'bob_20261227T020000Z',
+    evaluation_status: 'pass',
+    checks: { structure: null, loop: null },
+    qualified: false,
+    reasons: ['非纯净环境'],
+  }
+  const failedMotion = {
+    sample: 'carol_20261227T030000Z',
+    evaluation_status: 'fail',
+    checks: { structure: null, pedaling: '双脚未跟随脚踏' },
+    qualified: false,
+    reasons: ['验收未全过'],
+  }
+  const preflightOnly = {
+    sample: 'dave_20261227T040000Z',
+    evaluation_status: 'preflight_only',
+    checks: { structure: null, visibility: '未执行浏览器终审' },
+    qualified: false,
+    reasons: ['未完成浏览器终审'],
+  }
+  assert.equal(isPassingWork(rankedClean), true)
+  assert.equal(isPassingWork(customPass), true)
+  assert.equal(isPassingWork(failedMotion), false)
+  assert.equal(isPassingWork(preflightOnly), false)
+
+  const { galleryWorks, archiveWorks } = partitionWorks({
+    works: [rankedClean, customPass, failedMotion, preflightOnly],
+    gallery: [rankedClean.sample, customPass.sample],
+    archive: [failedMotion.sample, preflightOnly.sample],
+  })
+  assert.deepEqual(
+    galleryWorks.map((w) => w.sample),
+    [rankedClean.sample, customPass.sample],
+  )
+  assert.deepEqual(
+    archiveWorks.map((w) => w.sample),
+    [failedMotion.sample, preflightOnly.sample],
+  )
+})

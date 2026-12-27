@@ -12,7 +12,7 @@
 
 ## 纯净沙箱启动命令
 
-复用 `SKILL.md` 第 1 步在仓库外部创建的唯一临时根目录 `$RUN_DIR` / `$RunDir`（其下 `sandbox/` 已仅放入 `prompt.txt`、`TASK.md`、`acceptance.py`、`ppm.py`），并确保在**登录、核查与执行前统一确定同一个专用纯净配置目录**（两种隔离方式二选一，不可混用）：
+复用 `SKILL.md` 第 1 步在仓库外部创建的唯一临时根目录 `$RUN_DIR` / `$RunDir`（其下 `sandbox/` 已仅放入 `prompt.txt`、`TASK.md`、`svg_v1.py`、`render_probe.py`、`acceptance.py`、`ppm.py`），并确保在**登录、核查与执行前统一确定同一个专用纯净配置目录**（两种隔离方式二选一，不可混用）：
 
 - **方式 A（推荐，独立 `--profile`）**：选用专用名称（如 `ppm-clean`，目录固定为 `~/.minimax-ppm-clean`，禁止沿用 `default`），确认其下无个人 `mcp.json`、无 `skills/`、无本地插件、无 `AGENTS.md`、无历史记忆，并在清除已继承的目录选择环境变量后完成一次独立登录：
   ```sh
@@ -120,7 +120,7 @@ beta:
 ### Linux / macOS（bash）
 
 ```bash
-: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制四个题目文件到 \$RUN_DIR/sandbox}"
+: "${RUN_DIR:?请先按 SKILL.md 第 1 步创建 RUN_DIR 并复制六个题目文件到 \$RUN_DIR/sandbox}"
 RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
 SANDBOX="$RUN_DIR/sandbox"
 CLEAN_CFG="$RUN_DIR/config/mcode-clean.yaml"
@@ -131,7 +131,7 @@ CLEAN_PROFILE="ppm-clean"
 CLEAN_DATA_DIR=""
 REQUIRE_PROVIDER_BLOCK="${MCODE_REQUIRE_PROVIDER_BLOCK:-1}"
 mkdir -p "$RUN_DIR/config" "$RUN_DIR/logs" "$DIAG_DIR" || exit 1
-for f in prompt.txt TASK.md acceptance.py ppm.py; do
+for f in prompt.txt TASK.md svg_v1.py render_probe.py acceptance.py ppm.py; do
   [ -f "$SANDBOX/$f" ] || { echo "缺少 $SANDBOX/$f" >&2; exit 1; }
 done
 
@@ -299,7 +299,7 @@ fi
 ### Windows（PowerShell）
 
 ```powershell
-if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制四个题目文件到 `$RunDir\sandbox" }
+if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制六个题目文件到 `$RunDir\sandbox" }
 $RunDir        = (Resolve-Path -LiteralPath $RunDir -ErrorAction Stop).Path
 $Sandbox       = Join-Path $RunDir "sandbox"
 $CfgDir        = Join-Path $RunDir "config"
@@ -314,7 +314,7 @@ $McodeDataDir  = ""
 $RequireProv   = if ($env:MCODE_REQUIRE_PROVIDER_BLOCK -eq "0") { "0" } else { "1" }
 $Region        = if ($env:MAVIS_REGION) { $env:MAVIS_REGION } else { "en" }
 New-Item -ItemType Directory -Force -Path $CfgDir, $LogDir, $DiagDir | Out-Null
-foreach ($f in @("prompt.txt", "TASK.md", "acceptance.py", "ppm.py")) {
+foreach ($f in @("prompt.txt", "TASK.md", "svg_v1.py", "render_probe.py", "acceptance.py", "ppm.py")) {
   $p = Join-Path $Sandbox $f
   if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "缺少 $p" }
 }

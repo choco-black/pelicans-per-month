@@ -7,10 +7,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from build_site import render
-from test_ppm import HTML, batch
+from test_ppm import HTML, PASS_CHECKS, SAMPLE_PROFILE, batch
 
 ROOT = Path(__file__).resolve().parent
-HTML_ALT = HTML.replace(b'M0 0', b'M1 1')
+HTML_ALT = HTML.replace(b'cx="450"', b'cx="455"')
 
 
 def find_bash():
@@ -37,8 +37,10 @@ class ReleaseTests(unittest.TestCase):
         self.git('init', '-q', '-b', 'main')
         self.git('config', 'user.name', 'tester')
         self.git('config', 'user.email', 'test@example.invalid')
-        shutil.copy(ROOT / 'ppm.py', '.')
-        shutil.copy(ROOT / 'acceptance.py', '.')
+        for mod in ('ppm.py', 'acceptance.py', 'svg_v1.py', 'render_probe.py'):
+            src = ROOT / mod
+            if src.is_file():
+                shutil.copy(src, '.')
         Path('submissions').mkdir()
         Path('submissions/.gitkeep').touch()
         self.git('add', '.')
@@ -51,6 +53,8 @@ class ReleaseTests(unittest.TestCase):
 
     @staticmethod
     def run_daily(check=False):
+        env = dict(os.environ, PYTHONUTF8='1', PPM_NO_BROWSER='1')
+        env.pop('PPM_REQUIRE_BROWSER', None)
         return subprocess.run(
             [BASH, DAILY_SH],
             check=check,
@@ -58,16 +62,23 @@ class ReleaseTests(unittest.TestCase):
             text=True,
             encoding='utf8',
             errors='replace',
-            env=dict(os.environ, PYTHONUTF8='1'),
+            env=env,
         )
 
     @staticmethod
     def write_bird(folder, html=HTML, setup='clean'):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / 'pelican.html').write_bytes(html)
-        m = batch()[0]
-        del m['author'], m['sample']
-        m.update(version='1', spec='v1', setup=setup)
+        m = dict(
+            model='test',
+            harness='cli',
+            effort='high',
+            version='1',
+            spec='v1',
+            setup=setup,
+            duration_ms=1000,
+            usage=dict(input=100, cache_read=0, cache_write=0, output=100),
+        )
         (folder / 'metadata.json').write_text(json.dumps(m), encoding='utf8')
 
     def release(self):
@@ -96,36 +107,30 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self.git('rev-parse', 'HEAD'), before)
 
     def test_sync_main_to_submissions_and_daily(self):
-        # Seed an old submission on both main and incoming (submissions).
         self.git('checkout', '-q', 'main')
         old_dir = Path('submissions/old_20261225T100000Z')
         self.write_bird(old_dir, html=HTML)
         self.git('add', '.')
         self.git('commit', '-qm', 'seed old submission')
         self.git('checkout', '-qB', 'incoming', 'main')
-        # A new valid submission lands on submissions (incoming).
         new_dir = Path('submissions/alice_20261226T091703Z')
         self.write_bird(new_dir, html=HTML_ALT)
         self.git('add', '.')
         self.git('commit', '-qm', 'new intake submission')
-        # Meanwhile on main, a maintainer deletes old_dir and updates a repo file.
         self.git('checkout', '-q', 'main')
         shutil.rmtree(old_dir)
         Path('README.md').write_text('updated on main\n', encoding='utf8')
         self.git('add', '-A')
         self.git('commit', '-qm', 'remove old submission on main')
-        # Sync main -> submissions (same merge operation as ppm.yml).
         self.git('checkout', '-q', 'incoming')
         self.git('merge', '--no-edit', 'main')
         self.git('update-ref', 'refs/remotes/origin/submissions', 'HEAD')
-        # Run daily.sh on main: must bring in ONLY new_dir and keep old_dir deleted.
         self.git('checkout', '-q', 'main')
         result = self.run_daily()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(new_dir.is_dir())
         self.assertFalse(old_dir.exists())
         self.assertEqual(Path('README.md').read_text(encoding='utf8'), 'updated on main\n')
-        # Sync published main back into submissions -> subsequent daily.sh is a no-op.
         published = self.git('rev-parse', 'HEAD')
         self.git('checkout', '-q', 'incoming')
         self.git('merge', '--no-edit', 'main')
@@ -145,11 +150,16 @@ class ReleaseTests(unittest.TestCase):
         shutil.copy(ROOT / 'site.html', '.')
         r = dict(group=['model', 'cli', 'low'], plan='<script>', ppm=120, usd=20,
                  per_usd=6, pph=40, n=5, authors=2, confidence='medium')
-        r_single = dict(group=['test', 'cli', 'high'], plan='single-plan', ppm=245, usd=20,
+        r_single = dict(group=['test', 'cli', 'high'], plan='single-plan',
+                        samples=['alice_20261226T091703Z'], ppm=245, usd=20,
                         per_usd=12.25, pph=3600.0, n=1, authors=1, confidence='low')
         entries = [
-            dict(batch(1)[0], author='alice', sample='alice_20261226T091703Z', setup='clean'),
-            dict(batch(1)[0], author='bob', sample='bob_20261226T091704Z', setup='custom', reasons=['非纯净环境']),
+            dict(batch(1)[0], author='alice', sample='alice_20261226T091703Z', setup='clean', qualified=True),
+            dict(batch(1)[0], author='bob', sample='bob_20261226T091704Z', setup='custom',
+                 reasons=['非纯净环境'], qualified=False),
+            dict(batch(1)[0], author='carol', sample='carol_20261226T091705Z', setup='clean',
+                 evaluation_status='fail', checks={**PASS_CHECKS, 'wings': '双翅未有效挥动'},
+                 profile={k: None for k in SAMPLE_PROFILE}, reasons=['验收未全过'], qualified=False),
         ]
         page = render(dict(ranked=[r, r_single], estimates=[]), entries, 'main')
         self.assertNotIn('<script>', page)
@@ -161,5 +171,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('已参与排名', page)
         self.assertIn('cli · high · 纯净环境 · @alice', page)
         self.assertIn('cli · high · 非纯净环境 · @bob', page)
-        self.assertIn('仅展出 · 非纯净环境', page)
+        self.assertIn('默认图鉴 · 非纯净环境', page)
+        self.assertIn('实验记录（未达标归档 · 1 幅）', page)
+        self.assertIn('双翅未有效挥动', page)
         self.assertIn('blob/main/submissions/', page)

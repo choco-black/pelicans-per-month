@@ -1056,3 +1056,95 @@ select {
     font-size: 16px;
   }
 }
+.entry img.strip {
+  width: 100%;
+  aspect-ratio: auto;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  margin: 10px 0;
+  background: #fff;
+}
+.telemetry {
+  margin: 14px 0;
+  padding: 12px 14px;
+  background: #fffdf8;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.telemetry dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin-top: 10px;
+}
+.telemetry dt {
+  font-size: 12px;
+  color: #59616b;
+}
+.telemetry dd {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: #202b3c;
+}
+.telemetry-summary {
+  color: #166859;
+  font-variant-numeric: tabular-nums;
+}
+.gate-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: #364051;
+}
+.gate-list li {
+  margin: 4px 0;
+}
+.archive-box {
+  margin-top: 32px;
+  padding: 16px 18px;
+  background: #f4efe2;
+  border: 1px dashed #c6bfa9;
+  border-radius: 16px;
+}
+.archive-box > summary {
+  font-size: 16px;
+  font-weight: 700;
+  color: #364051;
+}
+.archive-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+  gap: 14px;
+  margin-top: 14px;
+}
+.archive-grid button {
+  display: block;
+  text-align: left;
+  border-radius: 14px;
+  background: #fcfaf3;
+  border: 1px solid #d4cebe;
+  overflow: hidden;
+  padding-bottom: 12px;
+}
+.archive-grid img {
+  width: 100%;
+  aspect-ratio: 4/3;
+  object-fit: contain;
+  background: #fff;
+}
+.archive-grid strong,
+.archive-grid small {
+  display: block;
+  margin: 8px 12px 0;
+  overflow-wrap: anywhere;
+}
+.archive-grid strong {
+  font-size: 15px;
+}
+@media (max-width: 380px) {
+  .telemetry dl {
+    grid-template-columns: 1fr;
+  }
+}
