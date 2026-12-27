@@ -24,14 +24,14 @@ OpenCode 会分别读取 `XDG_CONFIG_HOME/opencode`（全局 `opencode.json` / `
 - `-m <provider/model>#<variant>`：v2.x 使用 `#variant` 后缀替代旧版 `--variant`（无思考变体或使用默认档时直接传 `-m <provider/model>`）。
 - 进程工作目录（`cwd`）直接设为 `$SANDBOX`（v2.x 移除了旧版 `--dir` 与 `--pure`）。
 - 隔离全部运行时目录：`XDG_CONFIG_HOME`、`OPENCODE_CONFIG_DIR`、`XDG_STATE_HOME`、`XDG_CACHE_HOME`、`XDG_DATA_HOME`，以及 Windows 下的 `APPDATA`，均指向本次新建的空子目录；并清除 `OPENCODE_CONFIG` 与 `OLDPWD`。
-- 计时前通过 `opencode auth export | ... opencode auth import --standalone` 将凭据导入本次专属的 `XDG_DATA_HOME`（全程内存管道传递，不保存密钥文件、不打印到日志）；如需使用最新/Beta 模型目录，可将宿主机只读的 `~/.cache/opencode/models.json` 复制到本次 `XDG_CACHE_HOME/opencode/models.json`。
+- 计时前通过 `opencode auth export` 导入本次专属的 `XDG_DATA_HOME`（`opencode auth import --standalone`，全程内存传递、不落盘明文导出文件，但凭据会写入独立 `opencode.db`，务必在运行及用量核验完毕后或异常退出时删除 `$ENV_ROOT/xdg_data`）；如需使用最新/Beta 模型目录，可将宿主机只读的 `~/.cache/opencode/models.json` 复制到本次 `XDG_CACHE_HOME/opencode/models.json`。
 - `OPENCODE_DISABLE_CLAUDE_CODE=1`：禁用 `~/.claude/CLAUDE.md`、`CLAUDE.md` 与 `~/.claude/skills` 自动读取。
 - `OPENCODE_DISABLE_EXTERNAL_SKILLS=1`：禁用 `~/.agents/skills` 等外部技能扫描。
 - `OPENCODE_DISABLE_DEFAULT_PLUGINS=1`：关闭默认内置外部插件。
 - `OPENCODE_DISABLE_PROJECT_CONFIG=1`：禁止向上递归查找项目配置与规则文件。
 - `OPENCODE_CONFIG_CONTENT='{"mcp":{},"instructions":[],"permission":{"task":"deny"}}'`：显式清空 MCP 与附加指令，并拒绝子 Agent 委派（v2.6.7 中自动映射为 `subagent: deny`）。
 
-启动前可用 `opencode debug paths` 与 `opencode debug config --standalone` 验证隔离：前者全部路径均位于本次临时目录内，后者仅列出本次空配置目录与内联 `OPENCODE_CONFIG_CONTENT` 文档（无任何宿主机规则/MCP/插件/自定义 Agent）。
+启动前可在**应用上述同一组隔离环境变量且位于 `$SANDBOX` 工作目录**下运行 `opencode debug paths` 与 `opencode debug config --standalone` 验证隔离：前者全部路径均位于本次临时目录内，后者仅列出本次空配置目录与内联 `OPENCODE_CONFIG_CONTENT` 文档（无任何宿主机规则/MCP/插件/自定义 Agent）。
 
 ### Linux / macOS（bash）
 
@@ -51,25 +51,38 @@ for f in prompt.txt TASK.md svg_v1.py render_probe.py acceptance.py ppm.py; do
   [ -f "$SANDBOX/$f" ] || { echo "缺少 $SANDBOX/$f" >&2; exit 1; }
 done
 
-# 计时前：将模型目录缓存（只读）与凭据导入本次独立 XDG_DATA_HOME（不落盘明文密钥）
+# 计时前：将模型目录缓存（只读）与凭据导入本次独立 XDG_DATA_HOME（不落盘明文导出文件）
 [ -f "${XDG_CACHE_HOME:-$HOME/.cache}/opencode/models.json" ] && \
   cp "${XDG_CACHE_HOME:-$HOME/.cache}/opencode/models.json" "$ENV_ROOT/xdg_cache/opencode/models.json"
 
-opencode auth export | (
-  cd "$SANDBOX" || exit 1
+(
+  set -euo pipefail
+  EXPORTED_CREDS="$(opencode auth export)"
+  [ -n "${EXPORTED_CREDS//[[:space:]]/}" ] || { echo "opencode auth export 返回空内容" >&2; exit 1; }
+  cd "$SANDBOX"
   unset OLDPWD OPENCODE_CONFIG
-  XDG_CONFIG_HOME="$ENV_ROOT/xdg_config" \
-  OPENCODE_CONFIG_DIR="$ENV_ROOT/xdg_config" \
-  XDG_STATE_HOME="$ENV_ROOT/xdg_state" \
-  XDG_CACHE_HOME="$ENV_ROOT/xdg_cache" \
-  XDG_DATA_HOME="$ENV_ROOT/xdg_data" \
-  OPENCODE_DISABLE_CLAUDE_CODE=1 \
-  OPENCODE_DISABLE_EXTERNAL_SKILLS=1 \
-  OPENCODE_DISABLE_DEFAULT_PLUGINS=1 \
-  OPENCODE_DISABLE_PROJECT_CONFIG=1 \
-  OPENCODE_CONFIG_CONTENT='{"mcp":{},"instructions":[],"permission":{"task":"deny"}}' \
-    opencode auth import --standalone
-) || exit 1
+  export \
+    XDG_CONFIG_HOME="$ENV_ROOT/xdg_config" \
+    OPENCODE_CONFIG_DIR="$ENV_ROOT/xdg_config" \
+    XDG_STATE_HOME="$ENV_ROOT/xdg_state" \
+    XDG_CACHE_HOME="$ENV_ROOT/xdg_cache" \
+    XDG_DATA_HOME="$ENV_ROOT/xdg_data" \
+    OPENCODE_DISABLE_CLAUDE_CODE=1 \
+    OPENCODE_DISABLE_EXTERNAL_SKILLS=1 \
+    OPENCODE_DISABLE_DEFAULT_PLUGINS=1 \
+    OPENCODE_DISABLE_PROJECT_CONFIG=1 \
+    OPENCODE_CONFIG_CONTENT='{"mcp":{},"instructions":[],"permission":{"task":"deny"}}'
+  printf '%s' "$EXPORTED_CREDS" | opencode auth import --standalone >/dev/null
+  unset EXPORTED_CREDS
+  # 可选：在计时前使用同一组隔离变量核验隔离路径与配置
+  # opencode debug paths && opencode debug config --standalone
+) || { rm -rf "$ENV_ROOT/xdg_data"; exit 1; }
+
+# 异常退出时清理独立凭据库；若需运行后核验 session_v2，请在核验完毕后执行 rm -rf "$ENV_ROOT/xdg_data"
+cleanup_creds_on_err() {
+  rm -rf "$ENV_ROOT/xdg_data" || echo "警告：请手动删除临时凭据目录 $ENV_ROOT/xdg_data" >&2
+}
+trap cleanup_creds_on_err ERR INT TERM
 
 PROMPT_TEXT="$(cat "$SANDBOX/prompt.txt")"
 
@@ -98,11 +111,14 @@ PROMPT_TEXT="$(cat "$SANDBOX/prompt.txt")"
       < /dev/null \
       > "$RAW_LOG"
 )
+trap - ERR INT TERM
+# 完成用量解析与可选 opencode.db 核验后，立即删除含导入凭据的独立数据目录：
+# rm -rf "$ENV_ROOT/xdg_data"
 ```
 
 ### Windows（PowerShell）
 
-> **Windows 传参提示**：通过 npm 全局安装的 `opencode.CMD` 批处理包装器在接收多行 UTF-8 提示词时可能经由 `cmd.exe` 截断或损坏换行；建议直接调用同目录下的 `node_modules\@opencode\cli\bin\opencode.exe`（或由 Python `subprocess.Popen` 直接拉起该 `.exe` 并设 `stdin=subprocess.DEVNULL`）。同时务必将 `APPDATA` 指向空目录以隔离 `%APPDATA%\opencode\skills`。
+> **Windows 传参与并行提示**：通过 npm 全局安装的 `opencode.CMD` 批处理包装器在接收多行 UTF-8 提示词时可能经由 `cmd.exe` 截断或损坏换行，因此下方脚本禁止回退到 `.cmd`/`.bat`，要求直接调用原生 `opencode.exe`。同时务必将 `APPDATA` 指向空目录以隔离 `%APPDATA%\opencode\skills`。**多任务并行时**，每个任务必须在独立的 PowerShell / Python 子进程中执行（通过 `ProcessStartInfo.Environment` 或 `subprocess.Popen(env=...)` 传入隔离环境），切勿在同一 PowerShell 进程的并行 runspace 中共享修改进程环境变量。
 
 ```powershell
 if (-not $RunDir) { throw "请先按 SKILL.md 第 1 步创建 `$RunDir 并复制六个题目文件到 `$RunDir\sandbox" }
@@ -130,12 +146,13 @@ if (Test-Path -LiteralPath $ModelsCache -PathType Leaf) {
 $OpencodeCmd = (Get-Command opencode -ErrorAction Stop).Source
 $OpencodeExe = Join-Path (Split-Path $OpencodeCmd -Parent) "node_modules\@opencode\cli\bin\opencode.exe"
 if (-not (Test-Path -LiteralPath $OpencodeExe -PathType Leaf)) { $OpencodeExe = $OpencodeCmd }
-
-# 计时前在内存中导出凭据（绝不打印或落盘）
-$ExportedCreds = (& $OpencodeExe auth export | Out-String)
-if ($LASTEXITCODE -ne 0 -or -not $ExportedCreds.Trim()) { throw "opencode auth export 失败" }
+if ($OpencodeExe -match '\.(cmd|bat)$') {
+  throw "解析到批处理包装器 $OpencodeExe，无法安全传递多行 UTF-8 prompt.txt；请将 `$OpencodeExe 指向原生 opencode.exe"
+}
 
 $PromptText        = Get-Content -LiteralPath (Join-Path $Sandbox "prompt.txt") -Raw -Encoding utf8
+$ExportedCreds     = $null
+$runSucceeded      = $false
 $pushed            = $false
 $prevConsoleOutEnc = [Console]::OutputEncoding
 $envBackup         = @{}
@@ -155,6 +172,10 @@ $overrides         = @{
 }
 
 try {
+  # 计时前先在宿主机环境中导出凭据到内存（绝不打印或落盘）
+  $ExportedCreds = (& $OpencodeExe auth export | Out-String)
+  if ($LASTEXITCODE -ne 0 -or -not $ExportedCreds.Trim()) { throw "opencode auth export 失败" }
+
   [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
   foreach ($k in $overrides.Keys) {
     $envBackup[$k] = [Environment]::GetEnvironmentVariable($k, "Process")
@@ -163,7 +184,7 @@ try {
   Push-Location -LiteralPath $Sandbox -ErrorAction Stop
   $pushed = $true
 
-  # 计时前导入凭据到隔离 XDG_DATA_HOME
+  # 计时前导入凭据到隔离 XDG_DATA_HOME（可选：在此处执行 opencode debug paths / debug config --standalone 核验）
   $ExportedCreds | & $OpencodeExe auth import --standalone | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "opencode auth import --standalone 失败" }
   $ExportedCreds = $null
@@ -178,16 +199,28 @@ try {
     -m opencode-go/deepseek-v4.1-flash#high `
     $PromptText `
     | Out-File -LiteralPath $RawLog -Encoding utf8
+  if ($LASTEXITCODE -eq 0) { $runSucceeded = $true }
 } finally {
+  $ExportedCreds = $null
+  Remove-Variable -Name ExportedCreds -ErrorAction SilentlyContinue
   if ($pushed) { Pop-Location }
   [Console]::OutputEncoding = $prevConsoleOutEnc
   foreach ($k in $envBackup.Keys) {
     [Environment]::SetEnvironmentVariable($k, $envBackup[$k], "Process")
   }
+  if (-not $runSucceeded -and (Test-Path -LiteralPath $XdgData)) {
+    try {
+      Remove-Item -LiteralPath $XdgData -Recurse -Force -ErrorAction Stop
+    } catch {
+      Write-Warning "未能自动删除临时凭据目录 $XdgData，请手动清理：$_"
+    }
+  }
 }
+# 完成用量解析与可选 opencode.db 核验后，立即删除含导入凭据的独立数据目录：
+# Remove-Item -LiteralPath $XdgData -Recurse -Force
 ```
 
-> **旧版 OpenCode v1.x 兼容备注**：若仍使用 `1.x` 系列 CLI（支持 `--pure`、`--dir <sandbox>`、`--variant <level>` 且凭据存放在 `XDG_DATA_HOME/opencode/auth.json`），可保持 `XDG_DATA_HOME` 不变并仅重定向 `XDG_CONFIG_HOME` 与 `OPENCODE_CONFIG_DIR` 后使用 `--pure --dir "$SANDBOX" --variant <level>`。
+> **旧版 OpenCode v1.x 兼容备注**：若仍使用 `1.x` 系列 CLI（支持 `--pure`、`--dir <sandbox>`、`--variant <level>` 且凭据存放在 `XDG_DATA_HOME/opencode/auth.json`），**仍须保留上述全部共用隔离环境变量**（清除 `OPENCODE_CONFIG`、重定向 `XDG_CONFIG_HOME`/`OPENCODE_CONFIG_DIR` 与 Windows `APPDATA`、设置 `OPENCODE_DISABLE_CLAUDE_CODE=1`、`OPENCODE_DISABLE_EXTERNAL_SKILLS=1`、`OPENCODE_DISABLE_DEFAULT_PLUGINS=1`、`OPENCODE_DISABLE_PROJECT_CONFIG=1` 以及 `OPENCODE_CONFIG_CONTENT='{"mcp":{},"instructions":[],"permission":{"task":"deny"}}'`），仅保持 `XDG_DATA_HOME` 不变以复用 `auth.json`，并将 CLI 参数替换为 `--pure --dir "$SANDBOX" --variant <level>`。
 
 ## 模型与思考档参数
 
