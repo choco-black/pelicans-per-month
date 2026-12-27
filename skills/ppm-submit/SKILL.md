@@ -29,7 +29,7 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
 | Codex CLI | `codex-cli` | 原生 `clean`（独立 `CODEX_HOME` + `skills.include_instructions=false` + `skills.bundled.enabled=false`，零挪动宿主机配置） | `codex exec --json` | 支持 | [codex.md](references/codex.md) |
 | Gemini CLI | `gemini-cli` | `clean`（`GEMINI_CLI_SYSTEM_SETTINGS_PATH` + `-e none`） | **`-o json`**（勿用 `stream-json`） | 支持 | [gemini.md](references/gemini.md) |
 | Antigravity CLI | `agy-cli` | 条件 `clean`（需核查 `~/.gemini/config/` 无生效自定义规则/插件/Hooks，否则 `custom`） | `--output-format json` / `stream-json` | 支持 | [agy.md](references/agy.md) |
-| OpenCode | `opencode` | 原生 `clean`（同时覆盖 `XDG_CONFIG_HOME` 与 `OPENCODE_CONFIG_DIR`） | `opencode run --format json` / `export` | 支持 | [opencode.md](references/opencode.md) |
+| OpenCode | `opencode` | 原生 `clean`（v2.x：`--standalone --title` + 独立 `XDG_*`/`APPDATA` + `auth export/import`；v1.x：`XDG_CONFIG_HOME` + `OPENCODE_CONFIG_DIR`） | `opencode run --standalone --format json` | 支持 | [opencode.md](references/opencode.md) |
 | Devin CLI | `devin-cli` | 条件 `clean`（需核查原生全局 rules/skills 为空；Windows 原生无 `--sandbox`） | `--export <file.json>` (ATIF-v1.7) | 支持 | [devin.md](references/devin.md) |
 | Qwen Code | `qwen-code` | 原生 `clean`（`--safe-mode` 保留登录态） | `--output-format json`（`stats.models`） | 支持 | [qwen.md](references/qwen.md) |
 | Factory Droid CLI | `factory-droid` | 条件 `clean`（须确认 `~/.factory/`、`~/.agents/skills/` 无个人自定义技能/插件且无组织托管规则/hooks，并配合 `--only-tools` 或清空 MCP；否则 `custom`） | `droid exec -o json` / `stream-json` | 支持 | [droid.md](references/droid.md) |
