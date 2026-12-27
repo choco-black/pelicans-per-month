@@ -84,6 +84,10 @@ HALF_H = CANVAS_HEIGHT // 2  # 450
 
 UNIFORM_TIMES_MS: tuple[int, ...] = tuple(i * 100 for i in range(60))
 BASE_TC_TIMES_MS: tuple[int, ...] = tuple(i * 250 for i in range(24))
+# Non-harmonic 6-frame strip indices within the 24-frame 6s cycle (0.25s step):
+# t = [0.0, 0.5, 1.25, 2.25, 3.5, 4.75]s — avoids integer-second aliasing on
+# 1s / 2s / 3s periodic wing, pedal, and juggling cycles.
+STRIP_FRAME_INDICES_24: tuple[int, ...] = (0, 2, 5, 9, 14, 19)
 ISO_16_TIMES_MS: tuple[int, ...] = tuple(i * 375 for i in range(16))
 ISO_8_TIMES_MS: tuple[int, ...] = tuple(i * 750 for i in range(8))
 WHEEL_24_TIMES_MS: tuple[int, ...] = tuple(i * 250 for i in range(24))
@@ -501,14 +505,33 @@ def _safe_preview_paths(out_dir: Path | str, sample_id: str) -> tuple[Path, Path
     return webp_path, strip_path
 
 
+def _strip_frame_indices(frame_count: int) -> list[int]:
+    """Select 6 non-harmonic frame indices spanning the cycle (exact `[0, 2, 5, 9, 14, 19]` for 24 frames)."""
+    if frame_count < 6:
+        raise ValueError('至少需要 6 帧真彩渲染图才能生成预览')
+    base_n = len(BASE_TC_TIMES_MS)
+    if frame_count == base_n:
+        return list(STRIP_FRAME_INDICES_24)
+    indices: list[int] = []
+    prev = -1
+    total = len(STRIP_FRAME_INDICES_24)
+    for pos, ref_idx in enumerate(STRIP_FRAME_INDICES_24):
+        scaled = int(round(ref_idx * frame_count / base_n))
+        low = prev + 1
+        high = frame_count - (total - pos)
+        chosen = max(low, min(high, scaled))
+        indices.append(chosen)
+        prev = chosen
+    return indices
+
+
 def save_previews_from_frames(
     tc_frames: list[np.ndarray],
     out_dir: Path | str,
     sample_id: str,
 ) -> dict[str, Path]:
-    """Write `<sample_id>.webp` (animated 6s) and `<sample_id>_strip.png` (6-frame 3x2 sheet)."""
-    if len(tc_frames) < 6:
-        raise ValueError('至少需要 6 帧真彩渲染图才能生成预览')
+    """Write `<sample_id>.webp` (animated 6s) and `<sample_id>_strip.png` (6-frame 3x2 non-harmonic sheet)."""
+    indices = _strip_frame_indices(len(tc_frames))
     webp_path, strip_path = _safe_preview_paths(out_dir, sample_id)
     pil_frames = [Image.fromarray(arr, mode='RGB') for arr in tc_frames]
 
@@ -529,8 +552,6 @@ def save_previews_from_frames(
     sheet_w = tile_w * 3 + gap * 2
     sheet_h = tile_h * 2 + gap
     sheet = Image.new('RGB', (sheet_w, sheet_h), (226, 232, 240))
-    n = len(pil_frames)
-    indices = [int(round(i * n / 6)) % n for i in range(6)]
     for pos, idx in enumerate(indices):
         tile = pil_frames[idx].resize((tile_w, tile_h), Image.Resampling.LANCZOS)
         row, col = divmod(pos, 3)

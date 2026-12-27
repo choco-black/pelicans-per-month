@@ -209,6 +209,35 @@ class GeometryAndSignalTests(unittest.TestCase):
             self.assertTrue(ok_paths['webp'].is_file())
             self.assertTrue(ok_paths['strip'].is_file())
 
+    def test_save_previews_strip_uses_non_harmonic_24frame_phases(self):
+        expected_indices = [0, 2, 5, 9, 14, 19]
+        self.assertEqual(render_probe._strip_frame_indices(24), expected_indices)
+        expected_times_ms = [render_probe.BASE_TC_TIMES_MS[i] for i in expected_indices]
+        self.assertEqual(expected_times_ms, [0, 500, 1250, 2250, 3500, 4750])
+        self.assertTrue(any(t % 1000 != 0 for t in expected_times_ms))
+
+        # Non-24 frame counts still produce 6 strictly increasing in-bounds indices.
+        for n in (6, 7, 12, 30, 48):
+            idxs = render_probe._strip_frame_indices(n)
+            self.assertEqual(len(idxs), 6)
+            self.assertEqual(idxs, sorted(set(idxs)))
+            self.assertGreaterEqual(idxs[0], 0)
+            self.assertLess(idxs[-1], n)
+
+        # Render 24 distinct solid-color frames and verify each strip tile picks the exact non-harmonic frame.
+        colors = [(i * 10, 255 - i * 10, (i * 37) % 256) for i in range(24)]
+        frames = [np.full((30, 40, 3), col, dtype=np.uint8) for col in colors]
+        with TemporaryDirectory() as tmp:
+            written = render_probe.save_previews_from_frames(frames, tmp, 'phase_test_20261227T100000Z')
+            with Image.open(written['strip']) as im:
+                self.assertEqual(im.size, (1204, 602))
+                arr = np.asarray(im.convert('RGB'))
+                for pos, frame_idx in enumerate(expected_indices):
+                    row, col = divmod(pos, 3)
+                    cx = col * 402 + 200
+                    cy = row * 302 + 150
+                    self.assertEqual(tuple(int(v) for v in arr[cy, cx]), colors[frame_idx])
+
     def test_eval_pedals_missing_frame_preserves_phase_timestamps(self):
         # 16 iso frames at 375ms intervals, wheel turning 2 full clockwise revs/6s (120 deg/s).
         ts = list(render_probe.ISO_16_TIMES_MS)

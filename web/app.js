@@ -31,7 +31,7 @@ const stripPreview = (s) =>
   encodeURIComponent(s.sample) +
   '_strip.png" alt="' +
   esc(model(s.model)) +
-  ' 6 帧关键时刻总览（0–5 秒）">'
+  ' 6 帧关键时刻总览（0 / 0.5 / 1.25 / 2.25 / 3.5 / 4.75 秒）">'
 const caption = (s) =>
   esc(model(s.model) + ' · ' + s.effort + ' · @' + s.author)
 
@@ -239,7 +239,7 @@ function start(data) {
       <p>${esc(statusText(s))}</p>
       <small>${usageSummary(s)}</small>
       ${telemetrySection(s.profile)}
-      <details open><summary>6 帧关键时刻总览（0–5 秒）</summary>${stripPreview(s)}</details>
+      <details open><summary>6 帧关键时刻总览（0 / 0.5 / 1.25 / 2.25 / 3.5 / 4.75 秒）</summary>${stripPreview(s)}</details>
       <details${archived ? ' open' : ''}><summary>${esc(gateSummary(s))}</summary>${gateList(s)}</details>
       <a href="${repo}/blob/main/submissions/${encodeURIComponent(s.sample)}/pelican.html">作品源码 ↗</a>
     </article>`
