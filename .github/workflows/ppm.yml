@@ -95,6 +95,9 @@ jobs:
           sparse-checkout: |
             /data/adopted.csv
             /data/conventions.json
+            /derived/points.json
+            /data/research/kimi-allegretto-k31-pro-coefficients-round1-2026-11-29.json
+            /data/research/opencode-go-kimi-k31-pro-limit-round2-2026-11-25.json
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

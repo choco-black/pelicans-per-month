@@ -2,6 +2,7 @@
   scroll-margin-top: 16px;
 }
 .rank-tools {
+  margin-top: 17px;
   gap: 12px;
 }
 .rank-filters {
@@ -321,6 +322,7 @@
   }
 }
 .rank-end {
+  justify-content: flex-end;
   font-size: 13px;
   margin-top: 12px;
   color: var(--sub);
@@ -548,10 +550,9 @@
   }
   .results tbody tr {
     display: grid;
-    grid-template-columns: 28px minmax(0, 1fr) minmax(
-        0,
-        0.5fr
-      ) 86px 76px 80px 36px;
+    grid-template-columns:
+      28px minmax(0, 1fr) minmax(0, 0.5fr)
+      86px 76px 80px 36px;
     grid-template-areas:
       'place plan plan plan effort cost pick'
       'main main main main main main main'

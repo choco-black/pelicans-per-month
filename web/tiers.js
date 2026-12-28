@@ -8,6 +8,10 @@ const roles = new Map([
   ['gemini-4-neon', 'main'],
   ['kimi-k3.1-pro', 'main'],
   ['minimax-m4', 'main'],
+  ['glm-5.3', 'main'],
+  ['hy4', 'main'],
+  ['grok-4.6', 'main'],
+  ['grok-4.7', 'main'],
   ['gpt-5.6-luna', 'fast'],
   ['gpt-6-luna', 'fast'],
   ['gemini-4-hydrogen', 'fast'],
@@ -15,6 +19,8 @@ const roles = new Map([
   ['kimi-k3.2-flash', 'fast'],
   ['minimax-m3.1-flash', 'fast'],
   ['deepseek-v4.1-flash', 'fast'],
+  ['glm-5.3-flash', 'fast'],
+  ['hy4-flash', 'fast'],
 ])
 
 export const roleNames = {
@@ -47,6 +53,8 @@ export function resolveRole(ids, requested) {
 const missing = new Map([
   ['no subscription', '暂无匹配的订阅额度'],
   ['missing or ambiguous weights', '缺少明确的分项计费权重'],
+  ['unverified plan weights', '套餐权重未通过校验'],
+  ['unpriced cache writes', '缺少缓存写入费率'],
   ['no write rate', '缺少缓存写入费率'],
 ])
 
@@ -67,9 +75,10 @@ export function coverage({
     .map(([model, works]) => {
       const rows = ranked.filter((r) => r.group[0] === model)
       const plans = new Set(rows.map((r) => r.plan)).size
+      const gaps = skipped.filter((r) => r.group[0] === model)
       const reasons = new Set(
-        skipped
-          .filter((r) => r.group[0] === model)
+        gaps
+          .filter((r) => r.client_matched !== false)
           .map((r) => missing.get(r.reason))
           .filter(Boolean),
       )
@@ -78,6 +87,8 @@ export function coverage({
       else if (projections.some((r) => r.group[0] === model))
         reason = '仅有跨客户端估算'
       else if (reasons.size) reason = [...reasons].join('、')
+      else if (gaps.length && gaps.every((r) => r.client_matched === false))
+        reason = '暂无同客户端套餐'
       else if (works.every((w) => w.qualified === false))
         reason = '暂缺符合上榜条件的样本'
       else reason = '暂无同客户端的换算依据'

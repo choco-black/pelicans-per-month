@@ -68,8 +68,7 @@
 <main id="fallback">
 <nav><strong>Pelicans Per Month</strong><a href="@REPO@/blob/main/TASK.md">公开题面</a><a href="@REPO@/blob/main/SPEC.md">计算规范</a><a href="report.json">数据 JSON</a><a href="@REPO@">GitHub ↗</a></nav>
 <section class="hero"><div>
-<h1>一份 AI 订阅，<wbr>每月能画几只鹈鹕？</h1>
-<p>用骑独轮车、抛接三球的达标作品估算产量。计入调试和返工，不计限速。</p>
+<h1>AI 订阅月产量榜</h1>
 <a class="cta" href="@REPO@/blob/main/SUBMISSION_PROMPT.md">投稿一只 ↗</a> @MAIL@</div>
 <svg viewBox="0 0 320 275" aria-hidden="true" stroke="#143f38" stroke-width="5" fill="none" stroke-linejoin="round" stroke-linecap="round">
 <circle cx="157" cy="129" r="126" fill="#f9dc91" stroke="none"/>
@@ -79,16 +78,14 @@
 <circle cx="172" cy="64" r="5" fill="#143f38"/><circle cx="80" cy="68" r="13" fill="#ef4444"/><circle cx="147" cy="19" r="13" fill="#fbbf24"/><circle cx="224" cy="38" r="13" fill="#2563eb"/>
 </svg></section>
 <div class="metrics"><div><b>@COUNT@</b>达标作品</div><div><b>@AUTHORS@</b>署名作者</div><div><b>@PLANS@</b>上榜组合</div></div>
-<h2>单份套餐月产量排行（全部模型混排）</h2>
-<p>静态表按产量混排主力与快速模型。产量不代表画质。启用交互页面后，可按模型定位分开比较。</p>
-<aside class="notice"><strong>纯娱乐，不构成任何购买建议。</strong><span>仅用 9 项验收全过、计量完整的纯净环境作品，不统计成功率。更新于 @DATE@（北京时间）。</span></aside>
-<p>月费以美元计。套餐、模型、客户端和思考档共同决定每行数据。共用额度的组合不能相加。</p>
+<h2>单份套餐月产量（混排）</h2>
+<aside class="notice"><strong>纯娱乐，不构成购买建议。</strong><span>@DATE@ 更新</span></aside>
 @RANK@
-<details><summary>置信度怎么读？</summary><p>low、medium、high 分别表示低、中、高。单份样本即可上榜。中档至少需要 5 份样本和 2 位作者，高档至少需要 10 份样本和 3 位作者。样本差异和上游数据的可靠程度也会影响最终档位。</p></details>
+<details><summary>统计口径</summary><p>美元月费，含返工，不计限速。置信度 low / medium / high 分别为低、中、高。共用额度不可叠加。</p></details>
 @LOW@
 <h2>默认图鉴（达标作品）</h2><div class="cards">@ENTRIES@</div>
 @ARCHIVE@
-<footer><span>每天北京时间 00:00 启动更新 · 仅发布白名单重建 SVG 预览与 CI 渲染 6 帧总览</span><a href="https://github.com/Fei-Craft/real-api-pricing/tree/@UPSTREAM@">价格与额度 · real-api-pricing ↗</a></footer>
+<footer><span>PPM v1</span><a href="https://github.com/Fei-Craft/real-api-pricing/tree/@UPSTREAM@">价格与额度 · real-api-pricing ↗</a></footer>
 </main>
 <div id="app" hidden data-theme="retro" data-date="@DATE@"></div>
 </html>

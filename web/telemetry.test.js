@@ -16,7 +16,15 @@ test('continuous physical telemetry formats units accurately and never fakes 0 f
   assert.equal(formatMetric('wheel_radius_px', 118.44), '118.4 px')
 
   // Unmeasurable values MUST show '—', never '0'
-  for (const bad of [null, undefined, Number.NaN, Infinity, -Infinity, '1.2', false]) {
+  for (const bad of [
+    null,
+    undefined,
+    Number.NaN,
+    Infinity,
+    -Infinity,
+    '1.2',
+    false,
+  ]) {
     assert.equal(formatMetric('wing_sweep_r', bad), '—')
     assert.equal(formatMetric('post_catch_wing_response_r', bad), '—')
     assert.equal(formatMetric('ball_airborne_ratio', bad), '—')
@@ -40,7 +48,8 @@ test('telemetry HTML omits PASS/FAIL, scores, and badges', () => {
   assert.ok(html.includes('2 球'))
   assert.ok(html.includes('0.22 R/s'))
   assert.ok(html.includes('<dt>接球翼端响应</dt><dd>—</dd>'))
-  assert.ok(html.includes('不设及格线、不打分、不排名'))
+  assert.ok(html.includes('运动遥测'))
+  assert.doesNotMatch(html, /评分|及格线|排名/)
   assert.doesNotMatch(html, /\b(PASS|FAIL|SCORE|GRADE|BADGE)\b/i)
 
   const summary = telemetrySummary({

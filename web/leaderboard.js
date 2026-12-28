@@ -23,34 +23,22 @@ import {
   rankingFilters,
   rankRows,
 } from './ranking.js'
-import { describeRole, roleBar, roleTag, showRoles } from './model-guide.js'
+import { selectRole, roleBar, roleTag, showRoles } from './model-guide.js'
 import { inRole, modelRole, roleName, roleNames } from './tiers.js'
 
-const guides = {
-  ppm: '按一份套餐的月额度估算，横条越长，月产量越高。',
-  per_usd: '月产量取整前除以月费，数值越高，同样的钱能画得越多。',
-  pph: '按单个实例的耗时中位数换算。共用样本的套餐速度相同。',
-}
 const name = (r) => label(r) + ' · ' + r.group[2]
 
 function methodology(repo) {
   drawer(
-    '榜单怎么看？',
+    '统计口径',
     `<div class="guide">
-    <h3>每一行代表什么？</h3>
-    <p>一个套餐搭配一种模型、客户端和思考档。不同思考档分别列出，同名档位不代表能力相同。同一份作品可以换算多个套餐，共用的额度不能相加。</p>
-    <h3>三个指标分别回答什么问题？</h3>
     <dl>
-      <dt>一份订阅每月能画几只？</dt><dd>月产量 = 单份月额度 ÷ 每只的典型消耗，向下取整。消耗按样本的加权 Token 用量取中位数，包含调试与返工。</dd>
-      <dt>每花一美元能画几只？</dt><dd>每美元产量用取整前的月产量除以月费，保留三位小数。</dd>
-      <dt>一小时能画几只？</dt><dd>每小时产量用 1 小时除以单只耗时的中位数。多买订阅只增加额度，不会加快单个实例的速度。</dd>
+      <dt>月产量</dt><dd>单份月额度 ÷ 单只加权消耗中位数，向下取整。含返工，不计限速。</dd>
+      <dt>每美元产量</dt><dd>取整前月产量 ÷ 美元月费。</dd>
+      <dt>每小时产量</dt><dd>3,600 秒 ÷ 单实例耗时中位数（秒）。</dd>
+      <dt>排名</dt><dd>按当前筛选结果降序排列，同值并列。共享额度不可叠加。</dd>
+      <dt>置信度</dt><dd>中档至少 5 份样本、2 位作者。高档至少 10 份、3 位。受离散度和上游数据限制。</dd>
     </dl>
-    <h3>名次和横条怎么读？</h3>
-    <p>名次只在当前筛选结果内比较，数值相同则并列。横条从零开始，最长的一条对应当前最高值。「每套餐只看最高」保留该指标并列最高的所有组合。</p>
-    <h3>为什么会标低置信度？</h3>
-    <p>榜单只收录纯净环境、9 项验收全过、计量完整且有同客户端换算依据的样本。一份即可上榜，单个样本的结果可能波动很大。</p>
-    <p>中档至少要有 5 份样本和 2 位作者，高档至少需要 10 份样本和 3 位作者。样本差异及上游额度、价格的可靠程度也会影响最终档位。</p>
-    <p>月产量是额度估算，不计限速，也不衡量成功率或画风。纯娱乐，不构成购买建议。</p>
     <div class="row"><a href="${repo}/blob/main/SPEC.md">完整计算规范 ↗</a><a href="report.json">数据 JSON</a></div>
   </div>`,
   )
@@ -83,12 +71,9 @@ function sideBySide(rows, { thumbnail, detail, openGallery, look }, compare) {
       <span class="track"><i style="width:${best ? (r[id] / best) * 100 : 0}%"></i></span>`,
     )
   })
-  const mixed = unique(rows.map((r) => modelRole(r.group[0]))).length > 1
   drawer(
-    '所选组合对比',
+    '单份套餐对比',
     `<div class="side-by-side">
-    <p>每个套餐按一份计算。每行横条按该行最高值缩放。</p>
-    ${mixed ? '<p class="projection">所选模型定位不同，产量高低不能说明作品质量。</p>' : ''}
     <div class="scroll" tabindex="0" role="region" aria-label="所选组合对比">
       <table style="--plans: ${rows.length}">
         <thead><tr><th scope="col">套餐</th>${rows
@@ -128,8 +113,7 @@ export function leaderboard(data, links, compare, config) {
   const root = $('leaderboard')
   let state = rankingFilters(data, config)
   const roles = roleBar(data, links.models)
-  if (!config?.role && links.models.some((m) => modelRole(m.model) === 'main'))
-    state.role = 'main'
+  if (!data.some((r) => inRole(r.group[0], state.role))) state.role = 'all'
   const entries = new Map(data.map((r) => [entryId(r), r]))
   const selected = new Set(
     Array.isArray(config?.selected)
@@ -172,7 +156,7 @@ export function leaderboard(data, links, compare, config) {
     <div class="row"><span id="rankCount" role="status"></span><button id="clearRank" class="text-link">清除筛选</button>
       <label><input type="checkbox" id="bestOnly" ${state.best ? 'checked' : ''}>每套餐只看最高</label></div>
     <div class="row"><button class="text-link" id="listGallery">${icon('images')} <span></span></button>
-      <button class="text-link" id="aboutRank">${icon('circle-help')} 榜单说明</button></div>
+      <button class="text-link" id="aboutRank">${icon('circle-help')} 统计口径</button></div>
   </div>
   <div class="rank-surface">
     <table class="results">
@@ -187,7 +171,7 @@ export function leaderboard(data, links, compare, config) {
     </table>
     <div id="rankEmpty" class="empty-state" hidden></div>
   </div>
-  <div class="rank-end line"><span id="rankNote"></span><button id="backTop">${icon('arrow-up')} 回到榜首</button></div>
+  <div class="rank-end line"><button id="backTop">${icon('arrow-up')} 回到榜首</button></div>
   <aside id="picked" hidden aria-label="已选组合">
     <div class="row"><strong id="pickedCount" role="status"></strong><button id="clearPicked">清空</button></div>
     <button id="comparePicked" class="btn primary">${icon('git-compare-arrows')} 并排对比</button>
@@ -232,7 +216,7 @@ export function leaderboard(data, links, compare, config) {
       else th.removeAttribute('aria-sort')
     }
     $('rankRows').innerHTML = result.map(rowHtml).join('')
-    $('rankCount').textContent = rows.length + ' 个组合'
+    $('rankCount').textContent = rows.length + ' 组'
     $('listGallery').querySelector('span').textContent =
       '入榜样本（' + count + '）'
     $('listGallery').title = '查看 ' + count + ' 份入榜样本'
@@ -250,7 +234,6 @@ export function leaderboard(data, links, compare, config) {
     $('rankEmpty').hidden = !!rows.length
     root.querySelector('.results').hidden = !rows.length
     $('backTop').hidden = !rows.length
-    $('rankNote').textContent = rows.length ? guides[state.metric] : ''
     if (!rows.length) {
       const matches =
         state.role !== 'all' && rankRows(data, { ...state, role: 'all' })
@@ -266,7 +249,7 @@ export function leaderboard(data, links, compare, config) {
           match([m.model]),
       )
       $('rankEmpty').innerHTML = data.length
-        ? `<strong>${unpriced.length ? '已有达标作品，暂时无法估算月产量' : '当前分组没有匹配的组合'}</strong>
+        ? `<strong>${unpriced.length ? '已收录，暂无换算' : '无匹配组合'}</strong>
           ${
             unpriced.length
               ? unpriced
@@ -276,13 +259,13 @@ export function leaderboard(data, links, compare, config) {
               <small>${esc(m.reason)}</small><b>查看 ${m.works.length} 幅作品</b></button>`,
                   )
                   .join('')
-              : '<p>换个关键词、调整筛选条件，或查看其他分组。</p>'
+              : ''
           }
           <div class="row">
           ${alternative ? `<button class="btn primary" data-role="${alternative}">切换到${roleNames[alternative]}</button>` : ''}
           ${!$('clearRank').hidden ? '<button class="btn" id="showAll">清除筛选</button>' : ''}
           <button id="emptyHelp" class="btn">查看模型覆盖</button></div>`
-        : `<strong>暂时没有可换算的套餐</strong><p>达标作品有完整计量和同客户端的换算依据后，就能在这里看到排名。</p><a class="btn" href="#gallery">查看作品图鉴</a>`
+        : `<strong>暂无可换算套餐</strong><a class="btn" href="#gallery">作品图鉴</a>`
       if ($('showAll')) $('showAll').onclick = clear
       if ($('emptyHelp'))
         $('emptyHelp').onclick = () => showRoles(links, state.role)
@@ -303,7 +286,7 @@ export function leaderboard(data, links, compare, config) {
     const tier = event.target.closest('[data-role]')
     if (tier) {
       state.role = tier.dataset.role
-      describeRole(data, links.models, state.role)
+      selectRole(state.role)
       render()
       $('roleTabs').querySelector('[aria-pressed=true]').focus()
       return
@@ -343,8 +326,7 @@ export function leaderboard(data, links, compare, config) {
   $('shareRank').onclick = () =>
     share('rank', { ...state, selected: [...selected] })
   $('aboutRank').onclick = () => methodology(links.repo)
-  $('rolesHelp').onclick = $('coverageTip').onclick = () =>
-    showRoles(links, state.role)
+  $('rolesHelp').onclick = () => showRoles(links, state.role)
   $('look').onclick = () => links.look(state.role)
   $('listGallery').onclick = () =>
     links.openGallery(result.map(({ row }) => row))
@@ -365,6 +347,6 @@ export function leaderboard(data, links, compare, config) {
       links,
       compare,
     )
-  describeRole(data, links.models, state.role)
+  selectRole(state.role)
   render()
 }

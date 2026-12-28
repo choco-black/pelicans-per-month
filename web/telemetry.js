@@ -80,7 +80,7 @@ export function telemetrySection(profile) {
       `<div><dt>${escHtml(f.label)}</dt><dd>${escHtml(formatMetric(f.key, profile[f.key]))}</dd></div>`,
   ).join('')
   return `<section class="telemetry" aria-label="运动遥测">
-  <div class="line"><strong>运动遥测</strong><small>纯客观物理观测，不设及格线、不打分、不排名</small></div>
+  <strong>运动遥测</strong>
   <dl>${items}</dl>
  </section>`
 }

@@ -25,12 +25,11 @@ export function compareArt(works, open, initialRole, selected) {
   drawer(
     '作品对照',
     `<div class="art-compare">
-    <p>隐藏名称后随机排列两幅达标作品，也可以选择同一时刻的静帧看细节。对照结果不计分。</p>
     <div class="line pair-bar">
       <div class="row">
         <select id="pairRole" aria-label="对照模型分组" ${selected ? 'hidden' : ''}>${opts(roles, role)}</select>
         <select id="pairEffort" aria-label="对照思考档" ${selected ? 'hidden' : ''}></select>
-        ${selected ? '<span>在所选的 ' + source.length + ' 幅作品中对照</span>' : ''}
+        ${selected ? '<span>已选 ' + source.length + ' 幅</span>' : ''}
       </div>
       <div class="row">
         <button class="btn" id="blind"></button>
@@ -44,7 +43,6 @@ export function compareArt(works, open, initialRole, selected) {
       </div>
     </div>
     <div id="pairStage"></div>
-    <p id="pairNote"></p>
   </div>`,
   )
   function options() {
@@ -91,12 +89,6 @@ export function compareArt(works, open, initialRole, selected) {
       </section>`
       })
       .join('')
-    $('pairNote').textContent =
-      pair[0].effort === pair[1].effort
-        ? '两幅作品的思考档均为 ' +
-          pair[0].effort +
-          '。同名档位在不同模型中的含义可能不同。'
-        : '两幅作品使用了不同的思考档。'
   }
   function choose() {
     const list = options()

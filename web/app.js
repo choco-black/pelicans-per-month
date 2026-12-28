@@ -26,6 +26,13 @@ import { compareArt } from './art-compare.js'
 import { credit, authorCount } from './attribution.js'
 
 const repo = 'https://github.com/klarkxy/pelicans-per-month'
+const weightSources = new Map([
+  ['metered', 'API 分项标价'],
+  ['list_price', '上游模型标价'],
+  ['quota_coefficients', '套餐用量系数'],
+  ['channel_price', '渠道分项标价'],
+  ['subscription_note', '订阅额度计算记录'],
+])
 const stripPreview = (s) =>
   '<img loading="lazy" class="strip" src="' +
   esc(stripPreviewUrl(s.sample)) +
@@ -38,7 +45,7 @@ const caption = (s) =>
 function gateSummary(s) {
   const entries = Object.entries(s.checks || {})
   const passed = entries.filter(([, v]) => v == null).length
-  return `${passed}/${entries.length} 项硬门禁通过`
+  return `验收 ${passed}/${entries.length}`
 }
 
 function gateList(s) {
@@ -171,7 +178,6 @@ function start(data) {
       <div class="page-title line"><h1>作品图鉴</h1>
         <button class="btn" id="galleryLook" ${galleryWorks.length < 2 ? 'hidden' : ''}>${icon('git-compare-arrows')} 作品对照</button>
       </div>
-      <p>这里展示通过全部 9 项验收的作品。点开作品可查看动画、用量与逐项验收结果。</p>
       <div id="linked" class="line" hidden><button id="returnTo">${icon('arrow-left')} <span></span></button><button id="clearLink">查看全部达标作品</button></div>
       <div id="filters" class="row">
         <select name="role" aria-label="图鉴模型定位">${opts(
@@ -202,15 +208,16 @@ function start(data) {
       <span id="total" role="status"></span></div>
       <div id="grid"></div>
       <details id="archiveBox" class="archive-box" hidden><summary id="archiveSummary"></summary>
-        <p>这些作品通过了安全与格式检查，未通过全部 9 项运动验收。仅在此留档，不计入达标图鉴和榜单。</p>
         <div id="archiveGrid" class="archive-grid"></div></details>
     </section>
-    <footer><div><strong>Pelicans Per Month</strong>${date ? '　更新于 ' + esc(date) : ''}<p>纯娱乐，不构成购买建议。只估算达标产量，不统计成功率。每日北京时间 00:00 启动更新。</p></div>
+    <footer><div><strong>Pelicans Per Month</strong>${date ? '　' + esc(date) : ''}　纯娱乐，不构成购买建议。</div>
       <div class="row"><a href="${repo}/blob/main/TASK.md">题面</a><a href="${repo}/blob/main/SPEC.md">计算规范</a>
       ${source ? `<a href="${esc(source)}">价格与额度</a>` : ''}
       <a href="report.json">数据 JSON</a><a href="${repo}">GitHub ↗</a></div></footer>
   </main>
-  <dialog id="drawer" aria-labelledby="drawerTitle"><button id="close" aria-label="关闭">${icon('x')}</button><div id="content"></div></dialog>
+  <dialog id="drawer" aria-labelledby="drawerTitle">
+    <div class="drawer-heading"><h2 id="drawerTitle"></h2><button id="close" aria-label="关闭">${icon('x')}</button></div>
+    <div id="content"></div></dialog>
   <div role="status" id="status"></div>`
   $('close').onclick = () => $('drawer').close()
   $('submitOptions').onclick = () => {
@@ -238,7 +245,7 @@ function start(data) {
       <p>${esc(statusText(s))}</p>
       <small>${usageSummary(s)}</small>
       ${telemetrySection(s.profile)}
-      <details open><summary>6 帧关键时刻总览（0 / 0.5 / 1.25 / 2.25 / 3.5 / 4.75 秒）</summary>${stripPreview(s)}</details>
+      <details open><summary>6 帧总览</summary>${stripPreview(s)}</details>
       <details${archived ? ' open' : ''}><summary>${esc(gateSummary(s))}</summary>${gateList(s)}</details>
       <a href="${repo}/blob/main/submissions/${encodeURIComponent(s.sample)}/pelican.html">作品源码 ↗</a>
     </article>`
@@ -257,7 +264,7 @@ function start(data) {
     drawer(
       r.plan_name,
       `<p class="detail-subtitle">${esc([model(r.group[0]), roleName(r.group[0]), ...r.group.slice(1)].join(' · '))}</p>
-      ${r.cross_client ? '<p class="projection">跨客户端估算 · 样本来自 ' + esc(r.group[1]) + '，未在目标套餐上实测。</p>' : ''}
+      ${r.cross_client ? '<p class="projection">跨客户端估算 · ' + esc(r.group[1]) + '</p>' : ''}
       <div class="details-stats">
         <div class="line"><strong>${fmt(r.ppm)} <small>只/月</small></strong><span>单份 ${usd(cents(r))} / 月</span></div>
         <dl><div><dt>每美元产量</dt><dd>${r.per_usd.toFixed(3)} 只</dd></div>
@@ -266,7 +273,7 @@ function start(data) {
       <p>${r.n} 份样本 · ${r.anonymous_samples ? r.authors + ' 位署名作者 · ' + r.anonymous_samples + ' 份匿名' : authorCount(r)} · 置信度${confidence(r.confidence)}</p>
       <button class="btn primary" id="groupGallery" ${!samples.length ? 'disabled' : ''}>${icon('images')} 查看这组作品（${samples.length}）</button>
       ${cacheInfo(samples, [r])}
-      <details><summary>查看换算依据</summary><p>${esc(r.workload)} 负载<br>输入、缓存读、缓存写、输出权重分别为 ${esc(r.weights.join(' / '))}<br>数据日期 ${esc(r.data_date)}</p>
+      <details><summary>换算依据</summary><p>${weightSources.get(r.weight_source) || 'API 分项标价'} · ${esc(r.workload)} 负载<br>输入 / 缓存读 / 缓存写 / 输出<br>${esc(r.weights.join(' / '))}<br>${esc(r.data_date)}</p>
       <a href="${repo}/blob/main/SPEC.md">完整公式 ↗</a></details>
       ${samples.map((s) => workCardHtml(s)).join('')}`,
     )
@@ -393,7 +400,7 @@ function start(data) {
             '</small></button>'
           )
         })
-        .join('') || '<p>还没有通过全部 9 项硬门禁的匹配作品。</p>'
+        .join('') || '<p>无匹配作品</p>'
     $('grid').onclick = (e) => {
       const b = e.target.closest('button')
       if (b) work(list[b.dataset.i])
