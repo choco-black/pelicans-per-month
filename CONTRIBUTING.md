@@ -1,25 +1,63 @@
 # 投稿一只鹈鹕
 
-**纯娱乐，不构成任何购买建议。** 推荐直接 [复制提示词给任意本地 Agent](SUBMISSION_PROMPT.md)，让它按内置的 [ppm-submit Skill](skills/ppm-submit/SKILL.md) 纯净隔离拉起底层 CLI 开跑并自动核算；也可按下面步骤手动编排。Windows 环境可将下文命令中的 `python3` 替换为 `python`。
+[让本地 Agent 代办](SUBMISSION_PROMPT.md) · [题面和检查细则](TASK.md) · [计量规则](SPEC.md) · [开发网站或改文档](docs/DEVELOPMENT.md)
 
-1. **先安装本机浏览器验收依赖**（在开始作画计时前完成）：
-   ```sh
-   pip install -r requirements.txt
-   python3 -m playwright install chromium
-   ```
-2. **准备隔离沙箱**：从 [submissions](https://github.com/klarkxy/pelicans-per-month/tree/submissions) 分支开始。在仓库和既有 `submissions/` 之外的独立空目录给底层 CLI 仅提供六个文件：[prompt.txt](prompt.txt)、[TASK.md](TASK.md)、[svg_v1.py](svg_v1.py)、[render_probe.py](render_probe.py)、[acceptance.py](acceptance.py) 和 [ppm.py](ppm.py)。想参与正式排名时，请按 [ppm-submit Skill](skills/ppm-submit/SKILL.md) 中的纯净配置拉起会话并标 `"setup": "clean"`；若在日常工作区、GUI 或个人插件环境下作画，请如实标 `"setup": "custom"`（9/9 达标后照常进入默认图鉴）。计量边界、环境隔离与公平红线见 [SPEC.md](SPEC.md)。开卷挑战，允许自主修改。
-3. **本地运行 9 项完整验收**：执行 `python3 acceptance.py pelican.html` 查看逐项结果。
-   - 退出码 `0`：Layer A + Layer B（Chromium 渲染）9/9 全部通过（可进入默认图鉴，满足纯净/计量/上游条件可上榜）。
-   - 退出码 `1`：存在未通过项（若仅部分运动门禁未通过且文件安全合规，仍可合入「实验记录（未达标归档）」，但不会进入默认图鉴或任何榜单）。
-   - 退出码 `2`：仅预检通过、缺少匹配 Chromium，**不是通过**，请先安装依赖后再复测！
-   - 退出码 `3`：渲染超时或基础设施错误。
-   - 原始 CLI 用量日志可用 [parse_usage.py](skills/ppm-submit/scripts/parse_usage.py) 归一化为四栏 Token。
-4. **组织投稿目录**：一个 PR 仅新增一个目录，例如 `submissions/alice_20261226T091703Z/`。名称为小写 GitHub 登录名、下划线、开始作画的 UTC 时间。只放最终 `pelican.html` 和 `metadata.json`，不附生成器、日志或测试截图。
-5. **根目录复测并生成 PR 草稿**：在根目录运行 `python3 ppm.py --require-browser`，收录检查与浏览器终审必须正常完成。执行 `python3 check_submission.py --draft submissions/alice_20261226T091703Z`，换成自己的目录。首行是标题，其余是正文。
-6. **提 PR 至 `submissions` 分支**：从个人 fork 提 PR 到 **klarkxy/pelicans-per-month:submissions**。保留模板标签，`Spec`、`Version`、`Setup`、`Duration-ms` 与文件一致。`Method` 和 `Usage` 分别写一行，说明实际调用方式/纯净隔离情况/是否视觉自查/计时范围、用量换算方式与缺项，并替换模板中的尖括号占位符。勾选原创与真实计量声明（`[x]` 或 `[X]` 均可）。标题严格为 `Pelican: <model> / <harness> / <effort>`。
-7. **自动终审与每日发榜**：非草稿投稿 PR 经 Submission CI 完成完整的 Layer A + Layer B Chromium 验收后会自动合入，CI 摘要会明确标注「9/9 通过（进入图鉴/榜单）」或「k/9 未通过（仅入实验归档，不进图鉴与榜单）」。正式统计、默认图鉴、白名单重建 SVG 预览与 CI 6 帧总览图在每日发布时自动重算（1 份纯净、9/9 全过、计量完整且上游有可用换算依据的达标样本即可按 `low` 档上榜；欢迎社区继续补样校准中位数，提升本地样本档位至 `medium` / `high`，最终档位同时受离散度与上游置信度约束）。
+**作品投到 `submissions`，每个 PR 只加一个目录、两个文件。** 只想本地试跑，可以做到第 4 步，在本机保留结果。
 
-## metadata.json 示例
+## 1. 计时前准备环境
+
+需要 Git、Python 3.11+ 和一个已授权的模型客户端。以下是 Bash 示例。Windows 可用 `python` 代替 `python3`，并按系统调整目录命令。
+
+```sh
+git clone --branch submissions https://github.com/klarkxy/pelicans-per-month.git ppm-repo
+cd ppm-repo
+python3 -m pip install -r requirements.txt
+python3 -m playwright install chromium
+```
+
+在仓库和个人规则目录之外准备一个独立空目录。只把以下六个文件交给作画模型。下面的命令从仓库根目录执行。
+
+```sh
+work=$(mktemp -d)
+cp prompt.txt TASK.md svg_v1.py render_probe.py acceptance.py ppm.py "$work/"
+```
+
+- **想参与排名**，按[客户端操作手册](skills/ppm-submit/SKILL.md)检查 Chromium 启动和客户端隔离参数。保留认证，关闭个人规则、插件等扩展，符合条件才填 `clean`。
+- **日常环境作画**，填 `custom`。同样可以进图鉴。
+- 两种环境都禁止看其他投稿、预置答案、找其他模型代画或代审、由人改图。原始用量日志留在作画目录外。
+
+## 2. 开始一次挑战
+
+在模型读题前记录 UTC 开始时间和单调时钟。在独立目录中启动一次会话，交给它 [prompt.txt](prompt.txt)。固定模型、客户端和思考强度。允许自己写生成器、测试和返工。
+
+交付最终 HTML 和最后一次自测结果时停表。计入中间失败与工具调用，打包和提 PR 的时间不计。用[用量解析器](skills/ppm-submit/scripts/parse_usage.py)整理原始日志，按[四项用量规则](SPEC.md#四项用量)核对。
+
+## 3. 用原版验收器复测
+
+回到仓库根目录，运行完整验收。不要在带有账号或凭据的浏览器里打开陌生投稿。
+
+```sh
+python3 acceptance.py "$work/pelican.html"
+```
+
+| 退出码 | 接下来做什么 |
+| --- | --- |
+| `0` | 完整验收 9/9，可以打包。单独用 `--preflight-only` 得到的 0 只表示预检通过 |
+| `1` | 查看失败项。结构或安全违规不能收录。文件合规但动作未全过，只能进入实验记录 |
+| `2` | 缺少匹配的浏览器，回到第 1 步安装后复测 |
+| `3` | 浏览器启动、渲染或运行异常，排查环境后重试 |
+
+## 4. 打包两个文件
+
+目录名为小写 GitHub 登录名、下划线和**开始作画时**的 UTC 时间。将示例换成自己的值。仅试跑可暂用 `localtest`，公开前换成真实账号并复测。
+
+```sh
+sample=submissions/alice_20261226T091703Z
+mkdir -p "$sample"
+cp "$work/pelican.html" "$sample/"
+```
+
+在同一目录写入 `metadata.json`。下面是虚构数据，所有值都要按实际记录填写。
 
 ```json
 {
@@ -30,10 +68,50 @@
   "setup": "clean",
   "effort": "high",
   "duration_ms": 48231,
-  "usage": {"input": 1250, "cache_read": 800, "cache_write": 0, "output": null}
+  "usage": {"input": 1250, "cache_read": 800, "cache_write": 0, "output": 3200}
 }
 ```
 
-示例缺输出用量，9/9 通过后仅进默认图鉴、不进正式榜。其中 `spec` 为 PPM 规范版本（固定填 `"v1"`），`version` 为实际使用的客户端 / harness 版本，`setup` 必填且仅支持 `"clean"`（独立空沙箱 + 纯净客户端配置，可参与正式排名）或 `"custom"`（日常/GUI/自定义插件环境，达标后进默认图鉴）。标识符用小写英文、数字、点、加号、连字符或下划线。`model` 请务必对齐 [Fei-Craft/real-api-pricing](https://github.com/Fei-Craft/real-api-pricing/blob/main/data/adopted.csv) 中 `data/adopted.csv` 的 `served_model` 列（例如 `claude-opus-5.5`、`gemini-4-neon`、`gpt-5.6-luna`、`deepseek-v4-pro`），避免同一模型因 ID 变体分裂而无法聚合；上游尚未收录时再用服务实际返回的小写规范 ID。无推理档填 `default`。耗时或用量未知用 JSON `null`（无法拆分的其他缓存写时长如 Anthropic 1 小时写亦填 `null`）。真实零值才填 `0`。计量不全无需放弃投稿。
+| 字段 | 填写方法 |
+| --- | --- |
+| `spec` / `version` | 协议固定填 `v1`，版本填实际客户端版本 |
+| `model` | 对齐[上游套餐表](https://github.com/Fei-Craft/real-api-pricing/blob/main/data/adopted.csv)的 `served_model`。未收录时用服务实际返回的小写规范 ID |
+| `harness` / `effort` | 客户端 ID 和实际思考档，无思考档填 `default` |
+| `setup` | 按第 1 步填 `clean` 或 `custom` |
+| `duration_ms` / `usage` | 总耗时毫秒和四项 Token。未知用 JSON `null`，确认为零才填 `0` |
 
-投稿将公开，确认有权分享。不要在带账号或凭据的浏览器直接打开陌生 HTML。举报抄袭、伪造、隐藏替身或错误计量时请附作品路径及可复核证据。
+文件不超过 4096 字节。模型、客户端、版本和思考档各为 1 至 96 个字符，使用小写字母、数字、点、加号、连字符或下划线，以字母或数字开头。保留全部字段。耗时和输出量已知时必须为正整数。运行收录检查，确认输出中自己的目录与验收状态正确。
+
+```sh
+python3 ppm.py --require-browser
+```
+
+## 5. 公开投稿
+
+从 `origin/submissions` 新建分支，只提交自己的两个文件。不要附日志、凭据、生成器或截图。确认有权公开作品后，生成 PR 文案。
+
+```sh
+git switch -c "pelican/${sample##*/}" origin/submissions
+python3 check_submission.py --draft "$sample"
+```
+
+首行是标题 `Pelican: <model> / <harness> / <effort>`，其余是正文。保留模板标签，核对版本、环境和耗时。将 `Method` 和 `Usage` 各写成一行，分别说明启动与隔离方式、视觉自查和计时范围，以及用量来源、换算和缺项。替换占位符，如实勾选原创与计量声明。
+
+已有个人 fork 且配置了 GitHub CLI 时，可在核对文件后运行以下命令。没有 fork 时，先在 GitHub 创建一个。
+
+```sh
+login=$(gh api user --jq .login)
+git add -- "$sample/pelican.html" "$sample/metadata.json"
+git diff --cached --name-only
+```
+
+确认暂存区只有上面两个文件，再提交并推送。
+
+```sh
+git commit -m "Add ${sample##*/}"
+git push "https://github.com/$login/pelicans-per-month.git" "HEAD:refs/heads/pelican/${sample##*/}"
+```
+
+向 **[klarkxy/pelicans-per-month 的 submissions 分支](https://github.com/klarkxy/pelicans-per-month/tree/submissions)** 提 PR。非草稿投稿通过 Submission CI 后自动合入。查看 CI 摘要确认作品去向，等每日发布后再查[榜单和图鉴](https://klarkxy.github.io/pelicans-per-month/)。
+
+没有找到作品或排名时，按[报告排查指南](docs/REPORT.md)查询。举报抄袭、隐藏替身或计量问题时，请提供作品路径和可复核证据。
