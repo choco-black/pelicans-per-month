@@ -1,0 +1,266 @@
+.matrix-actions button {
+  font-size: 14px;
+}
+.matrix-options {
+  justify-content: flex-start;
+  gap: 14px;
+  margin-top: 16px;
+}
+.cross-option {
+  cursor: pointer;
+}
+#budget {
+  width: 104px;
+}
+#compare .panel {
+  padding: 20px;
+}
+.matrix-hint {
+  margin: 10px 0 15px;
+  color: var(--sub);
+  font-size: 13px;
+}
+.matrix-bar {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.matrix-bar button {
+  font-size: 14px;
+  padding-inline: 8px;
+}
+.matrix-bar [aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--pale);
+}
+.matrix-bar [data-f='gallery'] {
+  color: var(--accent);
+}
+#matrixBody > p {
+  font-size: 13px;
+  margin: 13px 0 0;
+}
+#matrixBody .scroll {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  scroll-padding: 98px 0 0 220px;
+}
+.matrix th,
+.matrix td {
+  padding: 10px 8px;
+  vertical-align: middle;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  text-align: center;
+  font-size: 14px;
+}
+.matrix tr > :last-child {
+  border-right: 0;
+}
+.matrix tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.matrix th {
+  background: #f2f6f8;
+  position: sticky;
+  z-index: 1;
+  color: #334c5d;
+}
+.matrix thead th {
+  top: 0;
+  padding-block: 5px;
+}
+.matrix th:first-child {
+  left: 0;
+  width: 215px;
+  min-width: 215px;
+  padding-inline: 14px;
+  text-align: left;
+}
+.matrix thead th:first-child {
+  z-index: 2;
+}
+.matrix th strong {
+  display: block;
+  font-size: 15px;
+  color: var(--ink);
+}
+.matrix th small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+}
+.matrix button {
+  margin-inline: auto;
+}
+.matrix [data-f='sort'] {
+  margin: auto;
+  max-width: 16em;
+}
+.matrix th[aria-sort] {
+  background: var(--pale);
+  color: var(--accent);
+}
+.matrix .quantity {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-weight: 400;
+  margin-top: 4px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.matrix .quantity input[data-count] {
+  width: 60px;
+  height: 30px;
+  min-height: 30px;
+  padding: 3px 5px;
+  font-size: 14px;
+}
+.matrix .quantity button {
+  min-height: 32px;
+  margin: 0;
+  color: var(--accent);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.matrix td {
+  min-width: 142px;
+  background: rgb(3 151 138 / var(--heat));
+  position: relative;
+}
+.matrix td:has([data-f='cell']) {
+  padding-bottom: 36px;
+}
+.matrix .value {
+  width: 100%;
+  gap: 10px;
+  min-height: 63px;
+}
+.matrix .value b {
+  font-size: 18px;
+  color: #104743;
+}
+.matrix .value small {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+}
+.matrix .value .mini {
+  width: 46px;
+}
+.matrix .tools {
+  display: flex;
+  gap: 0;
+  justify-content: center;
+  margin: 4px 0 0;
+}
+.matrix .tools button,
+.matrix [data-f='cell'] {
+  min-height: 32px;
+  min-width: 32px;
+}
+.matrix .tools svg,
+.matrix [data-f='cell'] svg {
+  width: 16px;
+  height: 16px;
+}
+.matrix [data-f='cell'] {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  color: var(--sub);
+}
+@media (max-width: 1080px) {
+  #compare .controls {
+    gap: 12px;
+  }
+  .matrix .value {
+    flex-direction: column;
+    gap: 4px;
+  }
+  .matrix td {
+    min-width: 100px;
+  }
+  .matrix th:first-child {
+    min-width: 192px;
+    width: 192px;
+  }
+}
+@media (max-width: 760px) {
+  #compare .panel {
+    padding: 12px;
+  }
+  #compare .presets {
+    flex: 1;
+    min-width: 265px;
+  }
+  #compare .presets button {
+    flex: 1;
+    padding-inline: 6px;
+  }
+  .matrix-options {
+    gap: 4px;
+  }
+  .matrix-actions {
+    gap: 4px;
+  }
+  #compare .switch {
+    flex: 1;
+  }
+  #compare .controls > .row {
+    width: 100%;
+  }
+  .matrix-bar .row:last-child {
+    gap: 5px;
+  }
+  .matrix-bar .row button {
+    padding-inline: 4px;
+  }
+  .matrix-bar .row button.btn {
+    padding-inline: 8px;
+  }
+  .matrix .value b {
+    font-size: 16px;
+  }
+  .matrix th:first-child {
+    min-width: 138px;
+    width: 138px;
+    padding: 8px;
+  }
+  .matrix th strong {
+    font-size: 14px;
+  }
+  .matrix .tools {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .matrix th:not(:first-child) .tools {
+    min-width: 126px;
+  }
+  .matrix .tools button {
+    margin: 0;
+  }
+  .matrix .quantity input[data-count] {
+    font-size: 16px;
+  }
+  #matrixBody .scroll {
+    scroll-padding: 120px 0 0 138px;
+  }
+}
+@media (max-width: 369px) {
+  #compare .panel {
+    padding: 9px;
+  }
+  #compare .presets {
+    min-width: 100%;
+  }
+  .matrix-actions button {
+    font-size: 12px;
+  }
+  .matrix th:first-child {
+    min-width: 122px;
+    width: 122px;
+  }
+}

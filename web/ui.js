@@ -1,7 +1,7 @@
 import { animate } from 'motion/mini'
 import {
-  createIcons,
-  ChevronLeft,
+  createElement,
+  Github,
   ChevronRight,
   ArrowUpRight,
   ChartNoAxesCombined,
@@ -24,38 +24,73 @@ import {
   Eye,
   EyeOff,
   Settings2,
+  Trophy,
+  CalendarDays,
+  BadgeDollarSign,
+  Timer,
+  Search,
+  GitCompareArrows,
+  Check,
+  CircleHelp,
+  Layers,
+  PanelsTopLeft,
+  Info,
+  Clock3,
 } from 'lucide'
 
 export const $ = (id) => document.getElementById(id)
-export const icons = () =>
-  createIcons({
-    icons: {
-      ChevronLeft,
-      ChevronRight,
-      ArrowUpRight,
-      ChartNoAxesCombined,
-      Grid2x2,
-      Images,
-      Plus,
-      Share2,
-      RotateCcw,
-      Pause,
-      Play,
-      SlidersHorizontal,
-      X,
-      Copy,
-      Trash2,
-      ArrowLeft,
-      ArrowRight,
-      ArrowUp,
-      ArrowDown,
-      Save,
-      Eye,
-      EyeOff,
-      Settings2,
-    },
-  })
-export const icon = (name) => '<i data-lucide="' + name + '"></i>'
+const glyphs = {
+  Github,
+  ChevronRight,
+  ArrowUpRight,
+  ChartNoAxesCombined,
+  Grid2x2,
+  Images,
+  Plus,
+  Share2,
+  RotateCcw,
+  Pause,
+  Play,
+  SlidersHorizontal,
+  X,
+  Copy,
+  Trash2,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  ArrowDown,
+  Save,
+  Eye,
+  EyeOff,
+  Settings2,
+  Trophy,
+  CalendarDays,
+  BadgeDollarSign,
+  Timer,
+  Search,
+  GitCompareArrows,
+  Check,
+  CircleHelp,
+  Layers,
+  PanelsTopLeft,
+  Info,
+  Clock3,
+}
+// A matrix can repeat the same few controls hundreds of times.
+const iconCache = new Map()
+export function icon(name) {
+  if (!iconCache.has(name)) {
+    const id = name.replace(/(^|-)(\w)/g, (_, sep, letter) =>
+      letter.toUpperCase(),
+    )
+    const svg = createElement(glyphs[id], {
+      'aria-hidden': 'true',
+      class: 'lucide lucide-' + name,
+    })
+    iconCache.set(name, svg.outerHTML)
+  }
+  return iconCache.get(name)
+}
 export const esc = (v) =>
   String(v)
     .replaceAll('&', '&amp;')
@@ -69,9 +104,15 @@ export const fmt = (n) =>
 export const usd = (c) => '$' + (c / 100).toFixed(2).replace(/\.00$/, '')
 export const model = (m) =>
   m
-    .replace(/^gemini-4-/, 'Gemini 4 ')
     .replaceAll('-', ' ')
     .replace(/\b[a-z]/g, (x) => x.toUpperCase())
+    .replace(/^Gpt\b/, 'GPT')
+    .replace(/^Deepseek\b/, 'DeepSeek')
+    .replace(/^Minimax\b/, 'MiniMax')
+export const confidence = (level) =>
+  ({ low: '低', medium: '中', high: '高' })[level] ?? '未知'
+export const quantity = (r, id) =>
+  id === 'ppm' ? fmt(r.ppm) : r[id].toFixed(3)
 export const label = (r) =>
   r.plan_name + ' · ' + model(r.group[0]) + ' · ' + r.group[1]
 export const opts = (arr, current) =>
@@ -105,9 +146,9 @@ export function enter(node, x = 0) {
     )
 }
 export function drawer(title, body) {
-  $('content').innerHTML = '<h2>' + esc(title) + '</h2>' + body
-  icons()
+  $('content').innerHTML = '<h2 id="drawerTitle">' + esc(title) + '</h2>' + body
   if (!$('drawer').open) $('drawer').showModal()
+  else $('close').focus({ preventScroll: true })
   $('drawer').scrollTop = 0
   enter($('content'), 20)
 }

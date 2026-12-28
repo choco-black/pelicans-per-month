@@ -5,7 +5,6 @@ import { CanvasRenderer } from 'echarts/renderers'
 import {
   $,
   esc,
-  icons,
   icon,
   fmt,
   model,
@@ -26,10 +25,12 @@ import {
   DAY_MINUTES,
   quota,
 } from './model.js'
+import { orderedEfforts } from './ranking.js'
+import { resolveRole, roleName, roleOptions, rowInRole } from './tiers.js'
 use([GridComponent, LineChart, ScatterChart, CanvasRenderer])
 const colors = [
-  '#d7501f',
-  '#137867',
+  '#087e76',
+  '#c05d17',
   '#365ec1',
   '#a44883',
   '#a06c09',
@@ -50,11 +51,19 @@ export function board(
     root.textContent = '还没有可换算的组合，先去默认图鉴看看吧。'
     return
   }
-  const efforts = unique(['high', ...data.map((r) => r.group[2])])
+  const models = data.map((r) => r.group[0])
+  const roles = roleOptions(models)
+  const forRole = (role) => data.filter((r) => rowInRole(r, role))
+  const effortsFor = (role) =>
+    orderedEfforts(forRole(role).map((r) => r.group[2]))
+  const initial = resolveRole(models)
+  const firstEffort = (role) =>
+    effortsFor(role).includes('high') ? 'high' : effortsFor(role)[0]
   const ids = unique(data.map(key))
   const defaults = {
     axis: 'price',
-    effort: 'high',
+    role: initial,
+    effort: firstEffort(initial),
     multi: true,
     budget: null,
     minutes: null,
@@ -62,29 +71,34 @@ export function board(
   }
   let state = { ...defaults }
   if (config) {
+    // Earlier simulator links compared all models without a role filter.
+    if (!config.role && config.axis) state.role = 'all'
+    else if (roles.some(([id]) => id === config.role)) state.role = config.role
     if (config.axis === 'time') state.axis = 'time'
-    if (efforts.includes(config.effort)) state.effort = config.effort
+    state.effort = effortsFor(state.role).includes(config.effort)
+      ? config.effort
+      : firstEffort(state.role)
     state.multi = config.multi !== false
     state.budget = positive(Math.round(config.budget), 10000000)
     state.minutes = positive(Math.round(config.minutes), 44640)
     if (Array.isArray(config.selection))
       state.selection = ids.filter((k) => config.selection.includes(k))
   }
-  root.innerHTML = `<div class="line"><h2>生产力排行榜</h2>
- <div class="row"><button id="reset" title="恢复默认" aria-label="恢复默认">${icon('rotate-ccw')}</button><button id="share" aria-label="分享排行榜">${icon('share-2')}</button>
+  root.innerHTML = `<div class="line page-title"><h1>产量模拟</h1>
+ <div class="row"><button id="reset" title="恢复默认" aria-label="恢复默认">${icon('rotate-ccw')}</button><button id="share" title="分享模拟结果" aria-label="分享模拟结果">${icon('share-2')}</button>
  <button class="btn" id="edit">${icon('plus')} 比较对象</button></div></div>
- <div class="panel"><div class="line controls"><div class="row"><label>思考档 <select id="effort">${opts(
-   efforts.map((v) => [v, v[0].toUpperCase() + v.slice(1)]),
-   state.effort,
- )}</select></label>
- <button class="btn" id="limits">${icon('sliders-horizontal')} 条件</button></div>
- <div class="switch"><button id="price">价格 $</button><button id="time">时间 h</button></div></div>
+ <p>选择月预算或连续工作时长，看看不同订阅能完成多少幅作品。叠加多份订阅只增加额度，速度按单个实例计算。</p>
+ <div class="panel"><div class="line controls">
+ <div class="switch" role="group" aria-label="模拟方式"><button id="price">${icon('badge-dollar-sign')} 按月预算</button><button id="time">${icon('timer')} 按工作时长</button></div>
+ <div class="row"><select id="simRole" aria-label="模拟模型定位">${opts(roles, state.role)}</select>
+ <label>思考档 <select id="effort"></select></label>
+ <button class="btn" id="limits">${icon('sliders-horizontal')} 设置条件</button></div></div>
  <p id="conditions"></p>
- <div class="line focusRow"><strong id="summary" aria-live="off"></strong><div id="steps"></div></div>
+ <div class="line focusRow"><strong id="summary"></strong><div id="steps"></div></div>
  <div class="plot"><div><div id="chart" role="img" aria-label="鹈鹕产量曲线"></div>
  <input id="scrub" type="range" aria-label="移动排名游标" min="0" step="1"></div>
  <aside><div class="line"><b id="cursor"></b><small id="measure"></small></div><div id="legend"></div></aside></div>
- <div class="line below"><small id="hint"></small><button id="rankGallery">${icon('images')} 本榜图鉴</button><button id="toTable">在自由比较中打开 ${icon('arrow-up-right')}</button></div></div>
+ <div class="line below"><small id="hint"></small><div class="row"><button id="rankGallery">${icon('images')} 查看样本</button><button id="toTable">在自由比较中打开 ${icon('arrow-up-right')}</button></div></div></div>
  <details><summary>这些数字怎么算？</summary><p>价格曲线从首份套餐的价格起步，每多买一整份，额度增加一次。按独占额度理论换算，含调试返工，不计限速。多份订阅仅叠加额度，按整数份购买，速度始终按单实例计算。时间轴最多 24 小时，从可用额度完整时开始计算，不模拟刷新。完全重合的曲线合并显示。图例下方的色条在价格榜表示相对最高产量，在时间榜表示已完成只数占可生产总只数的比例。思考档按原名匹配，不代表模型能力相同。不同组合共享的额度不能相加。</p></details>`
   const chart = init($('chart'), null, {
     renderer: 'canvas',
@@ -104,9 +118,10 @@ export function board(
     isPrice()
       ? usd(n)
       : n % 60
-        ? Math.floor(n / 60) + 'h ' + (n % 60) + 'm'
-        : n / 60 + ' h'
-  const available = () => data.filter((r) => r.group[2] === state.effort)
+        ? Math.floor(n / 60) + ' 时 ' + (n % 60) + ' 分'
+        : n / 60 + ' 小时'
+  const available = () =>
+    forRole(state.role).filter((r) => r.group[2] === state.effort)
   const leader = (r) =>
     lines.find((line) => line.members.includes(r))?.members[0] ?? r
   const color = (r) => colors[ids.indexOf(key(leader(r))) % colors.length]
@@ -129,18 +144,25 @@ export function board(
     // Compute each projection once per frame. Most cursor moves stay
     // on the same price step, so skip unchanged text and layout writes.
     const to = rows.map((r) => value(r, x, state))
-    const sorted = to.map((v, i) => ({ i, v })).sort((a, b) => b.v - a.v)
+    const counts = rows.map((r) => copiesAt(r, x, state))
+    const sorted = to
+      .map((v, i) => ({ i, v }))
+      .sort(
+        (a, b) => b.v - a.v || Number(!!counts[b.i]) - Number(!!counts[a.i]),
+      )
+    $('toTable').disabled = !counts.some(Boolean)
     const best = sorted[0].v
-    const tied = to.filter(
-      (v, i) => v === best && copiesAt(rows[i], x, state),
-    ).length
+    const tied = to.filter((v, i) => v === best && counts[i]).length
     const prefix = isPrice() ? '月预算 ' + unit(x) : '连续工作 ' + unit(x)
     $('summary').textContent =
       prefix +
       ' · ' +
       (!tied
         ? '预算不足一份'
-        : (tied > 1 ? tied + ' 项并列' : '最高') + ' ' + fmt(best) + ' 只')
+        : (tied > 1 ? tied + ' 项并列最高' : '最高') +
+          ' ' +
+          fmt(best) +
+          (isPrice() ? ' 只/月' : ' 只'))
     let place = 1
     sorted.forEach(({ i, v }, index) => {
       if (index && v !== sorted[index - 1].v) place = index + 1
@@ -149,7 +171,7 @@ export function board(
       if (item.style.transform !== transform) item.style.transform = transform
       const rank = item.querySelector('small')
       const r = rows[i],
-        count = copiesAt(r, x, state)
+        count = counts[i]
       const position = count ? String(place) : '–'
       if (rank.textContent !== position) rank.textContent = position
       const cap = quota(r, count)
@@ -252,7 +274,11 @@ export function board(
     slider.max = max
     $('price').setAttribute('aria-pressed', price)
     $('time').setAttribute('aria-pressed', !price)
-    $('effort').value = state.effort
+    $('simRole').value = state.role
+    $('effort').innerHTML = opts(
+      effortsFor(state.role).map((v) => [v, v[0].toUpperCase() + v.slice(1)]),
+      state.effort,
+    )
     $('rankGallery').disabled = !rows.length
     $('toTable').disabled = !rows.length
     const conditions = price
@@ -277,17 +303,19 @@ export function board(
           : rows.length + ' 个组合，重合后显示 ' + lines.length + ' 条线',
       )
     }
+    if (state.role === 'all') conditions.push('跨档只比较产量')
     $('conditions').textContent = conditions.join(' · ')
-    $('hint').textContent =
-      '拖动游标看排名，点击图例看作品 · ' +
-      (rows.every((r) => r.confidence === 'low')
-        ? '当前均为低置信度'
-        : '置信度见详情')
+    $('hint').textContent = rows.length
+      ? '点击图表或拖动滑块查看排名。' +
+        (rows.every((r) => r.confidence === 'low')
+          ? '当前均为低置信度'
+          : '置信度见详情')
+      : '请更换比较对象或恢复默认。'
     $('legend').innerHTML =
       rows
         .map(
           (r, i) =>
-            `<button data-i="${i}" style="--ink:${color(r)}" title="${esc(label(r))}"><small></small>${thumbnail(r)}<span>${esc(r.plan_name)}<em>${esc(model(r.group[0]) + ' · ' + r.group[1])}</em><em class="rowNote"></em></span><b></b></button>`,
+            `<button data-i="${i}" style="--ink:${color(r)}" title="${esc(label(r))}"><small></small>${thumbnail(r)}<span>${esc(r.plan_name)}<em>${esc(model(r.group[0]) + ' · ' + (state.role === 'all' ? roleName(r.group[0]) : r.group[1]))}</em><em class="rowNote"></em></span><b></b></button>`,
         )
         .join('') || '<p>没有匹配组合，请更换思考档或添加比较对象。</p>'
     $('legend').style.height = Math.max(2, rows.length) * 80 + 'px'
@@ -297,7 +325,7 @@ export function board(
         animationDuration: 650,
         animationDurationUpdate: 360,
         animationEasingUpdate: 'cubicOut',
-        grid: { left: 49, right: 20, top: 34, bottom: 32 },
+        grid: { left: 49, right: 28, top: 34, bottom: 32 },
         xAxis: {
           type: 'value',
           min: 0,
@@ -319,7 +347,7 @@ export function board(
           minInterval: 1,
           nameTextStyle: { align: 'right' },
           axisLabel: { formatter: (n) => (n >= 1000 ? n / 1000 + 'k' : n) },
-          splitLine: { lineStyle: { color: '#e6e3d9', type: 'dashed' } },
+          splitLine: { lineStyle: { color: '#d8e4e8', type: 'dashed' } },
         },
         series: lines.map(({ path, members: [r] }) => ({
           id: key(r),
@@ -339,7 +367,7 @@ export function board(
                           formatter: usd(cents(r)),
                           color: color(r),
                           fontWeight: 700,
-                          backgroundColor: '#fffdf8',
+                          backgroundColor: '#ffffff',
                           padding: [2, 3],
                         },
                       },
@@ -359,7 +387,7 @@ export function board(
           endLabel: { show: false },
         })),
       },
-      { replaceMerge: ['series'] },
+      { notMerge: true },
     )
     move(reset || x == null ? (price ? 20000 : 480) : x, true)
   }
@@ -368,8 +396,8 @@ export function board(
     frame = requestAnimationFrame(() => move(n))
   }
   slider.oninput = () => schedule(+slider.value)
-  $('chart').onpointermove = (e) => {
-    if (e.pointerType === 'touch' && !e.buttons) return
+  function pickPosition(e) {
+    if (!rows.length) return
     schedule(
       chart.convertFromPixel(
         { xAxisIndex: 0 },
@@ -377,7 +405,10 @@ export function board(
       ),
     )
   }
-  $('chart').onpointerdown = $('chart').onpointermove
+  $('chart').onpointerdown = pickPosition
+  $('chart').onpointermove = (e) => {
+    if (e.buttons) pickPosition(e)
+  }
   chart.on('click', (e) => {
     const group = lines.find((l) => key(l.members[0]) === e.seriesId)?.members
     if (!group) return
@@ -412,6 +443,13 @@ export function board(
       })
   }
   $('legend').onpointerout = () => chart.dispatchAction({ type: 'downplay' })
+  $('simRole').onchange = (e) => {
+    state.role = e.target.value
+    state.selection = null
+    if (!effortsFor(state.role).includes(state.effort))
+      state.effort = firstEffort(state.role)
+    draw()
+  }
   $('effort').onchange = (e) => {
     state.effort = e.target.value
     draw()
@@ -426,7 +464,7 @@ export function board(
     state = { ...defaults }
     draw(true)
   }
-  $('share').onclick = () => share('rank', { ...state, x })
+  $('share').onclick = () => share('simulate', { ...state, x })
   $('rankGallery').onclick = () => openGallery(rows)
   $('toTable').onclick = () =>
     compare(
@@ -445,7 +483,7 @@ export function board(
             `<label class="choice"><input type="checkbox" value="${i}" ${rows.includes(r) ? 'checked' : ''}> ${esc(label(r))}</label>`,
         )
         .join('') +
-        '<button class="btn" id="all">全选</button> <button class="btn primary" id="apply">应用</button>',
+        '<div class="row"><button class="btn" id="all">全选</button> <button class="btn primary" id="apply">应用</button></div>',
     )
     $('all').onclick = () =>
       $('content')
@@ -465,7 +503,7 @@ export function board(
     drawer(
       '比较条件',
       `<label class="choice"><input type="checkbox" id="multi" ${state.multi ? 'checked' : ''}> 允许叠加多份订阅</label>
-  <label>${price ? '每月工作时间上限（小时）' : '每月预算（美元）'}<input type="number" min="0.01" step="0.01" id="limit" placeholder="${price ? '不限制' : '每种各一份'}" value="${price ? state.minutes / 60 || '' : state.budget / 100 || ''}"></label>
+  <label>${price ? '每月工作时间上限（小时）' : '每月预算（美元）'}<input type="number" min="0.01" step="0.01" id="limit" placeholder="${price ? '不限制' : '每种各一份'}" value="${price ? +(state.minutes / 60).toFixed(2) || '' : state.budget / 100 || ''}"></label>
   <p>留空可取消限制。多份额度按单实例速度消耗。</p><button class="btn primary" id="apply">应用</button>`,
     )
     $('apply').onclick = () => {

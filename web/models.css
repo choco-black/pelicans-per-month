@@ -1,0 +1,347 @@
+.report-date {
+  font-size: 13px;
+  color: var(--sub);
+}
+.role-bar {
+  border-bottom: 1px solid var(--line);
+}
+#roleTabs {
+  display: flex;
+  gap: 26px;
+}
+#roleTabs button {
+  position: relative;
+  min-height: 47px;
+  font-weight: 650;
+  font-size: 16px;
+  padding: 0 4px;
+  color: var(--sub);
+  border-radius: 5px 5px 0 0;
+}
+#roleTabs button span {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 600;
+  min-width: 25px;
+  padding: 1px 6px;
+  line-height: 18px;
+  border-radius: 6px;
+  color: var(--sub);
+  background: #e7edf0;
+}
+#roleTabs button[aria-pressed='true'] {
+  color: var(--accent);
+}
+#roleTabs button[aria-pressed='true'] span {
+  color: white;
+  background: var(--accent);
+}
+#roleTabs button[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--teal);
+}
+.role-bar .row {
+  font-size: 14px;
+  gap: 18px;
+}
+#rolesHelp {
+  color: var(--sub);
+}
+#coverageTip {
+  min-height: 40px;
+  background: #eaf1f6;
+  color: #425d70;
+  width: 100%;
+  margin: 14px 0 16px;
+  padding: 9px 13px;
+  justify-content: flex-start;
+  text-align: left;
+  line-height: 1.6;
+  font-size: 14px;
+  font-weight: 400;
+}
+#coverageTip svg {
+  color: #416683;
+  width: 16px;
+  height: 16px;
+}
+#coverageTip svg:last-child {
+  margin-left: auto;
+}
+#coverageTip b {
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--accent);
+  margin-left: 6px;
+}
+#coverageTip:hover b {
+  text-decoration: underline;
+}
+.role-tag {
+  margin-left: 8px;
+  font-weight: 500;
+  color: var(--sub);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.confidence .role-tag {
+  display: none;
+}
+.unpriced {
+  margin: 10px auto;
+  font-size: 15px;
+  padding: 8px;
+  flex-wrap: wrap;
+}
+.unpriced small {
+  font-weight: 400;
+}
+.unpriced b {
+  font-size: 14px;
+  color: var(--accent);
+}
+.roles-guide .role-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.roles-guide .role-entry small {
+  display: block;
+  color: var(--sub);
+}
+.roles-guide .role-entry button {
+  flex: none;
+  font-size: 14px;
+}
+.roles-guide a {
+  font-size: 14px;
+}
+#total {
+  margin-left: auto;
+  font-size: 14px;
+  color: var(--sub);
+}
+#drawer:has(.art-compare) {
+  width: min(1024px, 100%);
+}
+.art-compare .pair-bar {
+  margin-block: 18px;
+  font-size: 14px;
+}
+#pairStage {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+#pairStage section {
+  min-width: 0;
+}
+.pair-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.pair-choice b {
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  background: var(--pale);
+  color: var(--accent);
+  border-radius: 9px;
+}
+.pair-choice select {
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+#pairStage .art-frame {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.pair-credit {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+#pairNote {
+  font-size: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 940px) {
+  #roleTabs {
+    gap: 15px;
+  }
+  .role-tag {
+    margin-left: 3px;
+  }
+}
+@media (max-width: 760px) {
+  .role-bar {
+    margin-bottom: 6px;
+    gap: 4px;
+  }
+  #roleTabs {
+    gap: 5px;
+    justify-content: space-between;
+  }
+  #roleTabs button {
+    padding: 0 2px;
+    font-size: 14px;
+    min-height: 40px;
+    gap: 4px;
+  }
+  #roleTabs span {
+    font-size: 12px;
+  }
+  .role-bar .row {
+    font-size: 13px;
+    gap: 8px;
+  }
+  #coverageTip {
+    margin: 10px 0 12px;
+    font-size: 13px;
+    align-items: flex-start;
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  #coverageTip svg {
+    margin-top: 2px;
+  }
+  #coverageTip svg:last-child {
+    display: none;
+  }
+  #pairStage {
+    gap: 12px;
+  }
+  .pair-credit {
+    align-items: flex-start;
+  }
+  #simRole {
+    font-size: 14px;
+  }
+  #simulate .controls > .row {
+    gap: 6px;
+  }
+  #simulate .controls label {
+    gap: 6px;
+  }
+  #matrixRole {
+    margin-right: 6px;
+    font-size: 14px;
+  }
+}
+@media (max-width: 610px) {
+  .role-bar {
+    gap: 0;
+  }
+  #roleTabs {
+    flex: 1;
+    margin-right: 16px;
+    text-wrap: nowrap;
+  }
+  #roleTabs button {
+    font-size: 14px;
+  }
+  #roleTabs button span,
+  #rolesHelp {
+    display: none;
+  }
+  #look {
+    font-size: 13px;
+    gap: 4px;
+  }
+  #roleTabs:has([data-role='unknown']) {
+    flex-basis: 100%;
+    margin-right: 0;
+  }
+  .role-bar:has([data-role='unknown']) .row {
+    margin-left: auto;
+  }
+  #coverageTip {
+    margin-block: 9px 12px;
+    font-size: 12px;
+    padding: 7px 9px;
+  }
+  .report-date {
+    display: none;
+  }
+  .plan-col .role-tag {
+    display: none;
+  }
+  .confidence .role-tag {
+    display: inline;
+    margin: 0 12px 0 0;
+    color: var(--accent);
+  }
+  .pair-bar .row {
+    width: 100%;
+  }
+  .pair-bar .row > * {
+    flex: 1;
+  }
+  #pairStage {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 15px;
+  }
+  .pair-credit {
+    margin-top: 4px;
+  }
+  .pair-credit button {
+    font-size: 13px;
+  }
+  .pair-choice select {
+    font-size: 14px;
+  }
+  .pair-choice {
+    margin-bottom: 6px;
+  }
+  .art-compare .pair-bar {
+    margin-block: 12px;
+  }
+  #simulate .controls > .row {
+    justify-content: flex-start;
+  }
+  #simRole,
+  #effort {
+    font-size: 14px;
+  }
+  #simulate #limits {
+    font-size: 13px;
+    padding-inline: 8px;
+  }
+  #simulate #limits svg {
+    display: none;
+  }
+  #simulate .controls label {
+    font-size: 13px;
+  }
+  .matrix-options {
+    row-gap: 8px;
+  }
+}
+@media (max-width: 350px) {
+  #roleTabs button {
+    font-size: 13px;
+  }
+  #look .lucide {
+    display: none;
+  }
+  .confidence .role-tag {
+    margin-right: 6px;
+  }
+}

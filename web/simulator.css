@@ -1,0 +1,255 @@
+#simulate,
+#compare,
+#gallery {
+  min-width: 0;
+}
+#board:only-child {
+  padding-top: 1px;
+}
+#conditions {
+  margin: 12px 0 16px;
+  font-size: 14px;
+}
+.focusRow {
+  padding: 14px 0;
+  border-block: 1px solid var(--line);
+  gap: 10px;
+}
+#summary {
+  font-size: 18px;
+  letter-spacing: -0.015em;
+}
+#steps,
+.presets {
+  display: flex;
+  gap: 4px;
+}
+#steps button,
+.presets button {
+  padding: 0 10px;
+  font-size: 14px;
+  background: #f0f4f6;
+  white-space: nowrap;
+}
+#steps [aria-pressed='true'],
+.presets [aria-pressed='true'] {
+  background: var(--ink);
+  color: white;
+}
+.plot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(345px, 34%);
+  gap: 30px;
+  margin: 24px 0 18px;
+}
+.plot:has(#scrub:disabled) {
+  display: block;
+}
+.plot:has(#scrub:disabled) > div,
+.plot:has(#scrub:disabled) aside > .line {
+  display: none;
+}
+#legend:has(> p:only-child) {
+  height: auto !important;
+}
+#chart {
+  height: 431px;
+  position: relative;
+  touch-action: pan-y;
+}
+#chart canvas {
+  touch-action: pan-y !important;
+}
+#chart::after {
+  content: '';
+  position: absolute;
+  top: 34px;
+  bottom: 32px;
+  left: var(--cursor);
+  border-left: 1px dashed #283e548c;
+  pointer-events: none;
+}
+#scrub {
+  display: block;
+  margin-left: 41px;
+  width: calc(100% - 61px);
+  height: 30px;
+  accent-color: var(--accent);
+  cursor: ew-resize;
+}
+.plot aside {
+  min-width: 0;
+}
+#cursor,
+#legend b {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+#legend {
+  position: relative;
+  margin-top: 7px;
+  max-height: 482px;
+  overflow: auto;
+}
+#legend button {
+  position: absolute;
+  width: 100%;
+  height: 80px;
+  justify-content: space-between;
+  transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+  text-align: left;
+  gap: 10px;
+  border-radius: 4px;
+  color: #182f40;
+}
+#legend button:focus-visible {
+  outline-offset: -2px;
+}
+#legend button::after {
+  position: absolute;
+  bottom: 4px;
+  left: 0;
+  right: 4px;
+  content: '';
+  height: 4px;
+  border-radius: 3px;
+  background: linear-gradient(
+    90deg,
+    var(--ink) var(--fill),
+    #e6edf1 var(--fill)
+  );
+}
+#legend small {
+  width: 22px;
+  flex: none;
+  border-radius: 6px;
+  color: white;
+  background: var(--ink);
+  text-align: center;
+  line-height: 22px;
+}
+#legend .mini {
+  width: 56px;
+}
+#legend button > span {
+  margin-right: auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 14px;
+}
+#legend em {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--sub);
+  font-style: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#legend b {
+  margin-right: 6px;
+}
+#legend .rowNote {
+  color: #304c5b;
+}
+#markers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+#markers i {
+  position: absolute;
+  left: -6px;
+  top: -6px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid white;
+  box-shadow: 0 1px 5px #203c4644;
+}
+.below {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.below .row {
+  gap: 14px;
+  font-size: 14px;
+  color: var(--accent);
+}
+#board > details {
+  margin: 16px 0;
+  font-size: 14px;
+  max-width: 78ch;
+}
+#board > details summary {
+  font-weight: 650;
+}
+@media (max-width: 900px) {
+  .plot {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  #chart {
+    height: 310px;
+  }
+  #legend {
+    max-height: none;
+  }
+}
+@media (max-width: 760px) {
+  #simulate .controls {
+    gap: 12px;
+  }
+  #simulate .switch,
+  #simulate .controls > .row {
+    width: 100%;
+    justify-content: space-between;
+  }
+  #simulate .switch button {
+    gap: 6px;
+  }
+  #simulate .page-title .row {
+    gap: 2px;
+  }
+  #conditions {
+    font-size: 13px;
+  }
+  #steps {
+    width: 100%;
+  }
+  #steps button {
+    flex: 1;
+    padding: 0 3px;
+    font-size: 13px;
+  }
+  #summary {
+    font-size: 16px;
+  }
+  #chart {
+    height: 245px;
+  }
+  #legend button {
+    gap: 7px;
+  }
+  .below .row {
+    font-size: 13px;
+  }
+}
+@media (max-width: 389px) {
+  #edit svg,
+  #limits svg {
+    display: none;
+  }
+  #simulate .panel {
+    padding: 10px;
+  }
+  #legend .mini {
+    width: 38px;
+  }
+  #legend b {
+    font-size: 16px;
+  }
+}
