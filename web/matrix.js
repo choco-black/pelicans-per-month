@@ -1,7 +1,6 @@
 import {
   $,
   esc,
-  icons,
   icon,
   fmt,
   unique,
@@ -22,6 +21,16 @@ import {
   visibleIndices,
   comparisonData,
 } from './model.js'
+
+import { orderedEfforts } from './ranking.js'
+import {
+  inRole,
+  modelRole,
+  resolveRole,
+  roleName,
+  roleOptions,
+  rowInRole,
+} from './tiers.js'
 
 const dimensions = ['model', 'client', 'effort']
 const metrics = [
@@ -45,6 +54,8 @@ export function matrix(
 ) {
   const root = $('compare')
   let enabled = false
+  let editing = false
+  let sortedColumn = -1
   const all = comparisonData(ranked, projections, true)
   let data = ranked
   if (!all.length) {
@@ -56,6 +67,7 @@ export function matrix(
   const fields = (group) =>
     Object.fromEntries(dimensions.map((k, i) => [k, group[i]]))
   const choices = dimensions.map((_, i) => unique(all.map((r) => r.group[i])))
+  const roles = roleOptions(choices[0], '全部模型')
   const validFields = (v) =>
     Object.fromEntries(
       dimensions.map((k, i) => [k, choices[i].includes(v?.[k]) ? v[k] : '']),
@@ -82,16 +94,11 @@ export function matrix(
           ),
         )
       })
-    const efforts = unique([
-      'low',
-      'medium',
-      'high',
-      'xhigh',
-      ...source.map((r) => r.group[2]),
-    ]).filter((e) => choices[2].includes(e))
+    const efforts = orderedEfforts(choices[2])
     return {
       rows,
       cols: efforts.slice(0, 20).map((e) => ({ name: e, effort: e })),
+      role: resolveRole(source.map((r) => r.group[0])),
       metric: 'ppm',
       global: {},
       budget: 20000,
@@ -125,6 +132,7 @@ export function matrix(
       rows,
       cols,
       global: validFields(v.global),
+      role: roles.some(([id]) => id === v.role) ? v.role : 'all',
       budget: clamp(v.budget, 10000000),
       mode: ['whole', 'equal'].includes(v.mode) ? v.mode : 'manual',
       metric: metrics.some(([m]) => m === v.metric) ? v.metric : 'ppm',
@@ -147,9 +155,16 @@ export function matrix(
         (!row.model || row.model === r.group[0]) &&
         (!row.client || row.client === r.group[1]),
     )
+  const group = (r, j) => resolve(s.global, r, s.cols[j], j)
+  const matchesRole = (row) =>
+    s.cols.some((_, j) => {
+      const [id] = group(row, j)
+      return !id || inRole(id, s.role)
+    })
   const available = () =>
     visibleIndices(s.rows).filter((i) => {
       const row = s.rows[i]
+      if (!matchesRole(row)) return false
       return (
         enabled ||
         (ranked.some((r) => r.plan === row.plan) && !isProjectionRow(row))
@@ -177,12 +192,23 @@ export function matrix(
     }
   }
   if (s.mode !== 'manual') applyBudget(s.mode)
-  if (transfer) {
-    s.rows = transfer.map(({ r, count }) => make(r, count))
-    s.cols = [{ name: transfer[0].r.group[2], effort: transfer[0].r.group[2] }]
+  if (transfer?.length) {
+    const efforts = unique(transfer.map(({ r }) => r.group[2]))
+    const selectedRoles = unique(transfer.map(({ r }) => modelRole(r.group[0])))
+    s.role = selectedRoles.length === 1 ? selectedRoles[0] : 'all'
+    s.rows = transfer.map(({ r, count }) => ({
+      ...make(r, count),
+      effort: efforts.length === 1 ? '' : r.group[2],
+    }))
+    s.cols =
+      efforts.length === 1
+        ? [{ name: efforts[0], effort: efforts[0] }]
+        : [{ name: '所选思考档' }]
   }
-  const group = (r, j) => resolve(s.global, r, s.cols[j], j)
-  const record = (r, j) => findRow(data, r.plan, group(r, j))
+  const record = (r, j) => {
+    const fields = group(r, j)
+    return inRole(fields[0], s.role) ? findRow(data, r.plan, fields) : undefined
+  }
   const money = (r) =>
     s.mode === 'equal' ? s.budget : Math.round(r.count * cents(plan(r.plan)))
   function applyBudget(mode) {
@@ -197,29 +223,45 @@ export function matrix(
       ? equivalent(item, s.budget)
       : quota(item, row.count)
   }
-  function cell(r, i, j, first) {
-    const val = number(r, j),
-      base = number(first, j)
-    const t =
-      val == null
-        ? money(r)
-          ? '暂无换算'
-          : '预算不足'
-        : s.metric === 'relative'
-          ? base
-            ? (val / base).toFixed(2) + '×'
-            : '—'
-          : fmt(val)
-    const text = group(r, j)
+  function cell(r, i, j, value, maximum) {
+    const item = record(r, j)
+    const ratio = maximum > 0 && value != null ? value / maximum : 0
+    const title = group(r, j)
       .map((v) => v || '未指定')
       .join(' · ')
-    const item = record(r, j)
+    const t =
+      value == null
+        ? !item
+          ? !inRole(group(r, j)[0], s.role)
+            ? '其他分组'
+            : '暂无换算'
+          : '缺少基准'
+        : s.metric === 'relative'
+          ? value.toFixed(2) + '×'
+          : fmt(value)
     const badge = item?.cross_client
       ? '<small class="projection">跨客户端估算 · ' +
         esc(item.group[1]) +
         '</small>'
       : ''
-    return `<td><button class="value" data-f="detail" data-i="${i}" data-j="${j}">${thumbnail(item)}<b>${t}</b>${badge}<small>${esc(text)}</small></button>${action('cell', '配置单元格', 'settings-2', i, j)}</td>`
+    const custom =
+      item &&
+      (item.group[0] !== r.model ||
+        item.group[1] !== r.client ||
+        !s.cols[j].effort ||
+        item.group[2] !== s.cols[j].effort)
+    const subtitle = custom
+      ? item.group[0] === r.model && item.group[1] === r.client
+        ? item.group[2]
+        : title
+      : ''
+    return `<td style="--heat:${ratio * 0.19}">
+      <button class="value" data-f="detail" data-i="${i}" data-j="${j}" title="${esc(title)}"
+        aria-label="${esc(plan(r.plan).plan_name + ' ' + title + ' ' + t + (item?.cross_client ? ' 跨客户端估算' : ''))}">
+        ${thumbnail(item)}<span>${value == null ? '<small>' + t + '</small>' : '<b>' + t + '</b>'}
+        ${subtitle ? '<small>' + esc(subtitle) + '</small>' : ''}${badge}</span>
+      </button>${editing ? action('cell', '配置单元格', 'settings-2', i, j) : ''}
+    </td>`
   }
   function tools(axis, i) {
     return [
@@ -234,44 +276,125 @@ export function matrix(
   }
   function render(keepControls = false) {
     const visible = available()
-    const first = s.rows[visible[0]]
     if (!keepControls)
-      root.innerHTML = `<div class="line"><h1>自由比较</h1><div class="row">
-  ${action('reset', '恢复默认', 'rotate-ccw')}${action('save', '保存到本地', 'save')}${action('load', '读取本地')}${action('share', '分享', 'share-2')}</div></div>
-  <label class="cross-option"><input type="checkbox" id="crossClient" ${enabled ? 'checked' : ''}> 跨客户端估算</label>
-  <small>开启后，使用其他客户端的同模型样本估算套餐产量。仅影响自由比较。</small>
-  <div class="panel"><div class="row controls"><label>统一预算 $ <input id="budget" type="number" required min="0.01" max="100000" step="0.01" value="${s.budget / 100}"></label>
-  ${[20, 50, 100, 200, 500].map((v) => action('preset', '$' + v, null, v)).join('')}
-  <button data-f="whole" class="btn">整份统一</button>
-  <button data-f="equal" class="btn">等价折算</button>${action('single', '全部 ×1')}</div>
-  <div id="matrixBody"></div></div>`
+      root.innerHTML = `<div class="line page-title"><h1>自由比较</h1>
+        <div class="row matrix-actions">
+          ${action('reset', '恢复默认', 'rotate-ccw')}${action('save', '保存到本地', 'save')}
+          ${action('load', '读取本地')}${action('share', '分享', 'share-2')}
+        </div></div>
+      <p>横向比较不同思考档，纵向比较不同套餐。每一列独立着色，颜色越深，数值越高。</p>
+      <div class="line matrix-options">
+        <select id="matrixRole" aria-label="比较模型定位">${opts(roles, s.role)}</select>
+        <label class="cross-option"><input type="checkbox" id="crossClient" ${enabled ? 'checked' : ''}> 跨客户端估算</label>
+        <small>开启后，用其他客户端的同模型样本推算，仅影响本页。</small>
+      </div>
+      <div class="panel">
+        <div class="line controls">
+          <div class="row"><label>统一预算 $ <input id="budget" type="number" required min="0.01" max="100000" step="0.01" value="${s.budget / 100}"></label>
+            <div class="row presets">${[20, 50, 100, 200, 500].map((v) => action('preset', '$' + v, null, v)).join('')}</div>
+          </div>
+          <div class="switch" role="group" aria-label="数量设置">
+            <button data-f="single">每款一份</button>
+            <button data-f="whole">整份购买</button>
+            <button data-f="equal">等价折算</button>
+          </div>
+        </div>
+        <div id="matrixBody"></div>
+      </div>`
     if (!data.length) {
       root.querySelector('.panel').innerHTML =
         '<p>暂无同客户端的可换算样本。</p>'
-      icons()
       return
     }
-    for (const mode of ['whole', 'equal'])
+    const mode =
+      s.mode === 'manual' && s.rows.every((r) => r.count === 1)
+        ? 'single'
+        : s.mode
+    for (const k of ['whole', 'equal', 'single'])
       root
-        .querySelector('[data-f="' + mode + '"]')
-        .classList.toggle('primary', s.mode === mode)
+        .querySelector('[data-f="' + k + '"]')
+        .setAttribute('aria-pressed', mode === k)
+    for (const preset of root.querySelectorAll('[data-f="preset"]'))
+      preset.setAttribute(
+        'aria-pressed',
+        s.mode !== 'manual' && s.budget === +preset.dataset.i * 100,
+      )
+    const values = visible.map((i) =>
+      s.cols.map((_, j) => number(s.rows[i], j)),
+    )
+    if (s.metric === 'relative' && values.length) {
+      const base = [...values[0]]
+      for (const row of values)
+        row.forEach(
+          (v, j) => (row[j] = v != null && base[j] ? v / base[j] : null),
+        )
+    }
+    const maxima = s.cols.map((_, j) =>
+      Math.max(0, ...values.map((v) => v[j] ?? 0)),
+    )
+    const hidden = s.rows.filter(
+      (r) => r.count < 1 && matchesRole(r) && (enabled || !isProjectionRow(r)),
+    ).length
+    const modeHint = {
+      whole: '按整份购买，剩余预算不计入产量。',
+      equal: '按预算等价折算，可包含小数份。',
+      manual: '按每行指定的份数计算。',
+      single: '每款套餐各算一份。',
+    }[mode]
     $('matrixBody').innerHTML =
-      `<div class="line controls"><select aria-label="指标" id="metric">${opts(metrics, s.metric)}</select>
-  <div class="row"><button data-f="gallery">${icon('images')} 本表图鉴</button>${action('global', '全局默认')}${action('addrow', '＋ 套餐')}${action('addcol', '＋ 比较列')}</div></div>
-  <div class="scroll" tabindex="0" aria-label="套餐比较矩阵"><table><thead><tr><th>订阅套餐 / 总价</th>${s.cols.map((c, j) => '<th>' + action('sort', c.name + ' ↓', null, j) + '<div>' + tools('col', j) + '</div></th>').join('')}</tr></thead>
-  <tbody>${visible
-    .map((i) => {
-      const r = s.rows[i]
-      const p = plan(r.plan)
-      return `<tr><th><strong>${esc(p.plan_name)}</strong><div>${usd(cents(p))} × ${s.mode === 'equal' ? fmt(s.budget / cents(p)) : '<input aria-label="数量" data-count="' + i + '" type="number" required min="1" step="any" max="10000000" value="' + r.count + '">'}</div>
-   ${action('match', usd(money(r)), null, i)}<div>${tools('row', i)}</div></th>${s.cols.map((_, j) => cell(r, i, j, first)).join('')}</tr>`
-    })
-    .join('')}</tbody></table></div>
-  ${!enabled && s.rows.some(isProjectionRow) ? '<p>已隐藏跨客户端估算行，开启上方开关即可查看。</p>' : ''}
-  ${visible.length || (!enabled && s.rows.every(isProjectionRow)) ? '' : '<p role="status">当前没有满 1 份的套餐。请提高预算或选择「全部 ×1」。</p>'}
-  <p>点总价统一预算，点列名排序，点数字查看作品。设置优先级为单元格 › 列 › 行 › 全局。暂无换算表示没有匹配的上榜数据。</p>
-  <p>只显示至少 1 份的套餐。等价折算保留小数份，整份统一向下取整。每小时按单实例计算，同一套餐的不同用法不能相加。</p>`
-    icons()
+      `<div class="matrix-hint">${modeHint}${hidden ? ' 已隐藏不足一份的 ' + hidden + ' 行。' : ''}
+      ${s.metric === 'relative' ? '各列以当前可见首行的月产量为基准。' : ''}
+      ${s.metric === 'pph' ? '速度只按单个实例计算。' : ''}
+      ${s.role === 'all' ? '不同定位的模型仅对比产量。' : ''}</div>
+      <div class="line matrix-bar"><div class="row"><select aria-label="指标" id="metric">${opts(metrics, s.metric)}</select><small>${visible.length} 个组合</small></div>
+        <div class="row">
+          <button data-f="gallery">${icon('images')} 本表图鉴</button>
+          ${editing ? action('global', '全局默认') + action('addrow', '＋ 套餐') + action('addcol', '＋ 比较列') : ''}
+          <button class="btn" data-f="editing" aria-pressed="${editing}">${icon(editing ? 'check' : 'settings-2')} ${editing ? '完成编辑' : '编辑行列'}</button>
+        </div>
+      </div>
+      <div class="scroll" tabindex="0" role="region" aria-label="套餐比较矩阵">
+      <table class="matrix"><thead><tr><th scope="col">订阅套餐 / 总价</th>${s.cols
+        .map(
+          (c, j) =>
+            `<th scope="col" ${sortedColumn === j ? 'aria-sort="descending"' : ''}>
+          ${action('sort', c.name + ' ↓', null, j)}
+          ${editing ? '<div class="tools">' + tools('col', j) + '</div>' : ''}
+        </th>`,
+        )
+        .join('')}</tr></thead>
+      <tbody>${visible
+        .map((i, index) => {
+          const r = s.rows[i]
+          const p = plan(r.plan)
+          const context = [r.model ? model(r.model) : '', r.client].filter(
+            Boolean,
+          )
+          return `<tr><th scope="row"><strong>${esc(p.plan_name)}</strong>
+          <small>${esc(context.join(' · '))}</small>
+          ${s.role === 'all' && r.model ? `<small>${roleName(r.model)}</small>` : ''}
+          <div class="quantity">
+            ${usd(cents(p))} × ${
+              s.mode === 'equal'
+                ? fmt(s.budget / cents(p))
+                : `<input aria-label="${esc(p.plan_name)} 数量" data-count="${i}" type="number" required min="1" step="any" max="10000000" value="${r.count}">`
+            }
+            ${action('match', usd(money(r)), null, i)}
+          </div>
+          ${editing ? '<div class="tools">' + tools('row', i) + '</div>' : ''}
+        </th>${s.cols.map((_, j) => cell(r, i, j, values[index][j], maxima[j])).join('')}</tr>`
+        })
+        .join('')}</tbody></table></div>
+      ${!enabled && s.rows.some(isProjectionRow) ? '<p>已隐藏跨客户端估算行，开启上方开关即可查看。</p>' : ''}
+      ${
+        visible.length || (!enabled && s.rows.every(isProjectionRow))
+          ? ''
+          : hidden
+            ? '<p role="status">当前没有满 1 份的套餐。请提高预算或选择「每款一份」。</p>'
+            : '<p role="status">当前表格没有该组的套餐。请切换模型分组或添加套餐。</p>'
+      }
+      <p>点总价统一预算，点列名从高到低排序，点数值查看详情。暂无换算表示缺少匹配数据。共享额度的组合不能相加。</p>
+      ${editing ? '<p>配置按单元格、列、行、全局的顺序依次取值。点齿轮可编辑对应设置。</p>' : ''}`
   }
   function edit(type, i, j) {
     const row = s.rows[i],
@@ -341,13 +464,26 @@ export function matrix(
       refresh()
     }
   }
-  function refresh(keepBudgetControls = false) {
+  function refresh(keepBudgetControls = false, sort = -1) {
+    sortedColumn = sort
+    const active = document.activeElement
+    const actionKey = active?.dataset.f
     // A blur can precede a click on a budget preset. Keep that click target
     // attached while the matrix updates.
     const { scrollLeft = 0, scrollTop = 0 } =
       root.querySelector('.scroll') || {}
     render(keepBudgetControls)
     root.querySelector('.scroll')?.scrollTo(scrollLeft, scrollTop)
+    if (actionKey && !active.isConnected) {
+      const next = [...root.querySelectorAll('[data-f]')].find(
+        (el) =>
+          el.dataset.f === actionKey &&
+          el.dataset.i === active.dataset.i &&
+          el.dataset.j === active.dataset.j,
+      )
+      next?.focus({ preventScroll: true })
+    } else if (active?.id && !active.isConnected)
+      $(active.id)?.focus({ preventScroll: true })
   }
   root.onchange = (e) => {
     if (e.target.id === 'crossClient') {
@@ -355,7 +491,8 @@ export function matrix(
       refresh()
       return
     }
-    if (e.target.id === 'metric') s.metric = e.target.value
+    if (e.target.id === 'matrixRole') s.role = e.target.value
+    else if (e.target.id === 'metric') s.metric = e.target.value
     else if (e.target.id === 'budget') {
       if (!e.target.reportValidity()) return
       s.budget = clamp(Math.round(+e.target.value * 100), 10000000)
@@ -413,14 +550,20 @@ export function matrix(
       applyBudget(s.mode === 'whole' ? 'whole' : 'equal')
     }
     if (f === 'whole' || f === 'equal') applyBudget(f)
-    if (f === 'sort')
+    if (f === 'editing') editing = !editing
+    if (f === 'sort') {
       s.rows.sort((a, b) => (number(b, i) ?? -1) - (number(a, i) ?? -1))
+      return refresh(false, i)
+    }
     if (f === 'addrow' || f === 'addcol') {
       const row = f === 'addrow'
       if (row ? s.rows.length >= 40 : s.cols.length >= 20)
         return toast('已达矩阵上限')
-      if (row) s.rows.push(make(data[0]))
-      else s.cols.push({ name: '自定义' })
+      if (row) {
+        const entry = data.find((item) => rowInRole(item, s.role))
+        if (!entry) return toast('当前分组没有可添加的套餐')
+        s.rows.push(make(entry))
+      } else s.cols.push({ name: '自定义' })
       if (s.mode !== 'manual') applyBudget(s.mode)
       refresh()
       return edit(row ? 'row' : 'col', (row ? s.rows : s.cols).length - 1)
