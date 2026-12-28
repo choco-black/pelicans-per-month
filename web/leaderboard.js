@@ -14,6 +14,7 @@ import {
   model,
 } from './ui.js'
 import { cents, sampleIndex } from './model.js'
+import { authorCount } from './attribution.js'
 import {
   entryId,
   metrics,
@@ -103,7 +104,7 @@ function sideBySide(rows, { thumbnail, detail, openGallery, look }, compare) {
           ${line('客户端', (r) => esc(r.group[1]))}
           ${line('月费', (r) => usd(cents(r)))}
           ${measurements.join('')}
-          ${line('样本', (r) => `${r.n} 份 / ${r.authors} 人`)}
+          ${line('样本', (r) => `${r.n} 份 / ${authorCount(r)}`)}
           ${line('置信度', badge)}
         </tbody>
       </table>
@@ -205,7 +206,7 @@ export function leaderboard(data, links, compare, config) {
       <td class="effort"><span>${esc(effort)}</span></td>
       <td class="cost">${usd(cents(r))}<span class="compact-unit">/月</span></td>
       ${metrics.map(([k]) => metricCell(k, entry, state.metric === k)).join('')}
-      <td class="sample-count">${r.n} 份 <span>/</span> ${r.authors} 人</td>
+      <td class="sample-count">${r.n} 份 <span>/</span> ${authorCount(r)}</td>
       <td class="confidence">${state.role === 'all' ? roleTag(id) : ''}<span class="compact-unit">置信度</span>${badge(r)}</td>
       <td class="pick"><button aria-label="对比 ${esc(name(r))}" aria-pressed="${selected.has(entryId(r))}" title="加入或移出对比">${icon('plus')}${icon('check')}</button></td>
     </tr>`

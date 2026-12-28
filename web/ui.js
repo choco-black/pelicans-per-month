@@ -1,6 +1,8 @@
 import { animate } from 'motion/mini'
 import {
   createElement,
+  ChevronDown,
+  Mail,
   Github,
   ChevronRight,
   ArrowUpRight,
@@ -40,6 +42,8 @@ import {
 
 export const $ = (id) => document.getElementById(id)
 const glyphs = {
+  ChevronDown,
+  Mail,
   Github,
   ChevronRight,
   ArrowUpRight,

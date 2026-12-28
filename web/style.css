@@ -15,6 +15,29 @@
   display: none !important;
 }
 
+.submit-options {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+.submit-options h3 {
+  width: 100%;
+  margin-top: 12px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  font-size: 18px;
+}
+.submit-options a.btn {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  padding-block: 8px;
+}
+#app .submit-options p {
+  margin: 0;
+}
+
 @layer shell {
   body {
     margin: 0;

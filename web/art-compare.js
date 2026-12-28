@@ -2,6 +2,7 @@ import { $, esc, drawer, icon, model, opts, unique, toast } from './ui.js'
 import { preview, isPaused } from './cover.js'
 import { inRole, roleName, roleOptions } from './tiers.js'
 import { orderedEfforts } from './ranking.js'
+import { credit } from './attribution.js'
 
 const frames = [0, 0.5, 1.25, 2.25, 3.5, 4.75]
 
@@ -83,7 +84,7 @@ export function compareArt(works, open, initialRole, selected) {
           blind
             ? ''
             : `<div class="pair-credit">
-          <small>${roleName(s.model)} · ${esc(s.harness)} · @${esc(s.author)}</small>
+          <small>${roleName(s.model)} · ${esc(s.harness)} · ${esc(credit(s.author))}</small>
           <button class="text-link" data-detail="${i}">作品详情 ${icon('chevron-right')}</button>
         </div>`
         }

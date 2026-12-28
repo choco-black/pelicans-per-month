@@ -101,6 +101,8 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts && npm test
       - name: Verify and build the public site
+        env:
+          PPM_SUBMISSION_EMAIL: ${{ vars.PPM_SUBMISSION_EMAIL }}
         run: |
           python -m unittest -v
           python ppm.py --require-browser .rap > report.json
