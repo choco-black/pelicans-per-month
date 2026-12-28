@@ -256,17 +256,23 @@ def dot(a, b):
 
 
 def upstream(root):
+    from plan_rates import supplement
+
     data = root / 'data'
     c = json.loads((data / 'conventions.json').read_text(encoding='utf8'))
     with (data / 'adopted.csv').open(encoding='utf-8-sig', newline='') as f:
         rows = list(csv.DictReader(f))
     by_ratio = defaultdict(dict)
+    metered_models = set()
     plans = defaultdict(list)
     for r in rows:
         model = r['served_model']
         if r['billing'] == 'subscription':
+            r.pop('_rate', None)
+            r.pop('_rate_error', None)
             plans[model].append(r)
         elif r['billing'] == 'metered':
+            metered_models.add(model)
             note = r['decision_note']
             match = (
                 re.match(
@@ -314,7 +320,10 @@ def upstream(root):
             for model, entries in by_ratio.items()
         },
     )
-    require(plans and rates, 'upstream schema or price format changed')
+    supplement(root, c, plans, metered_models, rates)
+    has_supplement = any('_rate' in p for items in plans.values() for p in items)
+    require(plans and (rates or (not metered_models and has_supplement)),
+            'upstream schema or price format changed')
     return c, plans, rates
 
 
@@ -385,7 +394,14 @@ def estimate(batch, plan, c, rates):
 # alone cannot establish that a client belongs to a particular subscription.
 _GOOGLE = {'google_ai_pro_us', 'google_ai_ultra_5x_us', 'google_ai_ultra_20x_us'}
 _CLAUDE = {'claude_pro', 'claude_max_5x', 'claude_max_20x', 'claude_team'}
+_M_PLAN = {
+    f'minimax_m_plan_{tier}_cn{cycle}{period}'
+    for tier in ('go', 'explore', 'build', 'scale')
+    for cycle in ('', '_annual')
+    for period in ('', '_peak', '_offpeak')
+}
 CLIENT_PLANS = {
+    'mcode': _M_PLAN,
     'agy-cli': _GOOGLE,
     'gemini-cli': _GOOGLE,
     'devin-cli': {'devin_pro', 'devin_max'},
@@ -451,6 +467,7 @@ def report(entries, root):
         if not model_plans:
             result['skipped'].append(dict(group=key, reason='no subscription'))
         for plan in model_plans:
+            same_client = plan['plan_id'] in CLIENT_PLANS.get(key[1], ())
             row = dict(
                 group=key,
                 plan=plan['plan_id'],
@@ -459,12 +476,20 @@ def report(entries, root):
                 authors=named_authors(batch),
             )
             try:
-                row.update(estimate(batch, plan, c, rates.get(model, set())))
+                selected = rates.get(model, set())
+                source, evidence = 'metered', 'data/adopted.csv'
+                if '_rate' in plan:
+                    weights, source, evidence = plan['_rate']
+                    selected = {(weights, 'low')}
+                if '_rate_error' in plan:
+                    raise ValueError(plan['_rate_error'])
+                row.update(estimate(batch, plan, c, selected))
+                row.update(weight_source=source, weight_evidence=evidence)
             except (ValueError, KeyError) as e:
                 extra = getattr(e, 'meta', {})
-                result['skipped'].append(dict(row, **extra, reason=str(e)))
+                result['skipped'].append(dict(row, **extra, reason=str(e), client_matched=same_client))
                 continue
-            if row['ranked'] and row['plan'] not in CLIENT_PLANS.get(key[1], ()):
+            if row['ranked'] and not same_client:
                 result['projections'].append(dict(row, ranked=False, cross_client=True))
             elif row['ranked']:
                 result['ranked'].append(row)

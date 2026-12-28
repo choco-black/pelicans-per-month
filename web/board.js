@@ -30,11 +30,11 @@ import { resolveRole, roleName, roleOptions, rowInRole } from './tiers.js'
 use([GridComponent, LineChart, ScatterChart, CanvasRenderer])
 const colors = [
   '#087e76',
-  '#c05d17',
+  '#a64e12',
   '#365ec1',
   '#a44883',
-  '#a06c09',
-  '#4e879c',
+  '#936102',
+  '#366d83',
   '#6136ad',
   '#557229',
 ]
@@ -48,7 +48,7 @@ export function board(
 ) {
   const root = $('board')
   if (!data.length) {
-    root.textContent = '还没有可换算的组合，先去默认图鉴看看吧。'
+    root.textContent = '暂无可换算组合'
     return
   }
   const models = data.map((r) => r.group[0])
@@ -87,7 +87,6 @@ export function board(
   root.innerHTML = `<div class="line page-title"><h1>产量模拟</h1>
  <div class="row"><button id="reset" title="恢复默认" aria-label="恢复默认">${icon('rotate-ccw')}</button><button id="share" title="分享模拟结果" aria-label="分享模拟结果">${icon('share-2')}</button>
  <button class="btn" id="edit">${icon('plus')} 比较对象</button></div></div>
- <p>选择月预算或连续工作时长，看看不同订阅能完成多少幅作品。叠加多份订阅只增加额度，速度按单个实例计算。</p>
  <div class="panel"><div class="line controls">
  <div class="switch" role="group" aria-label="模拟方式"><button id="price">${icon('badge-dollar-sign')} 按月预算</button><button id="time">${icon('timer')} 按工作时长</button></div>
  <div class="row"><select id="simRole" aria-label="模拟模型定位">${opts(roles, state.role)}</select>
@@ -98,8 +97,8 @@ export function board(
  <div class="plot"><div><div id="chart" role="img" aria-label="鹈鹕产量曲线"></div>
  <input id="scrub" type="range" aria-label="移动排名游标" min="0" step="1"></div>
  <aside><div class="line"><b id="cursor"></b><small id="measure"></small></div><div id="legend"></div></aside></div>
- <div class="line below"><small id="hint"></small><div class="row"><button id="rankGallery">${icon('images')} 查看样本</button><button id="toTable">在自由比较中打开 ${icon('arrow-up-right')}</button></div></div></div>
- <details><summary>这些数字怎么算？</summary><p>价格曲线从首份套餐的价格起步，每多买一整份，额度增加一次。按独占额度理论换算，含调试返工，不计限速。多份订阅仅叠加额度，按整数份购买，速度始终按单实例计算。时间轴最多 24 小时，从可用额度完整时开始计算，不模拟刷新。完全重合的曲线合并显示。图例下方的色条在价格榜表示相对最高产量，在时间榜表示已完成只数占可生产总只数的比例。思考档按原名匹配，不代表模型能力相同。不同组合共享的额度不能相加。</p></details>`
+ <div class="line below"><small id="hint"></small><div class="row"><button id="rankGallery">${icon('images')} 样本</button><button id="toTable">自由比较 ${icon('arrow-up-right')}</button></div></div></div>
+ <details><summary>模拟口径</summary><p>订阅按整份购买。多份只叠加额度，按单实例计算，不计限速。时间模拟从满额起算，最长 24 小时，不模拟刷新。预算模式的横条表示相对产量，时长模式表示额度用量。</p></details>`
   const chart = init($('chart'), null, {
     renderer: 'canvas',
     devicePixelRatio: Math.min(devicePixelRatio, 2),
@@ -124,7 +123,13 @@ export function board(
     forRole(state.role).filter((r) => r.group[2] === state.effort)
   const leader = (r) =>
     lines.find((line) => line.members.includes(r))?.members[0] ?? r
-  const color = (r) => colors[ids.indexOf(key(leader(r))) % colors.length]
+  const seriesIndex = (r) => lines.findIndex((line) => line.members.includes(r))
+  // Assign styles to visible trajectories, including the shared time curves.
+  const color = (r) => colors[seriesIndex(r) % colors.length]
+  const stroke = (r) =>
+    ['solid', 'dashed', 'dotted'][
+      Math.floor(seriesIndex(r) / colors.length) % 3
+    ]
   const slider = $('scrub')
   const labelAt = (r, n, amount) => (copiesAt(r, n, state) ? fmt(amount) : '—')
   function move(n, tween = false) {
@@ -186,7 +191,7 @@ export function board(
             (v >= cap ? '额度已用完' : '已用 ' + percent.toFixed(1) + '%')
       const extra = item.querySelector('.rowNote')
       if (extra.textContent !== note) extra.textContent = note
-      item.style.setProperty('--fill', percent + '%')
+      item.style.setProperty('--proportion', percent / 100)
       if (!tween || reduce.matches) {
         const amount = item.querySelector('b')
         const next = labelAt(rows[i], x, v)
@@ -299,25 +304,20 @@ export function board(
     if (!price && rows.length > lines.length) {
       conditions.push(
         lines.length === 1 && rows.every((r) => copiesAt(r, 0, state))
-          ? '所选套餐的速度相同，24 小时内曲线重合'
-          : rows.length + ' 个组合，重合后显示 ' + lines.length + ' 条线',
+          ? '同速重合'
+          : rows.length + ' 组 / ' + lines.length + ' 条曲线',
       )
     }
-    if (state.role === 'all') conditions.push('跨档只比较产量')
     $('conditions').textContent = conditions.join(' · ')
-    $('hint').textContent = rows.length
-      ? '点击图表或拖动滑块查看排名。' +
-        (rows.every((r) => r.confidence === 'low')
-          ? '当前均为低置信度'
-          : '置信度见详情')
-      : '请更换比较对象或恢复默认。'
+    $('hint').textContent =
+      rows.length && rows.every((r) => r.confidence === 'low') ? '低置信度' : ''
     $('legend').innerHTML =
       rows
         .map(
           (r, i) =>
-            `<button data-i="${i}" style="--ink:${color(r)}" title="${esc(label(r))}"><small></small>${thumbnail(r)}<span>${esc(r.plan_name)}<em>${esc(model(r.group[0]) + ' · ' + (state.role === 'all' ? roleName(r.group[0]) : r.group[1]))}</em><em class="rowNote"></em></span><b></b></button>`,
+            `<button data-i="${i}" style="--ink:${color(r)};--stroke:${dots ? 'solid' : stroke(r)}" title="${esc(label(r))}"><small></small>${thumbnail(r)}<span>${esc(r.plan_name)}<em>${esc(model(r.group[0]) + ' · ' + (state.role === 'all' ? roleName(r.group[0]) : r.group[1]))}</em><em class="rowNote"></em></span><b></b></button>`,
         )
-        .join('') || '<p>没有匹配组合，请更换思考档或添加比较对象。</p>'
+        .join('') || '<p>无匹配组合</p>'
     $('legend').style.height = Math.max(2, rows.length) * 80 + 'px'
     chart.setOption(
       {
@@ -376,14 +376,17 @@ export function board(
           labelLayout: { hideOverlap: true },
           areaStyle:
             !price && lines.length === 1 ? { opacity: 0.08 } : undefined,
-          showSymbol: price && !dots,
+          showSymbol: price && !dots && lines.length <= colors.length,
           symbol: 'circle',
           symbolSize: dots
             ? 14
             : (_, p) => (p.dataIndex === 0 ? 9 : path.length < 18 ? 5 : 0),
           itemStyle: { color: color(r) },
-          lineStyle: { width: 3 },
-          emphasis: { focus: 'series' },
+          lineStyle: {
+            width: lines.length > colors.length ? 2 : 3,
+            type: stroke(r),
+          },
+          emphasis: { focus: 'series', lineStyle: { width: 4 } },
           endLabel: { show: false },
         })),
       },
@@ -434,7 +437,7 @@ export function board(
     const b = e.target.closest('button')
     if (b) detail(rows[b.dataset.i])
   }
-  $('legend').onpointerover = (e) => {
+  $('legend').onfocusin = $('legend').onpointerover = (e) => {
     const b = e.target.closest('button')
     if (b)
       chart.dispatchAction({
@@ -442,7 +445,8 @@ export function board(
         seriesId: key(leader(rows[b.dataset.i])),
       })
   }
-  $('legend').onpointerout = () => chart.dispatchAction({ type: 'downplay' })
+  $('legend').onfocusout = $('legend').onpointerout = () =>
+    chart.dispatchAction({ type: 'downplay' })
   $('simRole').onchange = (e) => {
     state.role = e.target.value
     state.selection = null
@@ -483,12 +487,22 @@ export function board(
             `<label class="choice"><input type="checkbox" value="${i}" ${rows.includes(r) ? 'checked' : ''}> ${esc(label(r))}</label>`,
         )
         .join('') +
-        '<div class="row"><button class="btn" id="all">全选</button> <button class="btn primary" id="apply">应用</button></div>',
+        '<div class="row selection-actions"><button class="btn" id="all">全选</button><button class="btn" id="none">清空</button><button class="btn primary" id="apply">应用</button></div>',
     )
-    $('all').onclick = () =>
-      $('content')
-        .querySelectorAll('input')
-        .forEach((b) => (b.checked = true))
+    const checks = [...$('content').querySelectorAll('input')]
+    const updateCount = () => {
+      const count = checks.filter((b) => b.checked).length
+      $('apply').textContent = '应用 (' + count + ')'
+      $('apply').disabled = count === 0
+    }
+    for (const b of checks) b.onchange = updateCount
+    for (const id of ['all', 'none']) {
+      $(id).onclick = () => {
+        for (const b of checks) b.checked = id === 'all'
+        updateCount()
+      }
+    }
+    updateCount()
     $('apply').onclick = () => {
       const chosen = [...$('content').querySelectorAll(':checked')].map((b) =>
         key(list[b.value]),
@@ -504,7 +518,7 @@ export function board(
       '比较条件',
       `<label class="choice"><input type="checkbox" id="multi" ${state.multi ? 'checked' : ''}> 允许叠加多份订阅</label>
   <label>${price ? '每月工作时间上限（小时）' : '每月预算（美元）'}<input type="number" min="0.01" step="0.01" id="limit" placeholder="${price ? '不限制' : '每种各一份'}" value="${price ? +(state.minutes / 60).toFixed(2) || '' : state.budget / 100 || ''}"></label>
-  <p>留空可取消限制。多份额度按单实例速度消耗。</p><button class="btn primary" id="apply">应用</button>`,
+  <button class="btn primary" id="apply">应用</button>`,
     )
     $('apply').onclick = () => {
       const input = $('limit')

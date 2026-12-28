@@ -111,6 +111,9 @@ export const model = (m) =>
     .replaceAll('-', ' ')
     .replace(/\b[a-z]/g, (x) => x.toUpperCase())
     .replace(/^Gpt\b/, 'GPT')
+    .replace(/^Glm\b/, 'GLM')
+    .replace(/^Hy4\b/, 'HY4')
+    .replace(/^Subq\b/, 'SubQ')
     .replace(/^Deepseek\b/, 'DeepSeek')
     .replace(/^Minimax\b/, 'MiniMax')
 export const confidence = (level) =>
@@ -150,10 +153,11 @@ export function enter(node, x = 0) {
     )
 }
 export function drawer(title, body) {
-  $('content').innerHTML = '<h2 id="drawerTitle">' + esc(title) + '</h2>' + body
+  $('drawerTitle').textContent = title
+  $('content').innerHTML = body
   if (!$('drawer').open) $('drawer').showModal()
   else $('close').focus({ preventScroll: true })
-  $('drawer').scrollTop = 0
+  $('content').scrollTop = 0
   enter($('content'), 20)
 }
 export function toast(text) {
@@ -164,6 +168,8 @@ export function toast(text) {
 export async function share(tab, data) {
   const url = new URL(location.href)
   url.hash = tab + '=' + encodeURIComponent(JSON.stringify(data))
+  if (url.hash.length >= 100000)
+    return toast('链接过长，请减少自定义行列或保存到本机')
   try {
     await navigator.clipboard.writeText(url.href)
     toast('分享链接已复制')

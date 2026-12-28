@@ -1,7 +1,7 @@
 /* The masthead features real gallery works. Keep the numbers in view. */
 #cover {
-  min-height: 184px;
-  padding: 20px 0;
+  min-height: 148px;
+  padding: 14px 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -12,15 +12,13 @@
   letter-spacing: -0.035em;
   text-wrap: balance;
 }
-.intro p {
-  margin: 10px 0 19px;
-}
 .overview,
 .overview > * {
   display: flex;
   align-items: center;
 }
 .overview {
+  margin-top: 14px;
   gap: 20px;
   font-size: 14px;
   color: var(--sub);
@@ -54,8 +52,8 @@
 }
 .postcards {
   position: relative;
-  width: clamp(300px, 32%, 390px);
-  height: 155px;
+  width: clamp(240px, 27%, 310px);
+  height: 122px;
   flex: none;
 }
 .postcards button {
@@ -110,21 +108,14 @@
   }
 }
 @media (max-width: 1060px) {
-  .intro p {
-    font-size: 14px;
-    max-width: 480px;
-  }
   #cover {
-    min-height: 178px;
+    min-height: 145px;
   }
   .postcards {
-    height: 130px;
+    height: 106px;
   }
 }
 @media (max-width: 940px) {
-  .intro p {
-    max-width: 420px;
-  }
   .overview {
     font-size: 13px;
     gap: 10px;
@@ -156,10 +147,6 @@
   .postcards {
     width: 28%;
   }
-  .intro p {
-    font-size: 13px;
-    margin-block: 7px 10px;
-  }
   .overview {
     gap: 5px 12px;
   }
@@ -175,23 +162,22 @@
     position: relative;
   }
   #cover h1 {
-    width: 70%;
-    max-width: 11em;
-    text-wrap: initial;
-    word-break: keep-all;
+    font-size: clamp(21px, 5.7vw, 28px);
+    white-space: nowrap;
   }
-  #cover h1 wbr {
-    display: block;
+  .intro {
+    width: 100%;
   }
-  .intro p {
-    max-width: none;
+  .intro .overview {
+    margin-top: 15px;
+    padding-right: 64px;
   }
   .postcards {
     position: absolute;
     right: 0;
-    top: 17px;
-    width: min(28%, 144px);
-    height: 68px;
+    top: 12px;
+    width: 60px;
+    height: 46px;
   }
   .postcards button {
     border-width: 2px;

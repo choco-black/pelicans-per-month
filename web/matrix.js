@@ -20,7 +20,9 @@ import {
   budgetCount,
   visibleIndices,
   comparisonData,
+  key,
 } from './model.js'
+import { matrixLimits, savedMatrix } from './matrix-state.js'
 
 import { orderedEfforts } from './ranking.js'
 import {
@@ -57,6 +59,7 @@ export function matrix(
   let editing = false
   let sortedColumn = -1
   const all = comparisonData(ranked, projections, true)
+  const limits = matrixLimits(ranked, projections)
   let data = ranked
   if (!all.length) {
     root.textContent = '等待首份可换算的投稿。'
@@ -82,18 +85,9 @@ export function matrix(
     }
   }
   function preset(source = data) {
-    const rows = unique(
-      source.map((r) => JSON.stringify([r.plan, ...r.group.slice(0, 2)])),
+    const rows = [...new Map(source.map((r) => [key(r), r])).values()].map(
+      (r) => make(r),
     )
-      .slice(0, 40)
-      .map((k) => {
-        const [p, m, c] = JSON.parse(k)
-        return make(
-          source.find(
-            (r) => r.plan === p && r.group[0] === m && r.group[1] === c,
-          ),
-        )
-      })
     const efforts = orderedEfforts(choices[2])
     return {
       rows,
@@ -119,7 +113,7 @@ export function matrix(
       name: String(c?.name || i + 1).slice(0, 40),
     }))
     const rows = v.rows
-      .slice(0, 40)
+      .slice(0, limits.total)
       .filter((r) => plans.includes(r?.plan))
       .map((r) => ({
         ...validFields(r),
@@ -176,7 +170,7 @@ export function matrix(
     if (on && !s.rows.some(isProjectionRow)) {
       const extra = preset(projections)
       for (const row of extra.rows) {
-        if (s.rows.length >= 40) break
+        if (s.rows.length >= limits.total) break
         if (
           !s.rows.some(
             (r) =>
@@ -282,11 +276,9 @@ export function matrix(
           ${action('reset', '恢复默认', 'rotate-ccw')}${action('save', '保存到本地', 'save')}
           ${action('load', '读取本地')}${action('share', '分享', 'share-2')}
         </div></div>
-      <p>横向比较不同思考档，纵向比较不同套餐。每一列独立着色，颜色越深，数值越高。</p>
       <div class="line matrix-options">
         <select id="matrixRole" aria-label="比较模型定位">${opts(roles, s.role)}</select>
         <label class="cross-option"><input type="checkbox" id="crossClient" ${enabled ? 'checked' : ''}> 跨客户端估算</label>
-        <small>开启后，用其他客户端的同模型样本推算，仅影响本页。</small>
       </div>
       <div class="panel">
         <div class="line controls">
@@ -335,18 +327,8 @@ export function matrix(
     const hidden = s.rows.filter(
       (r) => r.count < 1 && matchesRole(r) && (enabled || !isProjectionRow(r)),
     ).length
-    const modeHint = {
-      whole: '按整份购买，剩余预算不计入产量。',
-      equal: '按预算等价折算，可包含小数份。',
-      manual: '按每行指定的份数计算。',
-      single: '每款套餐各算一份。',
-    }[mode]
     $('matrixBody').innerHTML =
-      `<div class="matrix-hint">${modeHint}${hidden ? ' 已隐藏不足一份的 ' + hidden + ' 行。' : ''}
-      ${s.metric === 'relative' ? '各列以当前可见首行的月产量为基准。' : ''}
-      ${s.metric === 'pph' ? '速度只按单个实例计算。' : ''}
-      ${s.role === 'all' ? '不同定位的模型仅对比产量。' : ''}</div>
-      <div class="line matrix-bar"><div class="row"><select aria-label="指标" id="metric">${opts(metrics, s.metric)}</select><small>${visible.length} 个组合</small></div>
+      `<div class="line matrix-bar"><div class="row"><select aria-label="指标" id="metric">${opts(metrics, s.metric)}</select><small>${visible.length} 组${hidden ? ' · 预算不足 ' + hidden + ' 组' : ''}</small></div>
         <div class="row">
           <button data-f="gallery">${icon('images')} 本表图鉴</button>
           ${editing ? action('global', '全局默认') + action('addrow', '＋ 套餐') + action('addcol', '＋ 比较列') : ''}
@@ -385,16 +367,16 @@ export function matrix(
         </th>${s.cols.map((_, j) => cell(r, i, j, values[index][j], maxima[j])).join('')}</tr>`
         })
         .join('')}</tbody></table></div>
-      ${!enabled && s.rows.some(isProjectionRow) ? '<p>已隐藏跨客户端估算行，开启上方开关即可查看。</p>' : ''}
+      ${!enabled && s.rows.some(isProjectionRow) ? '<p>跨客户端估算已隐藏</p>' : ''}
       ${
         visible.length || (!enabled && s.rows.every(isProjectionRow))
           ? ''
           : hidden
-            ? '<p role="status">当前没有满 1 份的套餐。请提高预算或选择「每款一份」。</p>'
-            : '<p role="status">当前表格没有该组的套餐。请切换模型分组或添加套餐。</p>'
+            ? '<p role="status">预算不足一份</p>'
+            : '<p role="status">当前分组无匹配套餐</p>'
       }
-      <p>点总价统一预算，点列名从高到低排序，点数值查看详情。暂无换算表示缺少匹配数据。共享额度的组合不能相加。</p>
-      ${editing ? '<p>配置按单元格、列、行、全局的顺序依次取值。点齿轮可编辑对应设置。</p>' : ''}`
+      <details class="matrix-notes"><summary>比较口径</summary>
+      <p>列内独立着色。相对值以首个可见行为基准。配置优先级为单元格、列、行、全局。整份购买向下取整，等价折算允许小数份。共享额度不可叠加。</p></details>`
   }
   function edit(type, i, j) {
     const row = s.rows[i],
@@ -449,7 +431,7 @@ export function matrix(
               '</select></label>',
           )
           .join('') +
-        '<p>逐项继承。没有匹配数据时保留空位。</p><button id="apply" class="btn primary">应用</button>',
+        '<button id="apply" class="btn primary">应用</button>',
     )
     $('apply').onclick = () => {
       const f = fields(dimensions.map((_, n) => $('dim' + n).value))
@@ -517,11 +499,11 @@ export function matrix(
         .filter(Boolean)
       return items.length ? openGallery(items) : toast('当前没有匹配的上榜作品')
     }
-    if (f === 'share') return share('compare', s)
+    if (f === 'share') return share('compare', savedMatrix(s))
     if (f === 'save' || f === 'load') {
       try {
         if (f === 'save') {
-          localStorage.setItem(storage, JSON.stringify(s))
+          localStorage.setItem(storage, JSON.stringify(savedMatrix(s)))
           return toast('已保存在本机')
         }
         const saved = parse(JSON.parse(localStorage.getItem(storage)))
@@ -557,8 +539,7 @@ export function matrix(
     }
     if (f === 'addrow' || f === 'addcol') {
       const row = f === 'addrow'
-      if (row ? s.rows.length >= 40 : s.cols.length >= 20)
-        return toast('已达矩阵上限')
+      if (row ? !canAddRow() : s.cols.length >= 20) return toast('已达矩阵上限')
       if (row) {
         const entry = data.find((item) => rowInRole(item, s.role))
         if (!entry) return toast('当前分组没有可添加的套餐')
@@ -573,7 +554,7 @@ export function matrix(
         op = f.slice(3),
         list = row ? s.rows : s.cols
       if (op === 'edit') return edit(row ? 'row' : 'col', i)
-      if (op === 'copy' && list.length >= (row ? 40 : 20))
+      if (op === 'copy' && (row ? !canAddRow() : list.length >= 20))
         return toast('已达矩阵上限')
       if (row && (op === 'prev' || op === 'next')) {
         const visible = available()
@@ -594,6 +575,13 @@ export function matrix(
       if (!row) s.rows.forEach((r) => change(r.cells))
     }
     refresh()
+  }
+  function canAddRow() {
+    if (s.rows.length >= limits.total) return false
+    return (
+      enabled ||
+      s.rows.filter((r) => !isProjectionRow(r)).length < limits.native
+    )
   }
   render()
 }

@@ -70,12 +70,11 @@ export function cover(works, ranked, open) {
     if (!examples.includes(w)) examples.push(w)
   }
   const summary = [
-    ['layers', unique(ranked.map((r) => r.plan)).length, '个套餐'],
+    ['layers', unique(ranked.map((r) => r.plan)).length, '个套餐情景'],
     ['panels-top-left', unique(works.map((w) => w.model)).length, '款模型'],
   ]
   $('cover').innerHTML = `<div class="intro">
-    <h1>一份 AI 订阅，<wbr>每月能画几只鹈鹕？</h1>
-    <p>每只鹈鹕都要骑独轮车、抛接三球。按单份套餐估算，含返工，不计限速。</p>
+    <h1>AI 订阅月产量榜</h1>
     <div class="overview" role="group" aria-label="全站概览">${summary
       .map(
         ([glyph, value, title]) =>

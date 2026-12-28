@@ -17,11 +17,11 @@ Linux 缺少系统依赖时可按 CI 使用 `python3 -m playwright install --wit
 
 ## 生成报告
 
-首次运行时取上游价格仓库的两个文件。已经有本地副本时可跳过克隆，将后续命令中的 `.rap` 换成对应目录。
+首次运行时取上游已采纳额度、负载、结构化标价和两份套餐证据。已有稀疏检出时也要更新下面的路径列表。仅本地验证作品不需要价格文件。
 
 ```sh
 git clone --depth 1 --filter=blob:none --sparse https://github.com/Fei-Craft/real-api-pricing.git .rap
-git -C .rap sparse-checkout set --no-cone /data/adopted.csv /data/conventions.json
+git -C .rap sparse-checkout set --no-cone /data/adopted.csv /data/conventions.json /derived/points.json /data/research/kimi-allegretto-k31-pro-coefficients-round1-2026-11-29.json /data/research/opencode-go-kimi-k31-pro-limit-round2-2026-11-25.json
 ```
 
 更新数据时先运行 `git -C .rap pull --ff-only`。复现历史结果时应使用同一批投稿、计算代码和当时的价格提交。以下两个命令之间不要更新上游。

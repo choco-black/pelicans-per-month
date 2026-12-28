@@ -114,11 +114,27 @@
   content: '';
   height: 4px;
   border-radius: 3px;
-  background: linear-gradient(
-    90deg,
-    var(--ink) var(--fill),
-    #e6edf1 var(--fill)
-  );
+  background: #e6edf1;
+}
+#legend button::before {
+  content: '';
+  position: absolute;
+  bottom: 4px;
+  left: 0;
+  width: calc((100% - 4px) * var(--proportion));
+  border-top: 4px var(--stroke) var(--ink);
+  z-index: 1;
+}
+.selection-actions {
+  position: sticky;
+  bottom: -28px;
+  background: white;
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+  margin-bottom: -16px;
+}
+.selection-actions #apply {
+  margin-left: auto;
 }
 #legend small {
   width: 22px;

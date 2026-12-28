@@ -175,3 +175,24 @@ test('invalid saved filters cannot supply metrics, scores, or unsupported choice
   )
   assert.deepEqual(rankRows([], rankingFilters([], null)), [])
 })
+
+test('new model roles and missing client coverage stay separate from missing prices', () => {
+  assert.equal(modelRole('grok-4.6'), 'main')
+  assert.equal(modelRole('grok-4.7'), 'main')
+  for (const id of ['hy4', 'glm-5.3']) {
+    assert.equal(modelRole(id), 'main')
+    assert.equal(modelRole(id + '-flash'), 'fast')
+  }
+  const rows = coverage({
+    ranked: [],
+    galleryWorks: [{ model: 'minimax-m4', sample: 'test' }],
+    skipped: [
+      {
+        group: ['minimax-m4', 'mcode', 'high'],
+        reason: 'missing or ambiguous weights',
+        client_matched: false,
+      },
+    ],
+  })
+  assert.equal(rows[0].reason, '暂无同客户端套餐')
+})

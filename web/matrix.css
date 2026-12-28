@@ -15,12 +15,13 @@
 #compare .panel {
   padding: 20px;
 }
-.matrix-hint {
-  margin: 10px 0 15px;
+.matrix-notes {
+  margin-top: 14px;
   color: var(--sub);
   font-size: 13px;
 }
 .matrix-bar {
+  margin-top: 14px;
   padding: 14px 0;
   border-top: 1px solid var(--line);
 }
