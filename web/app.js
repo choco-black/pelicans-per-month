@@ -23,6 +23,7 @@ import { leaderboard } from './leaderboard.js'
 import { orderedEfforts } from './ranking.js'
 import { coverage, inRole, roleName, roleOptions } from './tiers.js'
 import { compareArt } from './art-compare.js'
+import { credit, authorCount } from './attribution.js'
 
 const repo = 'https://github.com/klarkxy/pelicans-per-month'
 const stripPreview = (s) =>
@@ -32,7 +33,7 @@ const stripPreview = (s) =>
   esc(model(s.model)) +
   ' 6 帧关键时刻总览（0 / 0.5 / 1.25 / 2.25 / 3.5 / 4.75 秒）">'
 const caption = (s) =>
-  esc(model(s.model) + ' · ' + s.effort + ' · @' + s.author)
+  esc(model(s.model) + ' · ' + s.effort + ' · ' + credit(s.author))
 
 function gateSummary(s) {
   const entries = Object.entries(s.checks || {})
@@ -153,13 +154,14 @@ function start(data) {
   const tabs = Object.keys(nav)
   const date = $('app').dataset.date
   const source = fallback.querySelector('footer a')?.getAttribute('href')
+  const mail = $('mailEntry')?.getAttribute('href')
   $('app').innerHTML = `<header><nav class="wrap" aria-label="主导航">
     <a class="brand" href="#rank" aria-label="PPM 鹈鹕榜">${mark}<strong>PPM</strong><span>鹈鹕榜</span></a>
     <div class="site-tabs">${tabs.map((t) => `<a href="#${t}">${icon(nav[t][1])}${nav[t][0]}</a>`).join('')}</div>
     <div class="row nav-end">
       <button id="playArt"></button>
       <a class="github" href="${repo}" aria-label="GitHub 项目" title="GitHub">${icon('github')}</a>
-      <a class="btn primary" href="${repo}/blob/main/SUBMISSION_PROMPT.md">投一只 ${icon('arrow-up-right')}</a>
+      <button id="submitOptions" class="btn primary">投一只 ${icon('chevron-down')}</button>
     </div></nav></header>
   <main class="wrap">
     <section id="rank"><div id="cover"></div><div id="leaderboard"></div></section>
@@ -211,6 +213,17 @@ function start(data) {
   <dialog id="drawer" aria-labelledby="drawerTitle"><button id="close" aria-label="关闭">${icon('x')}</button><div id="content"></div></dialog>
   <div role="status" id="status"></div>`
   $('close').onclick = () => $('drawer').close()
+  $('submitOptions').onclick = () => {
+    drawer('投稿', `<div class="submit-options">
+      <a class="btn primary" href="${repo}/blob/main/SUBMISSION_PROMPT.md">${icon('github')} GitHub 署名投稿 ${icon('arrow-up-right')}</a>
+      <a href="${repo}/blob/main/CONTRIBUTING.md">手动投稿</a>
+      <h3>匿名邮件投稿</h3>
+      ${mail ? `<p>无需 GitHub 账号。维护者和邮件服务商可见发件地址。</p>
+        <p>附上 <code>pelican.html</code>、<code>metadata.json</code> 或仅含两者的 ZIP。文件和计量经审核后公开。</p>
+        <a class="btn" href="${esc(mail)}">${icon('mail')} ${esc(mail.slice(7).split('?')[0])}</a>` : '<p>暂未开放</p>'}
+      <a href="${repo}/blob/main/docs/ANONYMOUS.md">匿名投稿须知</a>
+    </div>`)
+  }
   $('drawer').onclose = () => {
     if (!$('drawer').open) $('content').replaceChildren()
   }
@@ -221,7 +234,7 @@ function start(data) {
     return `<article class="entry work-detail${archived ? ' archived' : ''}">
       ${preview(s)}
       <strong>${esc(s.model)}</strong>
-      <small>${esc([roleName(s.model), s.harness, s.effort, setupLabel, '@' + s.author].join(' · '))}</small>
+      <small>${esc([roleName(s.model), s.harness, s.effort, setupLabel, credit(s.author)].join(' · '))}</small>
       <p>${esc(statusText(s))}</p>
       <small>${usageSummary(s)}</small>
       ${telemetrySection(s.profile)}
@@ -250,7 +263,7 @@ function start(data) {
         <dl><div><dt>每美元产量</dt><dd>${r.per_usd.toFixed(3)} 只</dd></div>
           <div><dt>每小时产量</dt><dd>${r.pph.toFixed(3)} 只</dd></div></dl>
       </div>
-      <p>${r.n} 份样本，来自 ${r.authors} 位作者。置信度${confidence(r.confidence)}。${r.n === 1 ? '目前只有一份样本，结果可能波动较大。' : ''}</p>
+      <p>${r.n} 份样本 · ${r.anonymous_samples ? r.authors + ' 位署名作者 · ' + r.anonymous_samples + ' 份匿名' : authorCount(r)} · 置信度${confidence(r.confidence)}</p>
       <button class="btn primary" id="groupGallery" ${!samples.length ? 'disabled' : ''}>${icon('images')} 查看这组作品（${samples.length}）</button>
       ${cacheInfo(samples, [r])}
       <details><summary>查看换算依据</summary><p>${esc(r.workload)} 负载<br>输入、缓存读、缓存写、输出权重分别为 ${esc(r.weights.join(' / '))}<br>数据日期 ${esc(r.data_date)}</p>

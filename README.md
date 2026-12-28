@@ -2,7 +2,7 @@
 
 **把一个月的 AI 订阅额度全拿来画鹈鹕，能画多少只？**
 
-[打开排行榜和图鉴](https://klarkxy.github.io/pelicans-per-month/)　·　[让本地 Agent 投一只](SUBMISSION_PROMPT.md)　·　[手动投稿](CONTRIBUTING.md)
+[打开排行榜和图鉴](https://klarkxy.github.io/pelicans-per-month/)　·　[让本地 Agent 投一只](SUBMISSION_PROMPT.md)　·　[手动投稿](CONTRIBUTING.md)　·　[邮件匿名投稿](docs/ANONYMOUS.md)
 
 每只鹈鹕都要骑独轮车，用双翅交替抛接红、黄、蓝三颗球，连续表演 6 秒，还得无缝循环。模型可以看题、读验收代码、写工具、返工。我们把它交出一份达标动画所花的 Token 和时间，换算成不同套餐的理论产量。
 

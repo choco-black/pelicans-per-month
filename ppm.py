@@ -14,11 +14,15 @@ from pathlib import Path
 from statistics import median, quantiles
 
 from acceptance import BrowserSession, GATES, SVG, evaluate_bytes
-from svg_v1 import check_html
+from svg_v1 import ROLE_ID_SET, URL_GRAD_RE, _serialize_svg, check_html
 
 FIELDS = ('input', 'cache_read', 'cache_write', 'output')
 LEVELS = ('gallery', 'low', 'medium', 'high')
 GROUP = ('model', 'harness', 'effort')
+# A double hyphen cannot appear in a GitHub username. Keep the existing
+# two-part directory layout so release and preview paths stay compatible.
+ANON_ID = re.compile(r'anon--[0-9a-f]{16}')
+ANON_AUTHOR = '匿名'
 _ARCHIVE_REASONS = frozenset({'验收未全过', '未完成浏览器终审', '验收引擎异常'})
 
 
@@ -63,8 +67,44 @@ def passed_gates(entry):
     return True
 
 
+def named_authors(entries):
+    return len({s['author'] for s in entries if s['author'] != ANON_AUTHOR})
+
+
+def public_art(svg):
+    """Rebuild the already validated tree without author-supplied free text."""
+    # Only count retained gradients. A removed description must not shift IDs
+    # on a second pass or defeat duplicate detection.
+    gradient_tags = (SVG + 'linearGradient', SVG + 'radialGradient')
+    gradients = {node.attrib['id']: f'gradient{index}' for index, node in
+                 enumerate(n for n in svg.iter() if n.tag in gradient_tags)}
+    for node in svg.iter():
+        node[:] = [child for child in node if child.tag != SVG + 'desc']
+        for key in ('aria-label', 'role'):
+            node.attrib.pop(key, None)
+        identifier = node.get('id')
+        if identifier in gradients:
+            node.set('id', gradients[identifier])
+        elif identifier not in ROLE_ID_SET:
+            node.attrib.pop('id', None)
+        for attr in ('fill', 'stroke'):
+            match = URL_GRAD_RE.fullmatch(node.get(attr, ''))
+            if match:
+                node.set(attr, 'url(#' + gradients[match[1]] + ')')
+        node.attrib = dict(sorted(node.attrib.items()))
+    return (b'<!doctype html><html><body style="margin:0">' +
+            _serialize_svg(svg) + b'</body></html>\n')
+
+
+def public_metadata(meta):
+    return (json.dumps(meta, ensure_ascii=True, sort_keys=True, indent=2) + '\n').encode('ascii')
+
+
 def _validate_entries(folder):
     seen = set()
+    # Keep the historical raw duplicate rule for ordinary submissions. An
+    # anonymous relay also compares sanitized works in either arrival order.
+    public_seen = {}
     validated = []
     for d in sorted(folder.iterdir()):
         if d.name == '.gitkeep' and not d.is_symlink():
@@ -81,15 +121,29 @@ def _validate_entries(folder):
             d,
         )
         author, stamp = d.name.split('_')
+        anonymous = ANON_ID.fullmatch(author) is not None
+        require('--' not in author or anonymous, 'invalid anonymous ID')
+        if anonymous:
+            author = ANON_AUTHOR
         dt.datetime.strptime(stamp, '%Y%m%dT%H%M%SZ')
         raw = (d / 'pelican.html').read_bytes()
-        check_html(raw)
+        svg = check_html(raw)
         digest = hashlib.sha256(raw.strip()).hexdigest()
         require(digest not in seen, 'duplicate HTML')
         seen.add(digest)
+        public = public_art(svg)
+        public_digest = hashlib.sha256(public).digest()
+        if public_digest in public_seen:
+            require(not (anonymous or public_seen[public_digest]), 'duplicate HTML after anonymization')
+        public_seen[public_digest] = anonymous
+        if anonymous:
+            require(raw.replace(b'\r\n', b'\n') == public, 'anonymous HTML must be prepared with relay.py')
         path = d / 'metadata.json'
         require(path.stat().st_size <= 4096, d)
         m = json.loads(path.read_text(encoding='utf8'))
+        if anonymous:
+            require(path.read_bytes().replace(b'\r\n', b'\n') == public_metadata(m),
+                    'anonymous metadata must be prepared with relay.py')
         require(
             isinstance(m, dict)
             and set(m) == {*GROUP, 'version', 'setup', 'duration_ms', 'usage', 'spec'}
@@ -265,7 +319,7 @@ def upstream(root):
 
 
 def confidence(batch, costs):
-    n, people = len(batch), len({s['author'] for s in batch})
+    n, people = len(batch), named_authors(batch)
     level = 3 if n >= 10 and people >= 3 else 2 if n >= 5 and people >= 2 else int(n >= 1)
     if n >= 3:
         a, _, b = quantiles(costs, n=4, method='inclusive')
@@ -299,7 +353,7 @@ def estimate(batch, plan, c, rates):
     level = min(confidence(usable, costs), LEVELS.index(plan['confidence']), LEVELS.index(grade))
     result = dict(
         n=len(usable),
-        authors=len({s['author'] for s in usable}),
+        authors=named_authors(usable),
         samples=[s['sample'] for s in usable],
         confidence=LEVELS[level],
         ranked=level >= 1,
@@ -310,6 +364,9 @@ def estimate(batch, plan, c, rates):
         weights=w,
         data_date=plan['data_date'],
     )
+    anonymous_n = sum(s['author'] == ANON_AUTHOR for s in usable)
+    if anonymous_n:
+        result['anonymous_samples'] = anonymous_n
     if level >= 1:
         ppm_f = quota_f * dot(load_f, w_f) / median(costs)
         # Preserve exact rates for multi-subscription and time projections.
@@ -399,7 +456,7 @@ def report(entries, root):
                 plan=plan['plan_id'],
                 plan_name=(plan.get('plan_name') or '').strip() or plan['plan_id'],
                 n=len(batch),
-                authors=len({s['author'] for s in batch}),
+                authors=named_authors(batch),
             )
             try:
                 row.update(estimate(batch, plan, c, rates.get(model, set())))

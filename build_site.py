@@ -2,16 +2,40 @@
 import datetime as dt
 import json
 import math
+import os
 import re
 import shutil
+import sys
 from html import escape
 from pathlib import Path
+from urllib.parse import quote, urlencode
 
 from acceptance import BrowserSession, render_previews
-from ppm import passed_gates, samples
+from ppm import ANON_AUTHOR, named_authors, passed_gates, samples
 from svg_v1 import sanitize_and_preflight
 
 REPO = 'https://github.com/klarkxy/pelicans-per-month'
+
+
+def mail_entry():
+    """A public contact address only. Never infer it from a Git identity."""
+    address = os.environ.get('PPM_SUBMISSION_EMAIL', '').strip()
+    if not address:
+        return ''
+    if not (len(address) <= 254 and '..' not in address and re.fullmatch(
+            r'[A-Za-z0-9][A-Za-z0-9._+-]{0,63}@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}',
+            address)):
+        print('Invalid PPM_SUBMISSION_EMAIL; email intake disabled', file=sys.stderr)
+        return ''
+    text = '\r\n'.join((
+        '请附 pelican.html 和 metadata.json 或仅含两者的 ZIP，发送前删除本行和签名。',
+        'Method（运行、隔离、自查和计时）',
+        'Usage（计量来源、拆分和缺项）',
+        '我确认作品原创、计量真实，授权维护者脱敏后以匿名方式公开作品、元数据和上述说明。',
+    ))
+    query = urlencode({'subject': 'PPM 匿名投稿', 'body': text}, quote_via=quote)
+    return (f'<a id="mailEntry" href="mailto:{escape(address)}?{escape(query)}">'
+            '匿名邮件投稿（收件人可见发件地址）</a>')
 
 TELEMETRY_FIELDS = (
     ('wing_sweep_r', '翼端扫掠幅度', lambda v: f'{v:.2f} R'),
@@ -55,12 +79,15 @@ def table(rows):
     for r in sorted(rows, key=lambda x: -x['ppm']):
         model, client, effort = map(escape, r['group'])
         name = escape((r.get('plan_name') or '').strip() or r['plan'])
+        attribution = str(r['authors'])
+        if r.get('anonymous_samples'):
+            attribution = f"{r['authors']} 署名 + {r['anonymous_samples']} 份匿名" if r['authors'] else '匿名'
         content.append(f"""<tr><td><strong>{name}</strong>
         <small>{model} · {client} · {effort}</small></td>
         <td>${r['usd']:,.2f}</td><td><b>{r['ppm']:,}</b>
         <meter min="0" max="{maximum}" value="{r['ppm']}"></meter></td>
         <td>{r['per_usd']:,.2f}</td><td>{r['pph']:,.1f}</td>
-        <td>{r['n']} / {r['authors']}</td><td>{escape(r['confidence'])}</td></tr>""")
+        <td>{r['n']} / {escape(attribution)}</td><td>{escape(r['confidence'])}</td></tr>""")
     return """<div class="scroll"><table><thead><tr><th>套餐与配置</th><th>月费</th>
     <th>只 / 月 ↓</th><th>只 / 美元</th><th>只 / 小时</th><th>样本 / 作者</th>
     <th>置信度</th></tr></thead><tbody>""" + ''.join(content) + '</tbody></table></div>'
@@ -144,7 +171,7 @@ def card(s, report, preview_dir=None, *, session=None, archived=None):
         escape(s['harness']),
         escape(s['effort']),
         '纯净环境' if s.get('setup') == 'clean' else '非纯净环境',
-        f"@{escape(s['author'])}",
+        ANON_AUTHOR if s['author'] == ANON_AUTHOR else f"@{escape(s['author'])}",
     ]
     telemetry = telemetry_block(s.get('profile'))
     kind = ' archived' if archived else ''
@@ -203,9 +230,10 @@ def render(report, entries, upstream, preview_dir=None, *, session=None):
     template = Path('site.html').read_text(encoding='utf8')
     tokens = {
         '@REPO@': REPO,
+        '@MAIL@': mail_entry(),
         '@DATE@': today,
         '@COUNT@': str(len(gallery_entries)),
-        '@AUTHORS@': str(len({s['author'] for s in entries})),
+        '@AUTHORS@': str(named_authors(entries)),
         '@PLANS@': str(len(report['ranked'])),
         '@UPSTREAM@': escape(upstream),
         '@RANK@': ranked,

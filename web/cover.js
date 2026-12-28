@@ -1,5 +1,6 @@
 import { $, esc, icon, model, unique } from './ui.js'
 import { previewUrl, stripPreviewUrl } from './model.js'
+import { credit } from './attribution.js'
 
 // A site mark, independent of the submitted artwork.
 export const mark = `<svg class="brand-mark" viewBox="0 0 56 52" aria-hidden="true"
@@ -88,7 +89,7 @@ export function cover(works, ranked, open) {
       ${examples
         .map(
           (s, i) =>
-            `<button data-art="${i}" aria-label="查看 ${esc(model(s.model))} ${esc(s.effort)} 的作品" title="${esc(model(s.model) + ' · ' + s.effort + ' · @' + s.author)}">${preview(s, { eager: true })}</button>`,
+            `<button data-art="${i}" aria-label="查看 ${esc(model(s.model))} ${esc(s.effort)} 的作品" title="${esc(model(s.model) + ' · ' + s.effort + ' · ' + credit(s.author))}">${preview(s, { eager: true })}</button>`,
         )
         .join('')}
     </div>`

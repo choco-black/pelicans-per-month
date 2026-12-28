@@ -9,11 +9,12 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from ppm import passed_gates, samples
+from ppm import ANON_ID, passed_gates, samples
 
 LIMITS = {'metadata.json': 4096, 'pelican.html': 512000}
 VISUAL_TEXT = 'Original work: no copied answer or fabricated usage'
 VISUAL = f'- [x] {VISUAL_TEXT}'
+RELAY = '- [x] Anonymous relay: author consent and public files reviewed'
 PLACEHOLDER = re.compile(r'<\s*(?:[a-zA-Z\u4e00-\u9fff]|\.{2,}|…)[^>\n]*>')
 
 
@@ -103,8 +104,10 @@ def title(m):
     return f"Pelican: {m['model']} / {m['harness']} / {m['effort']}"
 
 
-def check_body(body, m):
+def check_body(body, m, *, anonymous=False):
     lines = [line.strip() for line in body.splitlines()]
+    if lines.count(RELAY) != int(anonymous):
+        raise ValueError('匿名代投须使用 relay.py 生成的确认声明')
     for key, expected in {**fields(m), 'Method': None, 'Usage': None}.items():
         prefix = f'- {key}:'
         values = [s[len(prefix):].strip() for s in lines if s.startswith(prefix)]
@@ -122,6 +125,17 @@ def changes(base, head):
     for header, path in zip(raw[:-1:2], raw[1::2], strict=True):
         _, mode, _, oid, status = header.decode('ascii').split()
         yield os.fsdecode(path), mode, oid, status
+
+
+def is_owner_relay(pr):
+    """Trust the base repository from the pull_request_target event only."""
+    owner = pr['base'].get('repo', {}).get('owner', {})
+    return (
+        owner.get('type') == 'User'
+        and isinstance(owner.get('id'), int)
+        and owner['id'] == pr['user'].get('id')
+        and owner.get('login', '').lower() == pr['user']['login'].lower()
+    )
 
 
 def validate(pr, base, head):
@@ -144,14 +158,20 @@ def validate(pr, base, head):
     if len(diff) != 2:
         raise ValueError('一次只能新增一只鹈鹕的两个文件。请将代码和其他改动拆到独立 PR')
     login = pr['user']['login'].lower()
+    anonymous = False
     files = {}
     directories = set()
     for path, mode, oid, status in diff:
         if status != 'A' or mode != '100644':
             raise ValueError('只能新增普通非可执行文件，不能修改、删除或重命名历史投稿')
         parts = path.split('/')
-        if (len(parts) != 3 or parts[0] != 'submissions' or parts[2] not in LIMITS
-                or not re.fullmatch(re.escape(login) + r'_[0-9]{8}T[0-9]{6}Z', parts[1])):
+        if len(parts) != 3 or parts[0] != 'submissions' or parts[2] not in LIMITS:
+            raise ValueError('仅接受投稿目录下的 metadata.json 和 pelican.html')
+        prefix, _, stamp = parts[1].partition('_')
+        anonymous = ANON_ID.fullmatch(prefix) is not None
+        if anonymous and not is_owner_relay(pr):
+            raise ValueError('匿名稿仅由仓库所有者代投')
+        if not re.fullmatch(r'[0-9]{8}T[0-9]{6}Z', stamp) or (not anonymous and prefix != login):
             raise ValueError(f'请使用 submissions/{login}_YYYYMMDDTHHMMSSZ/，只含 metadata.json 和 pelican.html')
         directories.add(parts[1])
         files[parts[2]] = oid
@@ -184,7 +204,7 @@ def validate(pr, base, head):
         raise ValueError(f'未知浏览器验收状态: {eval_status}')
     if pr['title'] != title(m):
         raise ValueError('请将 PR 标题改为 ' + title(m))
-    check_body(pr.get('body') or '', m)
+    check_body(pr.get('body') or '', m, anonymous=anonymous)
     if 'GITHUB_STEP_SUMMARY' in os.environ:
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf8') as f:
             checks = m['checks']
