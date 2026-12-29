@@ -59,7 +59,7 @@ def _is_cacheable_result(eval_status, checks, profile):
         return False
     if not isinstance(checks, dict) or set(checks.keys()) != set(GATES):
         return False
-    if not all(v is None or isinstance(v, str) for v in checks.values()):
+    if not all(v is None or (isinstance(v, str) and bool(v)) for v in checks.values()):
         return False
     if (eval_status == 'pass') != all(v is None for v in checks.values()):
         return False
@@ -410,6 +410,11 @@ def samples(folder, *, browser=True, preview_dir=None, session=None, evaluate_sa
                         strip_src=tmp_prev_path / f'{name}_strip.png',
                     )
             else:
+                if preview_path is not None:
+                    try:
+                        (preview_path / f'{name}_strip.png').unlink(missing_ok=True)
+                    except OSError:
+                        pass
                 res = evaluate_bytes(
                     raw,
                     browser=browser,
@@ -427,6 +432,7 @@ def samples(folder, *, browser=True, preview_dir=None, session=None, evaluate_sa
                     browser
                     and preview_path is not None
                     and key is not None
+                    and _is_cacheable_result(eval_status, checks, profile)
                     and _has_valid_strip_file(preview_path / f'{name}_strip.png')
                 ):
                     strip_manifest[name] = key

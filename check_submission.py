@@ -84,8 +84,10 @@ def baseline_index(ref, *, include_public=False):
         if (len(parts) < 2 or parts[0] != 'submissions'
                 or any(p in ('', '.', '..') or '\\' in p or ':' in p for p in parts)):
             raise ValueError(f'基线 submissions/ 路径异常: {rel_path}')
-        if len(parts) == 2 and parts[1] == '.gitkeep':
-            continue
+        if len(parts) == 2:
+            if parts[1] == '.gitkeep':
+                continue
+            raise ValueError(f'基线 submissions/ 包含未知顶层文件: {rel_path}')
         if len(parts) >= 3:
             dirs.add(parts[1])
             if len(parts) == 3 and parts[2] == 'pelican.html':
@@ -100,7 +102,7 @@ def baseline_index(ref, *, include_public=False):
             digest = hashlib.sha256(blob.strip()).hexdigest()
             html_hashes.add(digest)
             if ANON_ID.fullmatch(dir_name.partition('_')[0]) is not None:
-                anon_hashes.add(digest)
+                anon_hashes.add(hashlib.sha256(blob.replace(b'\r\n', b'\n').strip()).hexdigest())
             if include_public:
                 pub = public_art(check_html(blob))
                 public_hashes.add(hashlib.sha256(pub.strip()).hexdigest())

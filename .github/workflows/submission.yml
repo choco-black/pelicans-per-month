@@ -107,7 +107,7 @@ jobs:
           }
 
           recheck_latest_submissions() {
-            git fetch --no-tags --no-recurse-submodules origin submissions
+            git fetch --no-tags --no-recurse-submodules origin +refs/heads/submissions:refs/remotes/origin/submissions
             if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
               git fetch --no-tags --no-recurse-submodules origin "$BASE_SHA"
             fi

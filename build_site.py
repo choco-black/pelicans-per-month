@@ -120,15 +120,13 @@ def _load_strip_manifest(preview_dir):
     return None
 
 
-def _strip_is_reusable(sample, raw, strip_path, manifest=None, fp=None):
-    if not _has_valid_strip(strip_path):
+def _strip_is_reusable(sample, raw, strip_path, manifest, fp=None):
+    if not _has_valid_strip(strip_path) or not isinstance(manifest, dict):
         return False
-    if manifest is not None:
-        return manifest.get(sample) == eval_cache_key(raw, fp)
-    return True
+    return manifest.get(sample) == eval_cache_key(raw, fp)
 
 
-def ensure_previews(sample, html_path, preview_dir, session=None):
+def ensure_previews(sample, html_path, preview_dir, session=None, *, strip_manifest=None):
     """Write Layer-A strictly rebuilt canonical SVG and CI 6-frame non-harmonic PNG strip."""
     if not isinstance(sample, str) or not _SAFE_SAMPLE_ID_RE.fullmatch(sample) or '..' in sample:
         raise ValueError(f'Unsafe sample id for preview generation: {sample!r}')
@@ -139,8 +137,8 @@ def ensure_previews(sample, html_path, preview_dir, session=None):
     if not (svg_path.is_relative_to(preview_dir) and strip_path.is_relative_to(preview_dir)):
         raise ValueError(f'Preview output path escapes directory: {sample!r}')
     raw = Path(html_path).read_bytes()
-    manifest = _load_strip_manifest(preview_dir)
-    has_strip = _strip_is_reusable(sample, raw, strip_path, manifest=manifest)
+    manifest = strip_manifest if strip_manifest is not None else _load_strip_manifest(preview_dir)
+    has_strip = _strip_is_reusable(sample, raw, strip_path, manifest)
     preflight = sanitize_and_preflight(raw)
     if not preflight.ok or not preflight.canonical_svg_bytes:
         raise ValueError(f'Unable to sanitize {sample} for preview rendering: {preflight.error}')
@@ -179,7 +177,7 @@ def _card_status(s, report, archived):
     return '默认图鉴 · 样本或置信度不足'
 
 
-def card(s, report, preview_dir=None, *, session=None, archived=None):
+def card(s, report, preview_dir=None, *, session=None, archived=None, strip_manifest=None):
     sample = s['sample']
     if archived is None:
         archived = not passed_gates(s)
@@ -187,7 +185,7 @@ def card(s, report, preview_dir=None, *, session=None, archived=None):
     image = ''
     strip = ''
     if preview_dir is not None and path.exists():
-        previews = ensure_previews(sample, path, preview_dir, session=session)
+        previews = ensure_previews(sample, path, preview_dir, session=session, strip_manifest=strip_manifest)
         image = f'<img loading="lazy" alt="作品动态预览" src="{escape(previews["svg"])}">'
         strip = (
             f'<img loading="lazy" class="strip" alt="6 帧关键时刻总览（0 / 0.5 / 1.25 / 2.25 / 3.5 / 4.75 秒）" '
@@ -218,22 +216,24 @@ def card(s, report, preview_dir=None, *, session=None, archived=None):
       <a href="{REPO}/blob/main/submissions/{escape(sample)}/pelican.html">作品源码 ↗</a></article>"""
 
 
-def render(report, entries, upstream, preview_dir=None, *, session=None):
+def render(report, entries, upstream, preview_dir=None, *, session=None, strip_manifest=None):
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).strftime('%Y.%m.%d')
     ordered = sorted(entries, key=lambda x: x['sample'].split('_')[1], reverse=True)
     gallery_entries = [s for s in ordered if passed_gates(s)]
     archive_entries = [s for s in ordered if not passed_gates(s)]
 
+    effective_manifest = None
     needs_browser = False
+    if preview_dir is not None:
+        effective_manifest = strip_manifest if strip_manifest is not None else _load_strip_manifest(preview_dir)
     if preview_dir is not None and session is None:
-        manifest = _load_strip_manifest(preview_dir)
-        fp = engine_fingerprint() if manifest is not None else None
+        fp = engine_fingerprint() if isinstance(effective_manifest, dict) else None
         for s in ordered:
             html_path = Path('submissions') / s['sample'] / 'pelican.html'
             if not html_path.exists():
                 continue
             strip_path = Path(preview_dir) / f"{s['sample']}_strip.png"
-            if not _strip_is_reusable(s['sample'], html_path.read_bytes(), strip_path, manifest=manifest, fp=fp):
+            if not _strip_is_reusable(s['sample'], html_path.read_bytes(), strip_path, effective_manifest, fp=fp):
                 needs_browser = True
                 break
     gallery_cards = []
@@ -241,14 +241,14 @@ def render(report, entries, upstream, preview_dir=None, *, session=None):
     if needs_browser:
         with BrowserSession() as shared_session:
             for s in gallery_entries:
-                gallery_cards.append(card(s, report, preview_dir=preview_dir, session=shared_session, archived=False))
+                gallery_cards.append(card(s, report, preview_dir=preview_dir, session=shared_session, archived=False, strip_manifest=effective_manifest))
             for s in archive_entries:
-                archive_cards.append(card(s, report, preview_dir=preview_dir, session=shared_session, archived=True))
+                archive_cards.append(card(s, report, preview_dir=preview_dir, session=shared_session, archived=True, strip_manifest=effective_manifest))
     else:
         for s in gallery_entries:
-            gallery_cards.append(card(s, report, preview_dir=preview_dir, session=session, archived=False))
+            gallery_cards.append(card(s, report, preview_dir=preview_dir, session=session, archived=False, strip_manifest=effective_manifest))
         for s in archive_entries:
-            archive_cards.append(card(s, report, preview_dir=preview_dir, session=session, archived=True))
+            archive_cards.append(card(s, report, preview_dir=preview_dir, session=session, archived=True, strip_manifest=effective_manifest))
 
     ranked = table(report['ranked']) or """<div class="empty"><strong>等待首组达标样本</strong>
     <p>同一模型、客户端和思考档只需 1 份纯净环境、9 项硬门禁全过且计量完整的样本，且同客户端套餐有换算依据即可上榜；当前样本/作者数与置信度档位会如实标出。</p></div>"""
@@ -287,17 +287,23 @@ def _prepare_site_dir(out, active_samples, *, submissions_dir=Path('submissions'
     previews_dir = out / 'previews'
     manifest = _load_strip_manifest(previews_dir) if previews_dir.is_dir() and not previews_dir.is_symlink() else None
     fp = engine_fingerprint() if manifest is not None else None
+    verified_manifest = {}
     keep_strips = set()
     if manifest is not None:
         for sample in active_samples:
             html_path = submissions_dir / sample / 'pelican.html'
-            if html_path.is_file() and manifest.get(sample) == eval_cache_key(html_path.read_bytes(), fp):
-                keep_strips.add(f'{sample}_strip.png')
+            if not html_path.is_file():
+                continue
+            expected_key = eval_cache_key(html_path.read_bytes(), fp)
+            strip_item = previews_dir / f'{sample}_strip.png'
+            if manifest.get(sample) == expected_key and _has_valid_strip(strip_item):
+                verified_manifest[sample] = expected_key
+                keep_strips.add(strip_item.name)
     if out.exists():
         for child in list(out.iterdir()):
             if child == previews_dir and child.is_dir() and not child.is_symlink():
                 for item in list(child.iterdir()):
-                    if item.name not in keep_strips or not _has_valid_strip(item):
+                    if item.name not in keep_strips:
                         if item.is_dir() and not item.is_symlink():
                             shutil.rmtree(item)
                         else:
@@ -309,19 +315,20 @@ def _prepare_site_dir(out, active_samples, *, submissions_dir=Path('submissions'
     else:
         out.mkdir(parents=True)
     previews_dir.mkdir(exist_ok=True)
-    return previews_dir
+    return previews_dir, verified_manifest
 
 
 if __name__ == '__main__':
     out = Path('_site')
     rep = json.loads(Path('report.json').read_text(encoding='utf8'))
     entries = rep['works'] if isinstance(rep.get('works'), list) else list(samples(Path('submissions')))
-    preview_dir = _prepare_site_dir(out, [s['sample'] for s in entries])
+    preview_dir, verified_strips = _prepare_site_dir(out, [s['sample'] for s in entries])
     html = render(
         rep,
         entries,
         Path('upstream.txt').read_text(encoding='utf8').strip(),
         preview_dir=preview_dir,
+        strip_manifest=verified_strips,
     )
     (out / 'index.html').write_text(html, encoding='utf8')
     shutil.copyfile('report.json', out / 'report.json')

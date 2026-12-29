@@ -703,22 +703,12 @@ class Tests(unittest.TestCase):
             self.assertTrue((preview_dir / '.ppm-strip-keys.json').is_file())
             (preview_dir / 'stale_20261225T000000Z_strip.png').write_bytes(png_bytes)
             (site_dir / 'old.html').write_text('stale', encoding='utf8')
-            prepared_previews = _prepare_site_dir(site_dir, [s1_id, s2_id], submissions_dir=subs)
+            prepared_previews, verified_strips = _prepare_site_dir(site_dir, [s1_id, s2_id], submissions_dir=subs)
             self.assertFalse((site_dir / 'old.html').exists())
             self.assertFalse((prepared_previews / '.ppm-strip-keys.json').exists())
             self.assertFalse((prepared_previews / 'stale_20261225T000000Z_strip.png').exists())
             self.assertTrue((prepared_previews / f'{s1_id}_strip.png').is_file())
-
-            # 3b. If HTML changes after ppm.py wrote the strip manifest, _prepare_site_dir drops stale strip!
-            (prepared_previews / '.ppm-strip-keys.json').write_text(
-                json.dumps({s1_id: '0000000000000000_stalehash', s2_id: k2}),
-                encoding='utf8',
-            )
-            prepared_previews_stale = _prepare_site_dir(site_dir, [s1_id, s2_id], submissions_dir=subs)
-            self.assertFalse((prepared_previews_stale / f'{s1_id}_strip.png').exists())
-            self.assertTrue((prepared_previews_stale / f'{s2_id}_strip.png').is_file())
-            # Restore s1 strip for the zero-Chromium render check below
-            (prepared_previews / f'{s1_id}_strip.png').write_bytes(png_bytes)
+            self.assertEqual(verified_strips, {s1_id: k1, s2_id: k2})
 
             rep = dict(ranked=[], estimates=[], skipped=[], gallery=[s1_id], archive=[s2_id])
             DummySession.enters = 0
@@ -727,7 +717,7 @@ class Tests(unittest.TestCase):
                 patch('build_site.BrowserSession', DummySession),
                 patch('build_site.render_previews', side_effect=AssertionError('must not launch Chromium')),
             ):
-                render(rep, rows_warm, 'main', preview_dir=prepared_previews)
+                render(rep, rows_warm, 'main', preview_dir=prepared_previews, strip_manifest=verified_strips)
             self.assertEqual(DummySession.enters, 0)
             for sid, raw in ((s1_id, raw1), (s2_id, raw2)):
                 self.assertEqual(
@@ -735,12 +725,41 @@ class Tests(unittest.TestCase):
                     sanitize_and_preflight(raw).canonical_svg_bytes,
                 )
 
-            # 4. Corrupt or empty _strip.png in preview_dir triggers build_site render_previews regeneration
+            # 3b. Fail-closed: missing or corrupt manifest forces render_previews regeneration (never serves stale strip!)
+            for manifest_content in (None, '{corrupt', json.dumps({s1_id: '0000000000000000_stale', s2_id: k2})):
+                with self.subTest(manifest_content=manifest_content):
+                    mpath = prepared_previews / '.ppm-strip-keys.json'
+                    if manifest_content is None:
+                        mpath.unlink(missing_ok=True)
+                    else:
+                        mpath.write_text(manifest_content, encoding='utf8')
+                    DummySession.enters = 0
+                    regen_calls = []
+
+                    def fake_regen(svg_bytes, out_dir, sample_id, *, session=None):
+                        regen_calls.append(sample_id)
+                        (Path(out_dir) / f'{sample_id}_strip.png').write_bytes(png_bytes)
+                        return {'strip': Path(out_dir) / f'{sample_id}_strip.png'}
+
+                    with (
+                        contextlib.chdir(root),
+                        patch('build_site.BrowserSession', DummySession),
+                        patch('build_site.render_previews', side_effect=fake_regen),
+                    ):
+                        render(rep, rows_warm, 'main', preview_dir=prepared_previews)
+                    self.assertEqual(DummySession.enters, 1)
+                    if manifest_content and s2_id in manifest_content:
+                        self.assertEqual(regen_calls, [s1_id])
+                    else:
+                        self.assertEqual(set(regen_calls), {s1_id, s2_id})
+            (prepared_previews / '.ppm-strip-keys.json').unlink(missing_ok=True)
+
+            # 4. Corrupt or empty _strip.png in preview_dir triggers build_site render_previews regeneration even with valid manifest
             (prepared_previews / f'{s1_id}_strip.png').write_bytes(b'')
             DummySession.enters = 0
             regen_calls = []
 
-            def fake_regen(svg_bytes, out_dir, sample_id, *, session=None):
+            def fake_regen_one(svg_bytes, out_dir, sample_id, *, session=None):
                 regen_calls.append(sample_id)
                 (Path(out_dir) / f'{sample_id}_strip.png').write_bytes(png_bytes)
                 return {'strip': Path(out_dir) / f'{sample_id}_strip.png'}
@@ -748,11 +767,23 @@ class Tests(unittest.TestCase):
             with (
                 contextlib.chdir(root),
                 patch('build_site.BrowserSession', DummySession),
-                patch('build_site.render_previews', side_effect=fake_regen),
+                patch('build_site.render_previews', side_effect=fake_regen_one),
             ):
-                render(rep, rows_warm, 'main', preview_dir=prepared_previews)
+                render(rep, rows_warm, 'main', preview_dir=prepared_previews, strip_manifest=verified_strips)
             self.assertEqual(DummySession.enters, 1)
             self.assertEqual(regen_calls, [s1_id])
+
+            # 4b. preflight_only / infra_error must never stamp a pre-existing _strip.png into .ppm-strip-keys.json
+            stale_prev = root / 'stale_prev'
+            stale_prev.mkdir()
+            (stale_prev / f'{s1_id}_strip.png').write_bytes(png_bytes)
+            with (
+                patch('ppm.BrowserSession', DummySession),
+                patch('ppm.evaluate_bytes', return_value=fake_eval('preflight_only')),
+            ):
+                list(samples(subs, preview_dir=stale_prev, evaluate_samples={s1_id}))
+            self.assertFalse((stale_prev / f'{s1_id}_strip.png').exists())
+            self.assertFalse((stale_prev / '.ppm-strip-keys.json').exists())
 
             # 5. Engine fingerprint change invalidates cache
             DummySession.enters = 0
@@ -782,6 +813,7 @@ class Tests(unittest.TestCase):
                 json.dumps({'version': 1, 'status': 'preflight_only', 'checks': dict(PASS_CHECKS), 'profile': {}}),
                 json.dumps({'version': 1, 'status': 'pass', 'checks': {'structure': None}, 'profile': {}}),
                 json.dumps({'version': 1, 'status': 'pass', 'checks': {**PASS_CHECKS, 'wings': 'fail'}, 'profile': {}}),
+                json.dumps({'version': 1, 'status': 'fail', 'checks': {**PASS_CHECKS, 'wings': ''}, 'profile': {}}),
             ):
                 with self.subTest(bad_json=bad_json):
                     (cache_dir / f'{k1}.json').write_text(bad_json, encoding='utf8')
