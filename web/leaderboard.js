@@ -36,7 +36,7 @@ function methodology(repo) {
       <dt>月产量</dt><dd>单份月额度 ÷ 单只加权消耗中位数，向下取整。含返工，不计限速。</dd>
       <dt>每美元产量</dt><dd>取整前月产量 ÷ 美元月费。</dd>
       <dt>每小时产量</dt><dd>3,600 秒 ÷ 单实例耗时中位数（秒）。</dd>
-      <dt>排名</dt><dd>按当前筛选结果降序排列，同值并列。共享额度不可叠加。</dd>
+      <dt>排名</dt><dd>当前筛选内产量最高为第一，同值并列。再次点击同一指标可切换升降序，名次不变。共享额度不可叠加。</dd>
       <dt>置信度</dt><dd>中档至少 5 份样本、2 位作者。高档至少 10 份、3 位。受离散度和上游数据限制。</dd>
     </dl>
     <div class="row"><a href="${repo}/blob/main/SPEC.md">完整计算规范 ↗</a><a href="report.json">数据 JSON</a></div>
@@ -120,6 +120,10 @@ export function leaderboard(data, links, compare, config) {
       ? config.selected.filter((id) => entries.has(id)).slice(0, 4)
       : [],
   )
+  const models = unique(data.map((r) => r.group[0])).sort()
+  const clients = unique(data.map((r) => r.group[1])).sort()
+  const hasFilters = () =>
+    !!(state.model || state.client || state.effort || state.ceiling)
   const efforts = orderedEfforts(data.map((r) => r.group[2]))
   const prices = unique([
     20,
@@ -144,13 +148,15 @@ export function leaderboard(data, links, compare, config) {
     </div>
     <div class="rank-filters row">
       <label class="search">${icon('search')}<input id="searchRank" type="search" maxlength="100" aria-label="搜索套餐、模型或客户端" placeholder="搜索套餐、模型或客户端" value="${esc(state.query)}"></label>
-      <button class="btn" id="filterToggle" aria-expanded="${!!(state.effort || state.ceiling)}" aria-controls="filterOptions">${icon('sliders-horizontal')} 筛选</button>
-      <div id="filterOptions">
-        <select id="rankEffort" aria-label="筛选思考档">${opts([['', '全部思考档'], ...efforts], state.effort)}</select>
-        <select id="rankPrice" aria-label="筛选单份月费上限">${opts([['', '月费不限'], ...prices.map((n) => [n, '月费 ≤ ' + usd(Math.round(n * 100))])], state.ceiling)}</select>
-      </div>
+      <button class="btn" id="filterToggle" aria-expanded="${hasFilters()}" aria-controls="filterOptions">${icon('sliders-horizontal')} 筛选</button>
       <button class="btn" id="shareRank" aria-label="分享当前榜单" title="分享当前榜单">${icon('share-2')}</button>
     </div>
+  </div>
+  <div id="filterOptions" ${hasFilters() ? '' : 'hidden'}>
+    <select id="rankModel" aria-label="筛选模型">${opts([['', '全部模型'], ...models.map((id) => [id, model(id)])], state.model)}</select>
+    <select id="rankClient" aria-label="筛选客户端">${opts([['', '全部客户端'], ...clients], state.client)}</select>
+    <select id="rankEffort" aria-label="筛选思考档">${opts([['', '全部思考档'], ...efforts], state.effort)}</select>
+    <select id="rankPrice" aria-label="筛选单份月费上限">${opts([['', '月费不限'], ...prices.map((n) => [n, '月费 ≤ ' + usd(Math.round(n * 100))])], state.ceiling)}</select>
   </div>
   <div class="rank-context line">
     <div class="row"><span id="rankCount" role="status"></span><button id="clearRank" class="text-link">清除筛选</button>
@@ -171,7 +177,7 @@ export function leaderboard(data, links, compare, config) {
     </table>
     <div id="rankEmpty" class="empty-state" hidden></div>
   </div>
-  <div class="rank-end line"><button id="backTop">${icon('arrow-up')} 回到榜首</button></div>
+  <div class="rank-end line"><button id="backTop">${icon('arrow-up')} 回到顶部</button></div>
   <aside id="picked" hidden aria-label="已选组合">
     <div class="row"><strong id="pickedCount" role="status"></strong><button id="clearPicked">清空</button></div>
     <button id="comparePicked" class="btn primary">${icon('git-compare-arrows')} 并排对比</button>
@@ -208,11 +214,17 @@ export function leaderboard(data, links, compare, config) {
     result = rankRows(data, state)
     const rows = result.map(({ row }) => row)
     const count = sampleIndex(rows).size
-    for (const btn of root.querySelectorAll('[data-metric]'))
-      btn.setAttribute('aria-pressed', state.metric === btn.dataset.metric)
+    const direction = state.ascending ? 'ascending' : 'descending'
+    for (const btn of root.querySelectorAll('[data-metric]')) {
+      const active = state.metric === btn.dataset.metric
+      btn.setAttribute('aria-pressed', active)
+      btn.title = active && !state.ascending ? '点击升序排列' : '点击降序排列'
+      btn.setAttribute('aria-label', btn.textContent.trim() + '，' + btn.title)
+    }
+    root.querySelector('.metric-tabs').dataset.direction = direction
     for (const th of root.querySelectorAll('[data-column]')) {
       if (state.metric === th.dataset.column)
-        th.setAttribute('aria-sort', 'descending')
+        th.setAttribute('aria-sort', direction)
       else th.removeAttribute('aria-sort')
     }
     $('rankRows').innerHTML = result.map(rowHtml).join('')
@@ -221,16 +233,8 @@ export function leaderboard(data, links, compare, config) {
       '入榜样本（' + count + '）'
     $('listGallery').title = '查看 ' + count + ' 份入榜样本'
     $('listGallery').disabled = !count
-    $('clearRank').hidden = !(
-      state.query ||
-      state.effort ||
-      state.ceiling ||
-      state.best
-    )
-    $('filterToggle').classList.toggle(
-      'filtered',
-      !!(state.effort || state.ceiling),
-    )
+    $('clearRank').hidden = !(state.query || hasFilters() || state.best)
+    $('filterToggle').classList.toggle('filtered', hasFilters())
     $('rankEmpty').hidden = !!rows.length
     root.querySelector('.results').hidden = !rows.length
     $('backTop').hidden = !rows.length
@@ -273,8 +277,10 @@ export function leaderboard(data, links, compare, config) {
     updatePicked()
   }
   function clear() {
-    state = rankingFilters(data, { metric: state.metric, role: state.role })
-    $('searchRank').value = $('rankEffort').value = $('rankPrice').value = ''
+    const { metric, role, ascending } = state
+    state = rankingFilters(data, { metric, role, ascending })
+    $('searchRank').value = ''
+    for (const field of $('filterOptions').children) field.value = ''
     $('bestOnly').checked = false
     render()
     $('searchRank').focus()
@@ -293,6 +299,7 @@ export function leaderboard(data, links, compare, config) {
     }
     const sort = event.target.closest('[data-metric]')
     if (sort) {
+      state.ascending = state.metric === sort.dataset.metric && !state.ascending
       state.metric = sort.dataset.metric
       render()
       return
@@ -309,11 +316,12 @@ export function leaderboard(data, links, compare, config) {
     updatePicked()
   }
   $('bestOnly').onchange =
-    $('rankEffort').onchange =
-    $('rankPrice').onchange =
+    $('filterOptions').onchange =
     $('searchRank').oninput =
       () => {
         state.query = $('searchRank').value
+        state.model = $('rankModel').value
+        state.client = $('rankClient').value
         state.effort = $('rankEffort').value
         state.ceiling = Number($('rankPrice').value) || null
         state.best = $('bestOnly').checked
@@ -321,7 +329,9 @@ export function leaderboard(data, links, compare, config) {
       }
   $('filterToggle').onclick = (e) => {
     const b = e.currentTarget
-    b.setAttribute('aria-expanded', b.getAttribute('aria-expanded') !== 'true')
+    const panel = $('filterOptions')
+    panel.hidden = !panel.hidden
+    b.setAttribute('aria-expanded', !panel.hidden)
   }
   $('shareRank').onclick = () =>
     share('rank', { ...state, selected: [...selected] })
