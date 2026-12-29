@@ -1,6 +1,5 @@
 import {
   $,
-  confidence,
   drawer,
   esc,
   icon,
@@ -37,15 +36,10 @@ function methodology(repo) {
       <dt>每美元产量</dt><dd>取整前月产量 ÷ 美元月费。</dd>
       <dt>每小时产量</dt><dd>3,600 秒 ÷ 单实例耗时中位数（秒）。</dd>
       <dt>排名</dt><dd>当前筛选内产量最高为第一，同值并列。再次点击同一指标可切换升降序，名次不变。共享额度不可叠加。</dd>
-      <dt>置信度</dt><dd>中档至少 5 份样本、2 位作者。高档至少 10 份、3 位。受离散度和上游数据限制。</dd>
     </dl>
     <div class="row"><a href="${repo}/blob/main/SPEC.md">完整计算规范 ↗</a><a href="report.json">数据 JSON</a></div>
   </div>`,
   )
-}
-
-function badge(r) {
-  return `<span class="evidence" data-level="${esc(r.confidence)}">${confidence(r.confidence)}</span>`
 }
 
 function metricCell(id, entry) {
@@ -88,7 +82,6 @@ function sideBySide(rows, { thumbnail, detail, openGallery, look }, compare) {
           ${line('月费', (r) => usd(cents(r)))}
           ${measurements.join('')}
           ${line('样本', (r) => `${r.n} 份 / ${authorCount(r)}`)}
-          ${line('置信度', badge)}
         </tbody>
       </table>
     </div>

@@ -1,7 +1,6 @@
 import {
   $,
   esc,
-  confidence,
   usd,
   icon,
   fmt,
@@ -516,7 +515,7 @@ function start(data) {
         <dl><div><dt>每美元产量</dt><dd>${r.per_usd.toFixed(3)} 只</dd></div>
           <div><dt>每小时产量</dt><dd>${r.pph.toFixed(3)} 只</dd></div></dl>
       </div>
-      <p class="detail-meta"><span>${r.n} 份样本 · ${r.anonymous_samples ? r.authors + ' 位署名作者 · ' + r.anonymous_samples + ' 份匿名' : authorCount(r)}</span><span class="evidence" data-level="${esc(r.confidence)}">置信度：${confidence(r.confidence)}</span></p>
+      <p class="detail-meta"><span>${r.n} 份样本 · ${r.anonymous_samples ? r.authors + ' 位署名作者 · ' + r.anonymous_samples + ' 份匿名' : authorCount(r)}</span></p>
       <button class="btn primary" id="groupGallery" ${!samples.length ? 'disabled' : ''}>${icon('images')} 查看这组作品（${samples.length}）</button>
       ${cacheInfo(samples, [r])}
       <details><summary>换算依据</summary><p>${weightSources.get(r.weight_source) || 'API 分项标价'} · ${esc(r.workload)} 负载<br>输入 / 缓存读 / 缓存写 / 输出<br>${esc(r.weights.join(' / '))}<br>${esc(r.data_date)}</p>

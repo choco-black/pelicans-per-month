@@ -116,8 +116,6 @@ export const model = (m) =>
     .replace(/^Subq\b/, 'SubQ')
     .replace(/^Deepseek\b/, 'DeepSeek')
     .replace(/^Minimax\b/, 'MiniMax')
-export const confidence = (level) =>
-  ({ low: '低', medium: '中', high: '高' })[level] ?? '未知'
 export const quantity = (r, id) =>
   id === 'ppm' ? fmt(r.ppm) : r[id].toFixed(3)
 export const label = (r) =>

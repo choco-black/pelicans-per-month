@@ -281,40 +281,6 @@
   background: #0a958a;
   border-radius: inherit;
 }
-.results .other-value {
-  width: 8.7%;
-}
-.sample-count,
-.confidence {
-  font-size: 13px;
-  color: var(--sub);
-}
-.sample-count span {
-  color: #8797a2;
-}
-.evidence {
-  --dot: #ca790b;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: #865109;
-  font-size: 13px;
-}
-.evidence::before {
-  content: '';
-  background: var(--dot);
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-}
-.evidence[data-level='high'] {
-  color: #06665b;
-  --dot: #0b8d75;
-}
-.evidence[data-level='medium'] {
-  color: #305889;
-  --dot: #4676b3;
-}
 .compact-unit {
   display: none;
 }
