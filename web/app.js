@@ -222,7 +222,7 @@ function start(data) {
   $('close').onclick = () => $('drawer').close()
   $('submitOptions').onclick = () => {
     drawer('投稿', `<div class="submit-options">
-      <p><strong>想上排行榜，开跑前先计时并记录用量。</strong>只交 <code>pelican.html</code> 无法上榜；缺耗时或四栏 Token 用量时仅进图鉴。</p>
+      <p><strong>想上排行榜，开跑前先计时并记录用量。</strong>只交 <code>pelican.html</code> 无法上榜；缺耗时或任一栏 Token 用量时，9 项验收全过后仅进默认图鉴（合规但未全过的仅进实验记录）。</p>
       <p>每次投稿都须同时提交 <code>pelican.html</code> 和 <code>metadata.json</code>（含模型、客户端、思考档、<code>duration_ms</code> 与四栏 <code>usage</code>）。</p>
       <a class="btn primary" href="${repo}/blob/main/SUBMISSION_PROMPT.md">${icon('github')} 用本地 Agent 投稿（含匿名 ZIP 打包） ${icon('arrow-up-right')}</a>
       <a href="${repo}/blob/main/CONTRIBUTING.md">手动投稿步骤与格式</a>

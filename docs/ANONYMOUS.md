@@ -32,7 +32,7 @@
 
 - `spec` 固定填 `v1`；`model`、`harness`、`version`、`effort` 为 1～96 位小写字母、数字、点、加号、连字符或下划线（以字母或数字开头），无思考档填 `default`。
 - `setup` 满足隔离要求才填 `clean`，日常环境或含个人规则、插件、MCP 时填 `custom`。
-- `duration_ms` 为总耗时毫秒正整数；`usage` 四栏互斥（`input`、`cache_read`、`cache_write`、`output`），未知项填 `null`（确认为零才填 `0`；已知时 `output` 须为正整数）。
+- `duration_ms` 为总耗时毫秒正整数；`usage` 四栏互斥（`input`、`cache_read`、`cache_write` 为非负整数，`output` 为正整数），所有已知整数均须小于 `10^12`，未知项填 `null`（确认为零才填 `0`）。
 
 5. 补充以下内容（`Method` 与 `Usage` 各写脱敏后的单行简述，不超过 400 字，不含邮箱、链接、路径或尖括号），确认无署名、水印或其他个人信息后自行发送。
 
