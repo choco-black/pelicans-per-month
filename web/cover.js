@@ -21,12 +21,13 @@ export function onPauseChange(fn) {
   return () => pauseListeners.delete(fn)
 }
 let applyPauseUi = () => {}
-export function setPaused(next) {
+export function setPaused(next, { forceSync = false } = {}) {
   const value = Boolean(next)
-  if (paused === value) return
+  const changed = paused !== value
+  if (!changed && !forceSync) return
   paused = value
   applyPauseUi()
-  for (const fn of [...pauseListeners]) fn(paused)
+  if (changed) for (const fn of [...pauseListeners]) fn(paused)
 }
 export function preview(
   s,
@@ -64,7 +65,9 @@ export function artworkControls(reduce) {
   }
   applyPauseUi = update
   $('playArt').onclick = () => setPaused(!paused)
-  reduce.addEventListener('change', () => setPaused(reduce.matches))
+  reduce.addEventListener('change', () =>
+    setPaused(reduce.matches, { forceSync: true }),
+  )
   update()
 }
 
