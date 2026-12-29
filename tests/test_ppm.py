@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from fractions import Fraction
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -23,6 +24,7 @@ from PIL import Image as PILImage
 from build_site import _prepare_site_dir, ensure_previews, format_telemetry_value, render, telemetry_block
 from ppm import (
     GATES,
+    _tiered_weights,
     check_html,
     confidence,
     engine_fingerprint,
@@ -486,6 +488,53 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(rates['ambiguous-model']), 2)
         with self.assertRaisesRegex(ValueError, 'missing or ambiguous weights'):
             estimate(batch(), P, conventions, rates['ambiguous-model'])
+
+    def test_two_tier_list_price(self):
+        load = (0, .97, .025, .005)
+        row = dict(
+            real_usd_per_mtok='0.021455',
+            source='≤100K 档 cached $0.01/in $0.10/out $0.50、写 $0.125/5m；'
+                   '>100K 档 5×（cached $0.05/in $0.50/out $2.50、写 $0.625/5m）；按 90/10 分段混合',
+            decision_note='Anthropic 档混合价 $0.021455/MTok＝'
+                          '≤100K 档 $0.015325（cached 0.01/写5m 0.125/out 0.5）×90%＋'
+                          '>100K 档 $0.076625（cached 0.05/写5m 0.625/out 2.5）×10%；每档 × 统一负载',
+        )
+        load_f = tuple(Fraction(str(v)) for v in load)
+        self.assertEqual(
+            tuple(float(v) for v in _tiered_weights(row, load_f)), (.1, .01, .125, .5))
+
+        def broken(key, old, new):
+            self.assertEqual(row[key].count(old), 1, old)
+            return dict(row, **{key: row[key].replace(old, new)})
+
+        for name, bad in {
+            'input not proportional': broken('source', 'in $0.50', 'in $0.40'),
+            'source and note disagree': broken('source', '写 $0.625', '写 $0.600'),
+            'shares do not sum to 100%': broken('decision_note', '×10%', '×20%'),
+            'tier blend is wrong': broken('decision_note', '档 $0.015325', '档 $0.016325'),
+            'total blend is wrong': dict(row, real_usd_per_mtok='0.0300'),
+            'input price missing': broken('source', '/in $0.10', ''),
+            'no source column': {k: v for k, v in row.items() if k != 'source'},
+        }.items():
+            with self.subTest(name):
+                self.assertIsNone(_tiered_weights(bad, load_f))
+
+        # End to end through upstream(): the model gets exactly one weight set.
+        plan = dict(row, plan_id='haiku_api', billing='metered', served_model='claude-haiku-5.5',
+                    confidence='high', workload='anthropic')
+        sub = dict(P, plan_id='claude_pro', billing='subscription', served_model='claude-haiku-5.5',
+                   workload='anthropic', source='', decision_note='', real_usd_per_mtok='')
+        with TemporaryDirectory() as tmp:
+            data = Path(tmp) / 'data'
+            data.mkdir()
+            (data / 'conventions.json').write_text(json.dumps(
+                {'anthropicTokenMix': dict(zip(('input', 'cache', 'cacheWrite', 'output'), load))}))
+            with (data / 'adopted.csv').open('w', encoding='utf8', newline='') as f:
+                writer = csv.DictWriter(f, fieldnames=sorted(set(plan) | set(sub)))
+                writer.writeheader()
+                writer.writerows([plan, sub])
+            _, _, rates = upstream(Path(tmp))
+        self.assertEqual(rates['claude-haiku-5.5'], {((.1, .01, .125, .5), 'high')})
 
     def test_cache_write_filtering(self):
         b = batch(5, 2)

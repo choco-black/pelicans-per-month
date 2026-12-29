@@ -573,6 +573,49 @@ def dot(a, b):
     return sum(x * y for x, y in zip(a, b, strict=True))
 
 
+_NUM = r'([\d.]+)'
+_TIER_PRICES = re.compile(
+    rf'≤\w+ 档 cached \${_NUM}/in \${_NUM}/out \${_NUM}、写 \${_NUM}/5m；'
+    rf'>\w+ 档 [\d.]+×（cached \${_NUM}/in \${_NUM}/out \${_NUM}、写 \${_NUM}/5m）'
+)
+_TIER_BLEND = re.compile(
+    rf'≤\w+ 档 \${_NUM}（cached {_NUM}/写5m {_NUM}/out {_NUM}）×{_NUM}%'
+    rf'＋>\w+ 档 \${_NUM}（cached {_NUM}/写5m {_NUM}/out {_NUM}）×{_NUM}%'
+)
+
+
+def _tiered_weights(row, load):
+    """Return the base tier of a two-tier list price, or None unless verified.
+
+    Tiers may only be merged when every price scales by the same factor, so
+    that the relative weights do not depend on how usage splits between them.
+    """
+    prices = _TIER_PRICES.search(row.get('source') or '')
+    blend = _TIER_BLEND.search(row['decision_note'])
+    if not prices or not blend:
+        return None
+    n = [Fraction(v) for v in prices.groups()]
+    b = [Fraction(v) for v in blend.groups()]
+    tiers, total, shares = [], Fraction(0), Fraction(0)
+    for i in (0, 1):
+        read, inp, out, write = n[4 * i:4 * i + 4]
+        unit, *noted, share = b[5 * i:5 * i + 5]
+        weights = (inp, read, write, out)
+        if min(weights) <= 0 or share <= 0 or noted != [read, write, out]:
+            return None
+        if not math.isclose(float(dot(load, weights)), float(unit), rel_tol=1e-5, abs_tol=1e-8):
+            return None
+        tiers.append(weights)
+        total += unit * share / 100
+        shares += share
+    base, upper = tiers
+    if shares != 100 or any(u * base[3] != v * upper[3] for u, v in zip(upper, base, strict=True)):
+        return None
+    if not math.isclose(float(total), float(row['real_usd_per_mtok']), rel_tol=1e-5, abs_tol=1e-8):
+        return None
+    return base
+
+
 def upstream(root):
     from plan_rates import supplement
 
@@ -602,16 +645,24 @@ def upstream(root):
                     note,
                 )
             )
-            if not match or r['workload'] + 'TokenMix' not in c or r['confidence'] not in LEVELS[1:]:
+            if r['workload'] + 'TokenMix' not in c or r['confidence'] not in LEVELS[1:]:
                 continue
-            groups = match.groups()
-            if '缓存写' in note and not groups[3]:
+            groups = match.groups() if match else None
+            if groups and '缓存写' in note and not groups[3]:
                 continue
             try:
-                read_f, inp_f, out_f = (Fraction(groups[i]) for i in range(3))
-                write_f = Fraction(groups[3]) if groups[3] else Fraction(0)
-                real_price = float(r['real_usd_per_mtok'])
                 load_f = tuple(Fraction(str(v)) for v in mix(c, r['workload']))
+                if groups:
+                    read_f, inp_f, out_f = (Fraction(groups[i]) for i in range(3))
+                    write_f = Fraction(groups[3]) if groups[3] else Fraction(0)
+                    real_price = float(r['real_usd_per_mtok'])
+                else:
+                    tiered = _tiered_weights(r, load_f)
+                    if tiered is None:
+                        continue
+                    inp_f, read_f, write_f, out_f = tiered
+                    # The published blend was verified above. Compare the base tier with itself.
+                    real_price = float(dot(load_f, tiered))
             except (ValueError, KeyError, TypeError):
                 continue
             weights_f = (inp_f, read_f, write_f, out_f)
