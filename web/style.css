@@ -38,6 +38,228 @@
   margin: 0;
 }
 
+.detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
+.gallery-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--control);
+  border-radius: 8px;
+  background: white;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+  user-select: none;
+}
+.gallery-group-toggle:has(input:checked) {
+  border-color: var(--teal);
+  background: var(--pale);
+  color: var(--accent);
+}
+
+.card-media {
+  position: relative;
+}
+.sample-badge {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #132e40e6;
+  color: white;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+}
+
+.sample-stage {
+  margin-top: 20px;
+}
+.sample-stage .work-detail {
+  margin-top: 12px;
+}
+.sample-switcher {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  background: #f6f9fa;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.sample-switcher-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+}
+.sample-switcher-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  color: var(--ink);
+}
+.sample-switcher-status strong {
+  font-weight: 700;
+}
+.sample-median-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fff0da;
+  color: #803909;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+.sample-switcher-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#app .sample-nav {
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  background: white;
+  border: 1px solid var(--control);
+  color: var(--ink);
+}
+#app .sample-carousel-toggle {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
+  gap: 5px;
+  white-space: nowrap;
+}
+#app .sample-carousel-toggle svg,
+#app .sample-nav svg {
+  width: 15px;
+  height: 15px;
+}
+#app .sample-carousel-toggle[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+#app .sample-carousel-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin: 0;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: #fff0da;
+  color: #803909;
+  font-size: 12px;
+  line-height: 1.4;
+}
+#app .sample-carousel-note button {
+  min-height: 26px;
+  min-width: auto;
+  padding: 0 6px;
+  font-size: 12px;
+}
+.sample-pills {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 2px 4px;
+  scrollbar-width: thin;
+  scroll-padding-inline: 12px;
+}
+#app .sample-pill {
+  flex: none;
+  min-width: auto;
+  min-height: 30px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--control);
+  background: white;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 600;
+  gap: 5px;
+  white-space: nowrap;
+}
+.sample-pill span {
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #fff0da;
+  color: #803909;
+}
+#app .sample-pill[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+#app .sample-pill[aria-pressed='true'] span {
+  background: #ffffff2e;
+  color: white;
+}
+@media (hover: hover) {
+  #app .sample-nav:hover,
+  #app .sample-pill:not([aria-pressed='true']):hover {
+    border-color: var(--teal);
+    color: var(--accent);
+    background: var(--pale);
+  }
+  #app .sample-pill[aria-pressed='true']:hover,
+  #app .sample-carousel-toggle[aria-pressed='true']:hover {
+    background: #005952;
+    border-color: #005952;
+    color: white;
+  }
+}
+
+@media (max-width: 720px) {
+  .sample-switcher {
+    padding: 10px 12px;
+  }
+  .sample-switcher-head {
+    gap: 8px;
+  }
+  .sample-switcher-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  #app .sample-carousel-toggle {
+    margin-left: auto;
+  }
+  .gallery-group-toggle {
+    min-height: 40px;
+    justify-content: center;
+    font-size: 14px;
+  }
+  #filters #total {
+    grid-column: 1 / -1;
+  }
+}
+
 @layer shell {
   body {
     margin: 0;

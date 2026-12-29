@@ -75,7 +75,7 @@ export function showRoles({ models, showModel, look }, role) {
         .join('')}
     </table>
     <details class="role-sources"><summary>分组依据</summary>
-      <p>按型号的产品定位分组，与思考档、置信度和画质无关。未确认的型号单列。</p>
+      <p>按型号的产品定位分组，与思考档、样本数和画质无关。未确认的型号单列。</p>
       <div class="row">${references.map(([title, url]) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${title} ↗</a>`).join('')}</div>
     </details>
     <button class="btn" id="watchPair" ${models.length < 2 ? 'hidden' : ''}>${icon('git-compare-arrows')} 作品对照</button>

@@ -309,8 +309,7 @@ export function board(
       )
     }
     $('conditions').textContent = conditions.join(' · ')
-    $('hint').textContent =
-      rows.length && rows.every((r) => r.confidence === 'low') ? '低置信度' : ''
+    $('hint').textContent = ''
     $('legend').innerHTML =
       rows
         .map(
