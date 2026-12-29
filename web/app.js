@@ -222,13 +222,15 @@ function start(data) {
   $('close').onclick = () => $('drawer').close()
   $('submitOptions').onclick = () => {
     drawer('投稿', `<div class="submit-options">
-      <a class="btn primary" href="${repo}/blob/main/SUBMISSION_PROMPT.md">${icon('github')} GitHub 署名投稿 ${icon('arrow-up-right')}</a>
-      <a href="${repo}/blob/main/CONTRIBUTING.md">手动投稿</a>
+      <p><strong>想上排行榜，开跑前先计时并记录用量。</strong>只交 <code>pelican.html</code> 无法上榜；缺耗时或任一栏 Token 用量时，9 项验收全过后仅进默认图鉴（合规但未全过的仅进实验记录）。</p>
+      <p>每次投稿都须同时提交 <code>pelican.html</code> 和 <code>metadata.json</code>（含模型、客户端、思考档、<code>duration_ms</code> 与四栏 <code>usage</code>）。</p>
+      <a class="btn primary" href="${repo}/blob/main/SUBMISSION_PROMPT.md">${icon('github')} 用本地 Agent 投稿（含匿名 ZIP 打包） ${icon('arrow-up-right')}</a>
+      <a href="${repo}/blob/main/CONTRIBUTING.md">手动投稿步骤与格式</a>
       <h3>匿名邮件投稿</h3>
       ${mail ? `<p>无需 GitHub 账号。维护者和邮件服务商可见发件地址。</p>
-        <p>附上 <code>pelican.html</code>、<code>metadata.json</code> 或仅含两者的 ZIP。文件和计量经审核后公开。</p>
+        <p>可用上方提示词选「匿名邮件打包」自动生成无密码 ZIP 和邮件正文，也可手动附上 <code>pelican.html</code> 与 <code>metadata.json</code>（或仅含两者的 ZIP）。文件和计量经审核后公开。</p>
         <a class="btn" href="${esc(mail)}">${icon('mail')} ${esc(mail.slice(7).split('?')[0])}</a>` : '<p>暂未开放</p>'}
-      <a href="${repo}/blob/main/docs/ANONYMOUS.md">匿名投稿须知</a>
+      <a href="${repo}/blob/main/docs/ANONYMOUS.md">匿名投稿须知与模板</a>
     </div>`)
   }
   $('drawer').onclose = () => {
