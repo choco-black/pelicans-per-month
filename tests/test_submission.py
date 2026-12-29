@@ -8,11 +8,18 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
+for _p in (ROOT / 'scripts', ROOT):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
 from check_submission import VISUAL, merge_recheck, validate
-from test_ppm import DummySession, HTML, PASS_CHECKS, batch, fake_eval
+if __package__:
+    from .test_ppm import DummySession, HTML, PASS_CHECKS, batch, fake_eval
+else:
+    from test_ppm import DummySession, HTML, PASS_CHECKS, batch, fake_eval
 
 
-ROOT = Path(__file__).resolve().parent
 HTML_ALT = HTML.replace(b'cx="450"', b'cx="455"')
 
 
@@ -179,7 +186,7 @@ class SubmissionTests(unittest.TestCase):
         template.parent.mkdir()
         template.write_bytes((ROOT / template).read_bytes())
         self.add_bird()
-        script = str(ROOT / 'check_submission.py')
+        script = str(ROOT / 'scripts' / 'check_submission.py')
         env = dict(os.environ, PYTHONUTF8='1', PPM_NO_BROWSER='1')
         draft = subprocess.check_output(
             [sys.executable, script, '--draft', str(self.folder)],
@@ -275,7 +282,8 @@ class SubmissionTests(unittest.TestCase):
 
     def test_mixed_two_birds_old_entry_symlink_duplicate(self):
         self.add_bird()
-        Path('ppm.py').touch()
+        Path('scripts').mkdir(exist_ok=True)
+        Path('scripts/ppm.py').touch()
         with self.assertRaises(ValueError):
             self.validate_mocked(dict(self.pr, title='docs'), self.base, self.commit())
 
@@ -387,7 +395,8 @@ class SubmissionTests(unittest.TestCase):
         # PR 5 tampers with non-submission file -> REJECTED
         self.git('checkout', '-q', sub_base)
         self.add_bird(Path('submissions/dave_20261226T111500Z'), html=html_3)
-        Path('ppm.py').write_text('# tamper\n', encoding='utf8')
+        Path('scripts').mkdir(exist_ok=True)
+        Path('scripts/ppm.py').write_text('# tamper\n', encoding='utf8')
         pr5_head = self.commit()
         with self.assertRaisesRegex(ValueError, '仅接受投稿目录'):
             merge_recheck(dict(self.pr, user=dict(login='Dave')), sub_base, pr5_head, sub_latest)
@@ -449,7 +458,7 @@ class SubmissionTests(unittest.TestCase):
         }), encoding='utf8')
         env = dict(os.environ, PYTHONUTF8='1', GITHUB_EVENT_PATH=str(event_path))
         out = subprocess.check_output(
-            [sys.executable, str(ROOT / 'check_submission.py'), '--merge-recheck'],
+            [sys.executable, str(ROOT / 'scripts' / 'check_submission.py'), '--merge-recheck'],
             text=True, encoding='utf8', env=env,
         )
         self.assertIn('Merge recheck passed', out)
@@ -497,7 +506,7 @@ class SubmissionTests(unittest.TestCase):
 
         # --draft CLI with 2 dirs produces matching title and body template
         draft_out = subprocess.check_output(
-            [sys.executable, str(ROOT / 'check_submission.py'), '--draft',
+            [sys.executable, str(ROOT / 'scripts' / 'check_submission.py'), '--draft',
              f'submissions/{names2[1]}', f'submissions/{names2[0]}'],
             text=True, encoding='utf8', env=dict(os.environ, PYTHONUTF8='1'),
         )
@@ -636,7 +645,7 @@ class SubmissionTests(unittest.TestCase):
 
         # 8. --draft for pure anonymous batch includes RELAY checkbox, and rejects mixed authors or mixed anon+named
         anon_draft = subprocess.check_output(
-            [sys.executable, str(ROOT / 'check_submission.py'), '--draft',
+            [sys.executable, str(ROOT / 'scripts' / 'check_submission.py'), '--draft',
              f'submissions/{anon_names[0]}', f'submissions/{anon_names[1]}'],
             text=True, encoding='utf8', env=dict(os.environ, PYTHONUTF8='1'),
         )
@@ -648,7 +657,7 @@ class SubmissionTests(unittest.TestCase):
             ['submissions/alice_20261226T110001Z', f'submissions/{anon_names[0]}'],
         ):
             proc = subprocess.run(
-                [sys.executable, str(ROOT / 'check_submission.py'), '--draft', *bad_pair],
+                [sys.executable, str(ROOT / 'scripts' / 'check_submission.py'), '--draft', *bad_pair],
                 capture_output=True, text=True, encoding='utf8', env=dict(os.environ, PYTHONUTF8='1'),
             )
             self.assertNotEqual(proc.returncode, 0)

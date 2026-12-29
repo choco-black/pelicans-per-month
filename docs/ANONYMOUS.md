@@ -1,6 +1,6 @@
 # 邮件匿名投稿
 
-[返回项目](../README.md) · [投稿格式](../CONTRIBUTING.md) · [公开规则](../SPEC.md)
+[返回项目](../README.md) · [投稿格式](CONTRIBUTING.md) · [公开规则](SPEC.md)
 
 无需 GitHub 账号。公开的 PR 由仓库所有者代开，网站和报告显示“匿名”。**收件人、邮件服务商仍能看到你的发件地址和邮件内容。** 建议使用专用地址，关闭自动签名。请勿在公开 Issue、评论或个人 fork 中上传匿名稿。
 
@@ -12,7 +12,7 @@
 
 手动准备步骤：
 
-1. 按[投稿指南](../CONTRIBUTING.md)的要求独立完成作品、记录开始时间与原始用量日志。无需建分支。
+1. 按[投稿指南](CONTRIBUTING.md)的要求独立完成作品、记录开始时间与原始用量日志。无需建分支。
 2. 打开[网站](https://klarkxy.github.io/pelicans-per-month/)的「投一只」→「匿名邮件投稿」。入口显示「暂未开放」时尚不收件。
 3. 附件仅限 `pelican.html` 和 `metadata.json`，也可将这两个文件直接放在**无密码 ZIP 根目录**。HTML 至多 512,000 字节，JSON 至多 4,096 字节，ZIP 至多 1 MiB。不要附日志、截图、邮件转发链、作者字段、密钥或机器路径。
 4. 按下方模板编写 `metadata.json`（只保留这 8 个字段，**不要写入作者名、邮箱或本机路径**；以下为虚构示例，请替换为实际值）：
@@ -55,7 +55,7 @@ Usage（用量来源、拆分与缺项）
 使用可信的最新 `main`，按[开发指南](DEVELOPMENT.md)安装 Python 依赖和 Chromium，并配置 Git 和 GitHub CLI。工具不会连接邮箱。把邮件导出为 `.eml`，或将两个文件、单个 ZIP 保存到仓库外的私有目录。若邮件带有额外的内嵌图片或签名附件，请只另存两个标准文件。不要在仓库中保存原件，切勿直接打开原始投稿 HTML。
 
 ```sh
-python3 relay.py prepare /private/inbox/message.eml /private/review/item-1 \
+python3 scripts/relay.py prepare /private/inbox/message.eml /private/review/item-1 \
   --method "核对后填写的运行与计时说明" --usage "核对后填写的用量说明"
 ```
 
@@ -66,7 +66,7 @@ python3 relay.py prepare /private/inbox/message.eml /private/review/item-1 \
 ### 公开代投
 
 ```sh
-python3 relay.py publish /private/review/item-1 --reviewed 审核码
+python3 scripts/relay.py publish /private/review/item-1 --reviewed 审核码
 ```
 
 用 `prepare` 输出的完整审核码替换末项，表示已获授权、已核对即将公开的两个文件和文案。工具检查 GitHub 当前用户为本仓库所有者，基于最新 `submissions` 在临时仓库重新检查格式、安全、重复和 Chromium 终审，通过后推送单个 `relay/anon--…` 分支并开草稿 PR。**推送分支时文件就已公开**。如果只完成了推送，可用原分支、输出的标题和 `PR.md` 在 GitHub 创建草稿，目标为 `submissions`。不要再推一份。

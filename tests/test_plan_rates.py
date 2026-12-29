@@ -1,13 +1,22 @@
 """Coverage, provenance and isolation of non-metered subscription weights."""
 import csv
 import json
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+ROOT = Path(__file__).resolve().parent.parent
+for _p in (ROOT / 'scripts', ROOT):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
 from plan_rates import KIMI_GO, KIMI_MEMBER, POINTS
 from ppm import report, upstream
-from test_ppm import C, P, batch
+if __package__:
+    from .test_ppm import C, P, batch
+else:
+    from test_ppm import C, P, batch
 
 
 def plan(model, pid='opencode_go', **kwargs):

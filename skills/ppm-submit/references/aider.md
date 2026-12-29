@@ -138,7 +138,7 @@ try {
 - **模型**：`--model <MODEL>`（例如 `openai/gpt-5.6-luna`、`anthropic/claude-opus-5.5`、`deepseek/deepseek-v4-pro`），并务必同时传 `--weak-model <同一 MODEL>`。**切勿启用 `--architect` 搭配不同的 `--editor-model`**，确保单次挑战只消耗单一模型。填写 `metadata.json` 的 `model` 时去掉提供方前缀并对齐上游 [Fei-Craft/real-api-pricing](https://github.com/Fei-Craft/real-api-pricing/blob/main/data/adopted.csv) 的 `served_model` 列。
 - **思考档**：`--reasoning-effort <LEVEL>`（如 `low`、`medium`、`high`）或 `--thinking-tokens <N>`（思考预算，传 `0` 关闭）。如实写入 `metadata.json` 的 `effort`，模型不支持或未指定时填 `default`。
 
-## 原始 Usage 输出结构与 SPEC.md 四栏映射
+## 原始 Usage 输出结构与 docs/SPEC.md 四栏映射
 
 **源码核实结论（缺项必须填 `null`，仅进入展览馆）**：
 
@@ -156,7 +156,7 @@ try {
 | `cache_write` | `null` | 终端为舍入值，`--analytics-log` 未记录 |
 | `output` | `null`（若关闭缓存且通过 `--analytics-log` 确认了精确 `completion_tokens` 且含推理，可仅核实填入 `output`） | 无法核实精确整数或无法确认是否含推理 Token 时一律填 `null` |
 
-> **如何获取完整四栏**：若你在本地通过透明 API 代理/网关或上游控制台单次调用明细记录了本次隔离会话全部 HTTP 响应的原始 `usage` JSON，可按 `SPEC.md` 精确去重累加并在 PR 正文 `Usage` 行注明依据；仅凭 Aider 自身输出投稿时，缺项填 `null` 即可合法进入展览馆展出，切勿把舍入文本（如 `12k`）估算为整数提交！
+> **如何获取完整四栏**：若你在本地通过透明 API 代理/网关或上游控制台单次调用明细记录了本次隔离会话全部 HTTP 响应的原始 `usage` JSON，可按 `docs/SPEC.md` 精确去重累加并在 PR 正文 `Usage` 行注明依据；仅凭 Aider 自身输出投稿时，缺项填 `null` 即可合法进入展览馆展出，切勿把舍入文本（如 `12k`）估算为整数提交！
 
 ## 官方文档与注意事项
 

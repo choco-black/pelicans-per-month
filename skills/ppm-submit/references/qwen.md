@@ -97,7 +97,7 @@ try {
 - **模型**：`-m` / `--model <model>`。填写 `metadata.json` 的 `model` 时请尽量对齐上游 [Fei-Craft/real-api-pricing](https://github.com/Fei-Craft/real-api-pricing/blob/main/data/adopted.csv) 中 `data/adopted.csv` 的 `served_model` 列（例如 `qwen3.8-max`、`qwen4-max`、`qwen3.7-plus`）。
 - **思考档**：当前 Qwen Code 主命令未提供独立的顶层 `--effort` CLI 参数；推理强度默认由配置文件 `model.reasoningEffort`（`low` / `medium` / `high` 等）或模型默认行为决定（注意 Qwen OAuth 路线不应用 `model.generationConfig`）。`metadata.json` 的 `effort` 请按实际生效档位如实填写，未显式切换时填 `default`。
 
-## 原始 Usage 输出结构与 SPEC.md 四栏映射
+## 原始 Usage 输出结构与 docs/SPEC.md 四栏映射
 
 `--output-format json` 输出一个 JSON 消息数组，最后一条 `type == "result"` 对象同时包含 `stats`（来自 `SessionMetrics`）与 `usage`（来自 `computeUsageFromMetrics`）：
 
@@ -141,7 +141,7 @@ try {
 ]
 ```
 
-### 归一化映射规则（严格遵循 `SPEC.md`）
+### 归一化映射规则（严格遵循 `docs/SPEC.md`）
 
 **重要源码核实**：在 `QwenLM/qwen-code` 的 `computeUsageFromMetrics()` 中，`result.usage.output_tokens` **仅汇总 `candidates` 而漏掉了 `thoughts` 推理 Token**，且 `result.usage.input_tokens` **已包含 `cache_read_input_tokens`**。因此必须优先读取 `result.stats.models.<model>.tokens`！
 

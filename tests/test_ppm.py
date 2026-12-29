@@ -13,6 +13,11 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
+ROOT = Path(__file__).resolve().parent.parent
+for _p in (ROOT / 'scripts', ROOT):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
 from PIL import Image as PILImage
 
 from build_site import _prepare_site_dir, ensure_previews, format_telemetry_value, render, telemetry_block
@@ -30,8 +35,6 @@ from ppm import (
     upstream,
 )
 from svg_v1 import sanitize_and_preflight
-
-ROOT = Path(__file__).resolve().parent
 
 C = {'standardTokenMix': dict(input=.025, cache=.97, output=.005)}
 P = dict(workload='standard', unmetered='', promo_until='', price_usd='20',
@@ -544,7 +547,8 @@ class Tests(unittest.TestCase):
 
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            shutil.copy(ROOT / 'site.html', root / 'site.html')
+            (root / 'web').mkdir(exist_ok=True)
+            shutil.copy(ROOT / 'web' / 'site.html', root / 'web' / 'site.html')
             pass_id = 'alice_20261226T091703Z'
             fail_id = 'bob_20261226T091704Z'
             raw_by_id = {}
@@ -641,7 +645,8 @@ class Tests(unittest.TestCase):
     def test_eval_cache_hit_miss_invalidation_safety_and_single_browser_pipeline(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            shutil.copy(ROOT / 'site.html', root / 'site.html')
+            (root / 'web').mkdir(exist_ok=True)
+            shutil.copy(ROOT / 'web' / 'site.html', root / 'web' / 'site.html')
             subs = root / 'submissions'
             cache_dir = root / 'cache'
             meta = dict(
@@ -936,7 +941,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(DummySession.enters, 0)
             self.assertEqual(mock_eval.call_count, 0)
 
-            # 9. engine_fingerprint is deterministic and sensitive to file content
+            # 9. engine_fingerprint is deterministic and sensitive to file content (both flat and scripts/ repo layouts)
             fp_dir = root / 'engine_copy'
             fp_dir.mkdir()
             for rel in ('svg_v1.py', 'render_probe.py', 'acceptance.py', 'requirements.txt'):
@@ -945,6 +950,18 @@ class Tests(unittest.TestCase):
             self.assertEqual(fp_a, engine_fingerprint(fp_dir))
             (fp_dir / 'requirements.txt').write_bytes(b'v2-requirements')
             self.assertNotEqual(fp_a, engine_fingerprint(fp_dir))
+
+            repo_layout = root / 'repo_layout'
+            (repo_layout / 'scripts').mkdir(parents=True)
+            (repo_layout / 'submissions').mkdir()
+            (repo_layout / 'docs').mkdir()
+            for rel in ('svg_v1.py', 'render_probe.py', 'acceptance.py'):
+                (repo_layout / 'scripts' / rel).write_bytes(b'v1-' + rel.encode())
+            (repo_layout / 'requirements.txt').write_bytes(b'v1-requirements.txt')
+            self.assertEqual(engine_fingerprint(repo_layout), fp_a)
+            self.assertEqual(engine_fingerprint(repo_layout / 'scripts'), fp_a)
+            self.assertEqual(engine_fingerprint(), engine_fingerprint(ROOT))
+            self.assertEqual(engine_fingerprint(), engine_fingerprint(ROOT / 'scripts'))
 
     def test_real_data(self):
         root = Path('.rap')

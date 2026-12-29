@@ -1,6 +1,6 @@
 # 查报告 · 我的鹈鹕去哪了？
 
-[返回首页](../README.md) · [换算规则](../SPEC.md) · [本地复算](DEVELOPMENT.md)
+[返回首页](../README.md) · [换算规则](SPEC.md) · [本地复算](DEVELOPMENT.md)
 
 从[网站](https://klarkxy.github.io/pelicans-per-month/report.json)读取当前报告，或在 [PPM 工作流](https://github.com/klarkxy/pelicans-per-month/actions/workflows/ppm.yml)中选择一次成功的发布，下载 `ppm-report`。其中 `report.json` 是该次计算结果，`upstream.txt` 是使用的价格仓库提交号。
 

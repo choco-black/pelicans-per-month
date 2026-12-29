@@ -25,6 +25,14 @@ from ppm import (
 from svg_v1 import sanitize_and_preflight
 
 REPO = 'https://github.com/klarkxy/pelicans-per-month'
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _site_template_path():
+    local = Path('web') / 'site.html'
+    if local.is_file():
+        return local
+    return _REPO_ROOT / 'web' / 'site.html'
 
 
 def mail_entry():
@@ -306,7 +314,7 @@ def render(report, entries, upstream, preview_dir=None, *, session=None, strip_m
             '为避免幸存者偏差予以留档，不进入默认图鉴和任何榜单。</p>'
             f'<div class="cards">{"".join(archive_cards)}</div></details>'
         )
-    template = Path('site.html').read_text(encoding='utf8')
+    template = _site_template_path().read_text(encoding='utf8')
     tokens = {
         '@REPO@': REPO,
         '@MAIL@': mail_entry(),

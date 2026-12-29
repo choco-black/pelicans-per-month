@@ -146,7 +146,7 @@ try {
 - **模型**：`-m <model>`（或 `--model <model>`），可先运行 `gemini --list-models` 查看当前账号可用模型 ID。`metadata.json` 的 `model` 必须对齐上游 [Fei-Craft/real-api-pricing](https://github.com/Fei-Craft/real-api-pricing/blob/main/data/adopted.csv) 的 `served_model` 列，切勿使用会自动路由多个底层模型的 `auto` 别名。
 - **思考档**：Gemini CLI 无独立的 `--effort` 命令行参数；未在 `modelConfigs.customOverrides` 中自定义 `thinkingConfig.thinkingLevel` 时，按所选模型的默认思考配置运行，`metadata.json` 的 `effort` 填 `default`（或若在配置覆盖中显式设定了档位，则填对应小写档位名）。
 
-## 原始 Usage 输出结构与 SPEC.md 四栏映射
+## 原始 Usage 输出结构与 docs/SPEC.md 四栏映射
 
 使用 `-o json` 时，stdout 输出完整会话结果与按模型分桶的累计统计：
 
@@ -180,13 +180,13 @@ try {
 }
 ```
 
-### 归一化映射规则（严格遵循 `SPEC.md`）
+### 归一化映射规则（严格遵循 `docs/SPEC.md`）
 
 | PPM 字段 | 原始字段来源（`stats.models.<model>.tokens`） | 处理规则 |
 | --- | --- | --- |
 | `input` | `tokens.input`（或当仅存在 `prompt` 与 `cached` 时取 `max(0, tokens.prompt - tokens.cached)`）+ `tokens.tool` | Gemini CLI 的 `tokens.prompt` 包含 `cached`，而 **`tokens.input` 已经计算过 `max(0, prompt - cached)`**，直接取 `tokens.input`，**切勿再次扣减 `cached`**！`tokens.tool`（`toolUsePromptTokenCount`）独立于 `prompt`，非零时并入输入并在 `notes` 说明 |
 | `cache_read` | `tokens.cached` | 直接取值 |
-| `cache_write` | 无 | Gemini 隐式缓存无独立写费，按 `SPEC.md` 填 **`0`** |
+| `cache_write` | 无 | Gemini 隐式缓存无独立写费，按 `docs/SPEC.md` 填 **`0`** |
 | `output` | `tokens.candidates + tokens.thoughts` | Gemini API 的 `candidates` **不含**思考 token，**必须把 `tokens.thoughts` 加回 `candidates`**！若某日志缺失 `thoughts` 字段且无法确认思考用量为零，应记 `null` |
 
 多模型与累加规则：

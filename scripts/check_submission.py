@@ -171,7 +171,7 @@ def check_batch_title(pr_title, count):
 def check_body(body, m, *, anonymous=False):
     lines = [line.strip() for line in body.splitlines()]
     if lines.count(RELAY) != int(anonymous):
-        raise ValueError('匿名代投须使用 relay.py 生成的确认声明')
+        raise ValueError('匿名代投须使用 scripts/relay.py 生成的确认声明')
     for key, expected in {**fields(m), 'Method': None, 'Usage': None}.items():
         prefix = f'- {key}:'
         values = [s[len(prefix):].strip() for s in lines if s.startswith(prefix)]
@@ -186,7 +186,7 @@ def check_body(body, m, *, anonymous=False):
 def check_batch_body(body, expected_names, *, anonymous=False):
     lines = [line.strip() for line in body.splitlines()]
     if lines.count(RELAY) != int(anonymous):
-        raise ValueError('匿名代投须使用 relay.py 生成的确认声明')
+        raise ValueError('匿名代投须使用 scripts/relay.py 生成的确认声明')
     expected_fields = {
         'Spec': 'v1',
         'Count': str(len(expected_names)),
@@ -294,7 +294,7 @@ def _check_dedup_against_baseline(raw_by_dir, baseline, *, anonymous=False):
         if anonymous or baseline.anon_hashes:
             pub = public_art(check_html(raw))
             if anonymous and raw.replace(b'\r\n', b'\n') != pub:
-                raise ValueError(f'{name} anonymous HTML must be prepared with relay.py')
+                raise ValueError(f'{name} anonymous HTML must be prepared with scripts/relay.py')
             pub_hash = hashlib.sha256(pub.strip()).hexdigest()
             if anonymous:
                 if pub_hash in seen_pub or pub_hash in baseline.public_hashes:
@@ -395,7 +395,7 @@ def validate(pr, base, head):
             rows_by_name = {row['sample']: row for row in samples(root, browser=True)}
         except (ValueError, KeyError, TypeError, ET.ParseError, AttributeError) as e:
             label = ordered_names[0] if len(ordered_names) == 1 else f'批量投稿（{len(ordered_names)} 项）'
-            raise ValueError(f'{label} 格式、安全或重复检查失败。请运行 python3 ppm.py 并核对 TASK.md 与 SPEC.md。{e}') from e
+            raise ValueError(f'{label} 格式、安全或重复检查失败。请运行 python3 scripts/ppm.py 并核对 docs/TASK.md 与 docs/SPEC.md。{e}') from e
 
     entries = [rows_by_name[name] for name in ordered_names]
     for m in entries:

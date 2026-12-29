@@ -2,7 +2,7 @@
 
 **把一个月的 AI 订阅额度全拿来画鹈鹕，能画多少只？**
 
-[打开排行榜和图鉴](https://klarkxy.github.io/pelicans-per-month/)　·　[让本地 Agent 投一只](SUBMISSION_PROMPT.md)　·　[手动投稿](CONTRIBUTING.md)　·　[邮件匿名投稿](docs/ANONYMOUS.md)
+[打开排行榜和图鉴](https://klarkxy.github.io/pelicans-per-month/)　·　**[让本地 Agent 投一只（推荐）](SUBMISSION_PROMPT.md)**　·　[手动投稿](docs/CONTRIBUTING.md)　·　[邮件匿名投稿](docs/ANONYMOUS.md)
 
 每只鹈鹕都要骑独轮车，用双翅交替抛接红、黄、蓝三颗球，连续表演 6 秒，还得无缝循环。模型可以看题、读验收代码、写工具、返工。我们把它交出一份达标动画所花的 Token 和时间，换算成不同套餐的理论产量。
 
@@ -33,9 +33,9 @@
 
 | 想做什么 | 入口 |
 | --- | --- |
-| 挑战并记录上榜数据 | 从 [本地 Agent 提示词](SUBMISSION_PROMPT.md) 或 [投稿指南](CONTRIBUTING.md) 开始以记录计时与用量（[prompt.txt](prompt.txt) 仅是发给模型的作画题面，[TASK.md](TASK.md) 为 SVG 规范与 9 项检查） |
-| 公开投稿或排查 CI | [投稿指南](CONTRIBUTING.md) · [客户端操作手册](skills/ppm-submit/SKILL.md) |
-| 弄懂月产量和缓存怎么算 | [计量与换算规则](SPEC.md) |
+| 推荐：让本地 Agent 自动挑战并投稿 | 复制 [本地 Agent 提示词](SUBMISSION_PROMPT.md)（标准推荐入口，自动完成沙箱隔离、计时、用量归一化、9 项验收与打包；支持公开 PR、匿名邮件 ZIP 与仅本地试跑） |
+| 手动投稿、题面与检查细则 | [手动投稿指南](docs/CONTRIBUTING.md) · [客户端操作手册](skills/ppm-submit/SKILL.md) · [SVG 规范与 9 项检查](docs/TASK.md)（[docs/prompt.txt](docs/prompt.txt) 仅是发给模型的作画题面） |
+| 弄懂月产量和缓存怎么算 | [计量与换算规则](docs/SPEC.md) |
 | 查某份样本为什么没出数 | [报告字段和排查步骤](docs/REPORT.md) |
 | 本地跑测试、重算榜单或改网站 | [开发与发布](docs/DEVELOPMENT.md) |
 
