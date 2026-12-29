@@ -817,7 +817,7 @@ class Tests(unittest.TestCase):
                     self.assertEqual(DummySession.enters, 1)
                     self.assertEqual(regen_calls, [s1_id])
 
-            # 4b. Truncated 8-byte PNG in cache_dir is rejected on cache hit with preview_dir and recomputed
+            # 4b. Truncated 8-byte PNG OR cache JSON missing strip_sha256 is rejected on preview_dir hit and recomputed
             (cache_dir / f'{k1}_strip.png').write_bytes(b'\x89PNG\r\n\x1a\n')
             DummySession.enters = 0
             with (
@@ -828,6 +828,18 @@ class Tests(unittest.TestCase):
             self.assertEqual(DummySession.enters, 1)
             self.assertEqual(mock_eval.call_count, 1)
             self.assertEqual((cache_dir / f'{k1}_strip.png').read_bytes(), png_bytes)
+
+            no_sha_record = json.loads((cache_dir / f'{k1}.json').read_text(encoding='utf8'))
+            no_sha_record.pop('strip_sha256', None)
+            (cache_dir / f'{k1}.json').write_text(json.dumps(no_sha_record), encoding='utf8')
+            DummySession.enters = 0
+            with (
+                patch('ppm.BrowserSession', DummySession),
+                patch('ppm.evaluate_bytes', side_effect=eval_with_strip) as mock_eval,
+            ):
+                list(samples(subs, preview_dir=preview_dir, cache_dir=cache_dir))
+            self.assertEqual(DummySession.enters, 1)
+            self.assertEqual(mock_eval.call_count, 1)
 
             # 4c. preflight_only / infra_error must never stamp a pre-existing _strip.png into .ppm-strip-keys.json
             stale_prev = root / 'stale_prev'
@@ -841,16 +853,20 @@ class Tests(unittest.TestCase):
             self.assertFalse((stale_prev / f'{s1_id}_strip.png').exists())
             self.assertFalse((stale_prev / '.ppm-strip-keys.json').exists())
 
-            # 5. PPM_ALLOW_UNPINNED_BROWSER=1 disables cache read/write so unpinned results never leak into strict mode
-            unpinned_cache = root / 'unpinned_cache'
-            with (
-                patch.dict('os.environ', {'PPM_ALLOW_UNPINNED_BROWSER': '1'}),
-                patch('ppm.BrowserSession', DummySession),
-                patch('ppm.evaluate_bytes', side_effect=eval_with_strip) as mock_eval,
-            ):
-                list(samples(subs, cache_dir=unpinned_cache))
-            self.assertEqual(mock_eval.call_count, 2)
-            self.assertFalse(unpinned_cache.exists() and any(unpinned_cache.iterdir()))
+            # 5. PPM_ALLOW_UNPINNED_BROWSER (1/true/yes) disables cache AND strip manifest registration
+            for val in ('1', 'true', ' YES '):
+                with self.subTest(unpinned_val=val):
+                    unpinned_cache = root / f'unpinned_cache_{val.strip().lower()}'
+                    unpinned_prev = root / f'unpinned_prev_{val.strip().lower()}'
+                    with (
+                        patch.dict('os.environ', {'PPM_ALLOW_UNPINNED_BROWSER': val}),
+                        patch('ppm.BrowserSession', DummySession),
+                        patch('ppm.evaluate_bytes', side_effect=eval_with_strip) as mock_eval,
+                    ):
+                        list(samples(subs, preview_dir=unpinned_prev, cache_dir=unpinned_cache))
+                    self.assertEqual(mock_eval.call_count, 2)
+                    self.assertFalse(unpinned_cache.exists() and any(unpinned_cache.iterdir()))
+                    self.assertFalse((unpinned_prev / '.ppm-strip-keys.json').exists())
 
             # 6. Engine fingerprint change invalidates cache
             DummySession.enters = 0

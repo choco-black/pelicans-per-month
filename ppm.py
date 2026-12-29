@@ -370,9 +370,9 @@ def samples(folder, *, browser=True, preview_dir=None, session=None, evaluate_sa
 
     preview_path = Path(preview_dir) if preview_dir is not None else None
     cache_path = Path(cache_dir).expanduser() if cache_dir else None
-    allow_unpinned = os.environ.get('PPM_ALLOW_UNPINNED_BROWSER') == '1'
+    allow_unpinned = os.environ.get('PPM_ALLOW_UNPINNED_BROWSER', '').strip().lower() in ('1', 'true', 'yes')
     use_cache = bool(browser and cache_path is not None and not allow_unpinned)
-    fp = engine_fingerprint() if (use_cache or (browser and preview_path is not None)) else None
+    fp = engine_fingerprint() if (use_cache or (browser and preview_path is not None and not allow_unpinned)) else None
     strip_manifest = {}
     invalidated_strips = set()
 
@@ -388,14 +388,14 @@ def samples(folder, *, browser=True, preview_dir=None, session=None, evaluate_sa
                 else:
                     cached_strip_bytes = read_valid_strip_png(cache_path / f'{key}_strip.png')
                     expected_sha = entry_cache.get('strip_sha256')
-                    if cached_strip_bytes is not None and (
-                        expected_sha is None
-                        or hashlib.sha256(cached_strip_bytes).hexdigest() == expected_sha
+                    if (
+                        cached_strip_bytes is not None
+                        and expected_sha is not None
+                        and hashlib.sha256(cached_strip_bytes).hexdigest() == expected_sha
                     ):
-                        strip_sha = hashlib.sha256(cached_strip_bytes).hexdigest()
                         try:
                             _atomic_write_bytes(preview_path / f'{name}_strip.png', cached_strip_bytes)
-                            strip_manifest[name] = {'key': key, 'strip_sha256': strip_sha}
+                            strip_manifest[name] = {'key': key, 'strip_sha256': expected_sha}
                             cached = entry_cache
                         except OSError:
                             cached = None
@@ -478,7 +478,7 @@ def samples(folder, *, browser=True, preview_dir=None, session=None, evaluate_sa
                     if preview_path is not None and raw_strip is not None and eval_status in ('pass', 'fail'):
                         try:
                             _atomic_write_bytes(preview_path / f'{name}_strip.png', raw_strip)
-                            if key is not None and cacheable and valid_strip is not None:
+                            if not allow_unpinned and key is not None and cacheable and valid_strip is not None:
                                 strip_manifest[name] = {
                                     'key': key,
                                     'strip_sha256': hashlib.sha256(valid_strip).hexdigest(),
