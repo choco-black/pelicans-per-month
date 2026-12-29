@@ -235,7 +235,7 @@ try {
 - **模型**：`-m <model>`（或 `--model <model>`）。`metadata.json` 的 `model` 务必对齐上游 [Fei-Craft/real-api-pricing](https://github.com/Fei-Craft/real-api-pricing/blob/main/data/adopted.csv) 的 `served_model` 列（如 `gpt-5.4` 等小写规范 ID）。
 - **思考档**：`-c 'model_reasoning_effort="<level>"'`（常用值：`low`、`medium`、`high`、`xhigh`、`max`，以所选模型实际支持档位为准），并将对应档位写入 `metadata.json` 的 `effort`；模型无思考档时填 `default`。
 
-## 原始 Usage 输出结构与 SPEC.md 四栏映射
+## 原始 Usage 输出结构与 docs/SPEC.md 四栏映射
 
 `codex exec --json` 向 stdout 输出 JSONL，每完成一轮会产生一条 `type: "turn.completed"` 事件，包含该轮的 `usage` 对象：
 
@@ -253,12 +253,12 @@ try {
 
 （部分版本或兼容后端可能不输出 `reasoning_output_tokens`，或额外附带可选的 `cache_write_input_tokens` 字段。）
 
-### 归一化映射规则（严格遵循 `SPEC.md`）
+### 归一化映射规则（严格遵循 `docs/SPEC.md`）
 
 | PPM 字段 | 原始字段来源 | 处理规则 |
 | --- | --- | --- |
 | `input` | `usage.input_tokens`、`usage.cached_input_tokens`（及可选 `usage.cache_write_input_tokens`） | OpenAI 口径中 `input_tokens` **已包含**缓存读取（及若存在的缓存写），**必须扣减**：`max(0, input_tokens - cached_input_tokens - cache_write_input_tokens)`；若通过代理接入 Anthropic 模型且缺少 `cache_write_input_tokens`，因无法拆分缓存写，`input` 亦记 `null` |
-| `cache_read` | `usage.cached_input_tokens` | 直接取值；若缺失则按 `SPEC.md` 记 `null` |
+| `cache_read` | `usage.cached_input_tokens` | 直接取值；若缺失则按 `docs/SPEC.md` 记 `null` |
 | `cache_write` | `usage.cache_write_input_tokens`（可选） | OpenAI 原生模型无独立缓存写费，字段缺失（或显式为 `0`）时填 **`0`**；若日志显式返回 `cache_write_input_tokens > 0`，因 `turn.completed` 无 5m/1h TTL 细分证明，`parse_usage.py` 默认置为 **`null`** 并在 `notes` 保留原始写量（同时仍从 `input` 中扣减该已知原始写量） |
 | `output` | `usage.output_tokens` | OpenAI Responses API 口径中 `output_tokens` **已包含** `reasoning_output_tokens`，**直接取 `output_tokens`，切勿再加 `reasoning_output_tokens`** |
 

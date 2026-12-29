@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Parse and normalize raw CLI usage logs into PPM v1 four-column token counts.
 
-Python 3.11+, standard library only. Strictly follows SPEC.md normalization:
+Python 3.11+, standard library only. Strictly follows docs/SPEC.md normalization:
 - Four mutually exclusive non-negative integer columns: input, cache_read,
   cache_write (5-minute cache write only), output (including reasoning/thinking).
 - Deduplicates streaming / repeated / cumulative events.
 - Rejects multi-session / multi-thread logs, truncated/corrupt JSON lines, and
-  counts outside ppm.py bounds (output == 0 or any field >= 10**12).
+  counts outside scripts/ppm.py bounds (output == 0 or any field >= 10**12).
 - Subtracts cache tokens from input ONLY for inclusive providers/CLIs.
 - Adds reasoning/thinking tokens into output ONLY where output excludes them.
 - Defaults positive cache_write to null whenever 5m-only TTL is not explicitly
@@ -240,7 +240,7 @@ def _check_single_session(top: Any, records: list[dict[str, Any]]) -> None:
 
 
 def _validate_ppm_bounds(out: dict[str, Any]) -> None:
-    """Validate final non-None usage values against ppm.py acceptance bounds."""
+    """Validate final non-None usage values against scripts/ppm.py acceptance bounds."""
     usage = out["usage"]
     for k in FIELDS:
         v = usage[k]
@@ -252,7 +252,7 @@ def _validate_ppm_bounds(out: dict[str, Any]) -> None:
             )
     if usage["output"] == 0:
         raise ValueError(
-            "解析得到的 usage.output=0，PPM v1 (ppm.py) 拒收 output==0 的样本；"
+            "解析得到的 usage.output=0，PPM v1 (scripts/ppm.py) 拒收 output==0 的样本；"
             "请确认底层 CLI 是否正常产出了回复，或检查原始日志是否不完整"
         )
 
@@ -345,7 +345,7 @@ def _extract_anthropic_cache_write(
                 return e5m, e5m, False
             notes.append(
                 f"检测到正缓存写 (ephemeral_5m_input_tokens={e5m}) 但缺少 ephemeral_1h_input_tokens=0 确认，"
-                "按 SPEC.md 保守原则已将 cache_write 置为 null。"
+                "按 docs/SPEC.md 保守原则已将 cache_write 置为 null。"
             )
             return None, total_cw, True
 
@@ -354,7 +354,7 @@ def _extract_anthropic_cache_write(
             return 0, 0, False
         notes.append(
             f"检测到未区分 5m/1h TTL 的正缓存写 (cache_creation_input_tokens={total_cw})；"
-            "按 SPEC.md 保守原则已将 cache_write 置为 null，避免 1h 缓存写混入 5m 统计。"
+            "按 docs/SPEC.md 保守原则已将 cache_write 置为 null，避免 1h 缓存写混入 5m 统计。"
         )
         return None, total_cw, True
 
@@ -423,7 +423,7 @@ def _parse_claude(
             log_model = max(models, key=lambda m: _m_total(model_usage[m]))
             notes.append(
                 f"modelUsage 包含多个模型 ({', '.join(models)})，已按 modelUsage 汇总；"
-                "注意 SPEC.md 要求单次挑战固定单一实际模型。"
+                "注意 docs/SPEC.md 要求单次挑战固定单一实际模型。"
             )
     if log_model is None:
         if isinstance(res.get("model"), str) and res["model"]:
@@ -494,7 +494,7 @@ def _parse_claude(
             cw = None
             notes.append(
                 f"多模型汇总 cache_write 原始值={cw_sum}，缺少各模型 5m/1h 细分证明，"
-                "按 SPEC.md 保守原则已将 cache_write 置为 null。"
+                "按 docs/SPEC.md 保守原则已将 cache_write 置为 null。"
             )
         out = out_sum if out_ok else None
         return _result("claude-code", model, inp, cr, cw, out, notes)
@@ -547,7 +547,7 @@ def _parse_claude(
                 cw = None
                 notes.append(
                     f"仅从 modelUsage 提取到正缓存写 (原始值={raw_cw})，缺少 5m/1h 细分证明，"
-                    "按 SPEC.md 保守原则已将 cache_write 置为 null。"
+                    "按 docs/SPEC.md 保守原则已将 cache_write 置为 null。"
                 )
             return _result("claude-code", model, inp, cr, cw, out, notes)
 
@@ -674,7 +674,7 @@ def _parse_codex(
             cw = None
             notes.append(
                 f"检测到未区分 5m/1h TTL 的正缓存写 (cache_write_input_tokens={cw_sum})；"
-                "已从 input 中扣减该数值，按 SPEC.md 保守原则 cache_write 置为 null。"
+                "已从 input 中扣减该数值，按 docs/SPEC.md 保守原则 cache_write 置为 null。"
             )
     else:
         if _is_no_cache_write_model(model):
@@ -761,7 +761,7 @@ def _parse_gemini(
             log_model = max(model_names, key=lambda m: _safe_bucket_total(models_dict, m))
             notes.append(
                 f"stats.models 包含多个模型 ({', '.join(model_names)})，已合并统计；"
-                "注意 SPEC.md 要求单次挑战固定单一模型，切勿使用 auto 路由。"
+                "注意 docs/SPEC.md 要求单次挑战固定单一模型，切勿使用 auto 路由。"
             )
         model = _resolve_model(log_model, model_hint, notes)
 
@@ -908,7 +908,7 @@ def _parse_agy(
                     init_models.append(m_clean)
     if len(init_models) > 1:
         notes.append(
-            f"AGY stream-json init 事件包含多个模型 ({', '.join(init_models)})，注意 SPEC.md 要求单次挑战固定单一模型。"
+            f"AGY stream-json init 事件包含多个模型 ({', '.join(init_models)})，注意 docs/SPEC.md 要求单次挑战固定单一模型。"
         )
 
     result_model: str | None = None
@@ -976,7 +976,7 @@ def _parse_agy(
                 cw = None
                 notes.append(
                     f"检测到未区分 5m/1h TTL 的正缓存写 (cache_write_tokens={cw_raw})；"
-                    "按 SPEC.md 保守原则已将 cache_write 置为 null。"
+                    "按 docs/SPEC.md 保守原则已将 cache_write 置为 null。"
                 )
             else:
                 cw = None
@@ -1154,7 +1154,7 @@ def _parse_opencode(
         cw = None
         notes.append(
             f"检测到 OpenCode 正缓存写 (part.tokens.cache.write={cw_sum})，"
-            "但 OpenCode 不区分 Anthropic 5m 与 1h TTL；按 SPEC.md 保守原则 cache_write 已置为 null。"
+            "但 OpenCode 不区分 Anthropic 5m 与 1h TTL；按 docs/SPEC.md 保守原则 cache_write 已置为 null。"
         )
 
     if reasoning_sum > 0:
@@ -1344,7 +1344,7 @@ def _parse_devin(
             cache_write = None
             notes.append(
                 f"ATIF 检测到未区分 5m/1h TTL 的正缓存写 (cache_creation_input_tokens={raw_cw})；"
-                "已从 input 中扣减该数值，按 SPEC.md 保守原则 cache_write 置为 null。"
+                "已从 input 中扣减该数值，按 docs/SPEC.md 保守原则 cache_write 置为 null。"
             )
     elif _is_no_cache_write_model(model):
         cache_write = 0
@@ -1413,7 +1413,7 @@ def _parse_qwen(
             log_model = max(model_names, key=lambda m: _safe_bucket_total(models_dict, m))
             notes.append(
                 f"stats.models 包含多个模型 ({', '.join(model_names)})，已合并统计；"
-                "注意 SPEC.md 要求单次挑战固定单一模型（建议加 --advisor off）。"
+                "注意 docs/SPEC.md 要求单次挑战固定单一模型（建议加 --advisor off）。"
             )
         model = _resolve_model(log_model, model_hint, notes)
 
@@ -1750,7 +1750,7 @@ def _parse_copilot(
         if len(metrics) > 1:
             notes.append(
                 f"session.shutdown.data.modelMetrics 包含多个模型 ({', '.join(metrics.keys())})，"
-                "注意 SPEC.md 要求单次挑战固定单一模型。"
+                "注意 docs/SPEC.md 要求单次挑战固定单一模型。"
             )
     else:
         seen_calls: dict[str, int] = {}
@@ -1857,7 +1857,7 @@ def _parse_copilot(
         cw = None
         notes.append(
             f"检测到 Copilot 未区分 5m/1h TTL 的正缓存写 (cacheWriteTokens={cw_sum})；"
-            "已从 input 中扣减该数值，按 SPEC.md 保守原则 cache_write 置为 null。"
+            "已从 input 中扣减该数值，按 docs/SPEC.md 保守原则 cache_write 置为 null。"
         )
 
     if reasoning_sum > 0:
@@ -2015,7 +2015,7 @@ def _parse_kimi(
     if non_remote_sources:
         notes.append(
             f"检测到非实测用量来源 source={sorted(non_remote_sources)}（本地估算/不完整），"
-            "按 SPEC.md 要求不采信估算值，四栏已置为 null。"
+            "按 docs/SPEC.md 要求不采信估算值，四栏已置为 null。"
         )
         return _result("kimi-code", model, None, None, None, None, notes)
 
@@ -2031,7 +2031,7 @@ def _parse_kimi(
         cw = None
         notes.append(
             f"检测到 Kimi wire.jsonl 正缓存写 (inputCacheCreation={cw_sum})，"
-            "但未提供 5m/1h TTL 细分证明；按 SPEC.md 保守原则 cache_write 已置为 null。"
+            "但未提供 5m/1h TTL 细分证明；按 docs/SPEC.md 保守原则 cache_write 已置为 null。"
         )
 
     notes.append(f"已累加 {len(usage_recs)} 条非 prediction 的 usage.record（Kimi 四栏天然互斥）。")
@@ -2206,23 +2206,23 @@ def _parse_mcode(
         detail_str = f" ({', '.join(dedup_details)})" if dedup_details else ""
         notes.append(
             f"检测到 mcode 存在 Advisor 副模型活动记录{detail_str}，"
-            "不符合 SPEC.md 单次挑战固定单一模型要求，且副模型消耗未计入主用量；请核查原始日志。"
+            "不符合 docs/SPEC.md 单次挑战固定单一模型要求，且副模型消耗未计入主用量；请核查原始日志。"
         )
 
     status = res.get("status")
     if status != "succeeded":
-        notes.append(f"mcode 执行状态为 {status!r}（非 'succeeded'），按 SPEC.md 计量边界四栏已置为 null。")
+        notes.append(f"mcode 执行状态为 {status!r}（非 'succeeded'），按 docs/SPEC.md 计量边界四栏已置为 null。")
         return _result("mcode", model, None, None, None, None, notes)
 
     if "usageIncomplete" in res and res["usageIncomplete"] is not None:
         inc_val = res["usageIncomplete"]
         if not isinstance(inc_val, bool):
             notes.append(
-                f"mcode usageIncomplete 字段类型非法 ({inc_val!r})，按 SPEC.md 要求四栏已置为 null。"
+                f"mcode usageIncomplete 字段类型非法 ({inc_val!r})，按 docs/SPEC.md 要求四栏已置为 null。"
             )
             return _result("mcode", model, None, None, None, None, notes)
         if inc_val is True:
-            notes.append("mcode 标记 usageIncomplete=true（存在缺项步骤、压缩或中断），按 SPEC.md 要求四栏已置为 null。")
+            notes.append("mcode 标记 usageIncomplete=true（存在缺项步骤、压缩或中断），按 docs/SPEC.md 要求四栏已置为 null。")
             return _result("mcode", model, None, None, None, None, notes)
 
     usage_source = res.get("usageSource")
@@ -2264,7 +2264,7 @@ def _parse_mcode(
             raw_cw = v_cw
             notes.append(
                 f"检测到 mcode 未区分 5m/1h TTL 的正缓存写 (cacheWriteTokens={v_cw})；"
-                "按 SPEC.md 保守原则 cache_write 已置为 null。"
+                "按 docs/SPEC.md 保守原则 cache_write 已置为 null。"
             )
     elif _is_no_cache_write_model(model):
         cw = 0
@@ -2462,7 +2462,7 @@ def parse_log(harness: str, text: str, model_hint: str | None = None) -> dict[st
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="按 PPM v1 SPEC.md 归一化 CLI 原始用量日志为四栏 Token JSON。"
+        description="按 PPM v1 docs/SPEC.md 归一化 CLI 原始用量日志为四栏 Token JSON。"
     )
     parser.add_argument(
         "--list",

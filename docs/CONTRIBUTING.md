@@ -1,10 +1,12 @@
 # 投稿一只鹈鹕
 
-[让本地 Agent 代办](SUBMISSION_PROMPT.md) · [题面和检查细则](TASK.md) · [计量规则](SPEC.md) · [开发网站或改文档](docs/DEVELOPMENT.md)
+**[让本地 Agent 代办（推荐）](../SUBMISSION_PROMPT.md)** · [题面和检查细则](TASK.md) · [计量规则](SPEC.md) · [开发网站或改文档](DEVELOPMENT.md)
+
+> **推荐标准投稿路径**：直接打开 [本地 Agent 提示词](../SUBMISSION_PROMPT.md) 交给能运行命令的本地 Agent，自动完成沙箱隔离、计时、用量归一化、验收与打包（支持公开 PR、匿名邮件 ZIP 和仅本地试跑）。下文为手动执行的完整步骤与格式参考。
 
 **作品投到 `submissions`，每个 PR 默认提交 1 只鹈鹕（1 个目录、2 个文件），也支持同一作者批量提交 2～10 只鹈鹕（每个目录 2 个文件）。** 只想本地试跑，可以做到第 4 步，在本机保留结果。
 
-希望对公众匿名时，请按[邮件匿名投稿](docs/ANONYMOUS.md)发送两个附件，由仓库所有者代开 PR。请勿先从个人账号公开提交。
+希望对公众匿名时，请按[邮件匿名投稿](ANONYMOUS.md)发送两个附件，由仓库所有者代开 PR。请勿先从个人账号公开提交。
 
 ## 1. 计时前准备环境
 
@@ -21,10 +23,10 @@ python3 -m playwright install chromium
 
 ```sh
 work=$(mktemp -d)
-cp prompt.txt TASK.md svg_v1.py render_probe.py acceptance.py ppm.py "$work/"
+cp docs/prompt.txt docs/TASK.md scripts/svg_v1.py scripts/render_probe.py scripts/acceptance.py scripts/ppm.py "$work/"
 ```
 
-- **想参与排名**，按[客户端操作手册](skills/ppm-submit/SKILL.md)检查 Chromium 启动和客户端隔离参数。保留认证，关闭个人规则、插件等扩展，符合条件才填 `clean`。
+- **想参与排名**，按[客户端操作手册](../skills/ppm-submit/SKILL.md)检查 Chromium 启动和客户端隔离参数。保留认证，关闭个人规则、插件等扩展，符合条件才填 `clean`。
 - **日常环境作画**，填 `custom`。同样可以进图鉴。
 - 两种环境都禁止看其他投稿、预置答案、找其他模型代画或代审、由人改图。原始用量日志留在作画目录外。
 
@@ -32,14 +34,14 @@ cp prompt.txt TASK.md svg_v1.py render_probe.py acceptance.py ppm.py "$work/"
 
 在模型读题前记录 UTC 开始时间和单调时钟。在独立目录中启动一次会话，交给它 [prompt.txt](prompt.txt)。固定模型、客户端和思考强度。允许自己写生成器、测试和返工。
 
-交付最终 HTML 和最后一次自测结果时停表。计入中间失败与工具调用，打包和提 PR 的时间不计。用[用量解析器](skills/ppm-submit/scripts/parse_usage.py)整理原始日志，按[四项用量规则](SPEC.md#四项用量)核对。
+交付最终 HTML 和最后一次自测结果时停表。计入中间失败与工具调用，打包和提 PR 的时间不计。用[用量解析器](../skills/ppm-submit/scripts/parse_usage.py)整理原始日志，按[四项用量规则](SPEC.md#四项用量)核对。
 
 ## 3. 用原版验收器复测
 
 回到仓库根目录，运行完整验收。不要在带有账号或凭据的浏览器里打开陌生投稿。
 
 ```sh
-python3 acceptance.py "$work/pelican.html"
+python3 scripts/acceptance.py "$work/pelican.html"
 ```
 
 | 退出码 | 接下来做什么 |
@@ -85,7 +87,7 @@ cp "$work/pelican.html" "$sample/"
 文件不超过 4096 字节。模型、客户端、版本和思考档各为 1 至 96 个字符，使用小写字母、数字、点、加号、连字符或下划线，以字母或数字开头。保留全部字段。耗时和输出量已知时必须为正整数。运行收录检查，确认输出中自己的目录与验收状态正确。
 
 ```sh
-python3 ppm.py --require-browser
+python3 scripts/ppm.py --require-browser
 ```
 
 ## 5. 公开投稿
@@ -94,7 +96,7 @@ python3 ppm.py --require-browser
 
 ```sh
 git switch -c "pelican/${sample##*/}" origin/submissions
-python3 check_submission.py --draft "$sample"
+python3 scripts/check_submission.py --draft "$sample"
 ```
 
 首行是标题 `Pelican: <model> / <harness> / <effort>`，其余是正文。保留模板标签，核对版本、环境和耗时。将 `Method` 和 `Usage` 各写成一行，分别说明启动与隔离方式、视觉自查和计时范围，以及用量来源、换算和缺项。替换占位符，如实勾选原创与计量声明。
@@ -102,7 +104,7 @@ python3 check_submission.py --draft "$sample"
 同一作者需要批量提交 2～10 只鹈鹕时，可在同一分支下新增 2～10 个 `submissions/<login>_<UTC>/` 目录，并传入全部目录生成批量文案：
 
 ```sh
-python3 check_submission.py --draft submissions/alice_20261226T091703Z submissions/alice_20261226T092500Z
+python3 scripts/check_submission.py --draft submissions/alice_20261226T091703Z submissions/alice_20261226T092500Z
 ```
 
 批量 PR 标题须遵循 `Pelican Batch (<N>): <摘要>`，正文保留 `- Spec: v1`、`- Count: <N>`、`- Submissions: <逗号分隔目录名>`、`- Method:`、`- Usage:` 和原创确认勾选。单 PR 上限为 10 只鹈鹕，且批内和基线均不得包含重复 HTML。
@@ -127,4 +129,4 @@ git push "https://github.com/$login/pelicans-per-month.git" "HEAD:refs/heads/pel
 
 向 **[klarkxy/pelicans-per-month 的 submissions 分支](https://github.com/klarkxy/pelicans-per-month/tree/submissions)** 提 PR。非草稿投稿通过 Submission CI 后自动合入。查看 CI 摘要确认作品去向，等每日发布后再查[榜单和图鉴](https://klarkxy.github.io/pelicans-per-month/)。
 
-没有找到作品或排名时，按[报告排查指南](docs/REPORT.md)查询。举报抄袭、隐藏替身或计量问题时，请提供作品路径和可复核证据。
+没有找到作品或排名时，按[报告排查指南](REPORT.md)查询。举报抄袭、隐藏替身或计量问题时，请提供作品路径和可复核证据。

@@ -162,7 +162,7 @@ try {
 - **模型**：`--model <model-uid>`，运行 `devin models` 查看账号可用的模型 UID 或 family name。写入 `metadata.json` 的 `model` 时请对齐上游 [Fei-Craft/real-api-pricing](https://github.com/Fei-Craft/real-api-pricing/blob/main/data/adopted.csv) 的 `served_model` 列。
 - **思考档**：Devin CLI 没有单独的 `--effort` 命令行参数，推理强度通常由所选 model UID 或模型默认配置决定；无显式分档时 `effort` 填 `default`，若所选 UID 对应明确档位（如 high）则按实际档位填写。
 
-## 原始 Usage 输出结构与 SPEC.md 四栏映射
+## 原始 Usage 输出结构与 docs/SPEC.md 四栏映射
 
 `--export <path.json>` 输出标准 **ATIF-v1.7** JSON 文件，顶层包含 `steps[]` 与汇总 `final_metrics`：
 
@@ -201,7 +201,7 @@ try {
 }
 ```
 
-### 归一化映射规则（严格遵循 `SPEC.md`）
+### 归一化映射规则（严格遵循 `docs/SPEC.md`）
 
 | PPM 字段 | 原始字段来源（ATIF-v1.7） | 处理规则 |
 | --- | --- | --- |
@@ -234,4 +234,4 @@ python skills/ppm-submit/scripts/parse_usage.py --harness devin-cli $ExportFile
 - **原生全局 rules / skills 目录核查**：即使关闭了 `read_config_from` 与 `DEVIN_PLUGIN_DISCOVERY=0`，运行前仍应检查 `devin --config <clean.json> rules list` 与 `devin --config <clean.json> skills list`（留意全局 `~/.config/devin/{rules,skills}`、Windows `%APPDATA%\devin\skills`、`%APPDATA%\cognition\skills` 与 `~/.agents/skills`）：确认无额外规则/技能生效方可填 `"setup": "clean"`，否则应如实填 `"setup": "custom"`。
 - **Windows 原生不能加 `--sandbox`**：Windows 上 `--sandbox` 强制要求 WSL 2，原生 PowerShell 下传入会立即报错退出。
 - **`-p` 的位置注意事项**：`-p/--print` 接受可选的内联 prompt 参数；若在其后直接跟其他非选项参数可能被误解析为 prompt。推荐使用 `--prompt-file "$SANDBOX/prompt.txt" -p` 将 `-p` 置于末尾。
-- **ATIF 正值缓存写默认记 `null`**：ATIF 核心 `final_metrics` 不含 `cache_write`，且 `metrics.extra.cache_creation_input_tokens` 不区分 5m / 1h TTL；因此对正值写量或 Anthropic 缺项场景，`parse_usage.py` 会按 `SPEC.md` 置 `cache_write: null` 并在 `notes` 保留原始写量。
+- **ATIF 正值缓存写默认记 `null`**：ATIF 核心 `final_metrics` 不含 `cache_write`，且 `metrics.extra.cache_creation_input_tokens` 不区分 5m / 1h TTL；因此对正值写量或 Anthropic 缺项场景，`parse_usage.py` 会按 `docs/SPEC.md` 置 `cache_write: null` 并在 `notes` 保留原始写量。

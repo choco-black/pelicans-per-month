@@ -154,7 +154,7 @@ try {
   - Gemini 3：`GEMINI3_THINKING_LEVEL`（`low` 或 `high`）
   如实将实际生效档位写入 `metadata.json` 的 `effort`，未显式调节时填 `default`。
 
-## 原始 Usage 输出结构与 SPEC.md 四栏映射
+## 原始 Usage 输出结构与 docs/SPEC.md 四栏映射
 
 Goose 源码（`crates/goose-cli/src/session/mod.rs`）中两种结构化格式均输出一致的累计 Token 字段：
 
@@ -189,7 +189,7 @@ Goose 源码（`crates/goose-cli/src/session/mod.rs`）中两种结构化格式�
 }
 ```
 
-### 归一化映射规则（严格遵循 `SPEC.md`）
+### 归一化映射规则（严格遵循 `docs/SPEC.md`）
 
 **官方源码实锤关键口径**（`crates/oi-kit-provider-types/src/conversation/token_usage.rs` 原文注释）：
 > `input_tokens` is the total input including cache read/write tokens; the cache fields are breakdown subsets of it. Parsers for providers that report cache tokens separately from input (e.g. Anthropic, Bedrock) must fold them into `input_tokens`.

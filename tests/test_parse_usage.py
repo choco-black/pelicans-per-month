@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT_PATH = Path(__file__).resolve().parent / "skills" / "ppm-submit" / "scripts" / "parse_usage.py"
+SCRIPT_PATH = Path(__file__).resolve().parent.parent / "skills" / "ppm-submit" / "scripts" / "parse_usage.py"
 
 
 def _load_module():

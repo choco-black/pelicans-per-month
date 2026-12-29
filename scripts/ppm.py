@@ -37,13 +37,37 @@ _PNG_SIG = b'\x89PNG\r\n\x1a\n'
 STRIP_MANIFEST_NAME = '.ppm-strip-keys.json'
 
 
+def _is_repo_scripts_dir(base):
+    return (
+        base.name == 'scripts'
+        and (base.parent / 'submissions').is_dir()
+        and (base.parent / 'docs').is_dir()
+    )
+
+
+def _resolve_engine_file(base, rel):
+    direct = base / rel
+    if direct.is_file():
+        return direct
+    if rel == 'requirements.txt':
+        if _is_repo_scripts_dir(base):
+            parent_req = base.parent / rel
+            if parent_req.is_file():
+                return parent_req
+    else:
+        in_scripts = base / 'scripts' / rel
+        if in_scripts.is_file():
+            return in_scripts
+    return direct
+
+
 def engine_fingerprint(root=None):
     """Return a SHA-256 fingerprint of the evaluation engine files."""
-    base = Path(root) if root is not None else Path(__file__).resolve().parent
+    base = Path(root).resolve() if root is not None else Path(__file__).resolve().parent
     digest = hashlib.sha256()
     for rel in _ENGINE_FILES:
         digest.update(rel.encode('ascii') + b'\0')
-        path = base / rel
+        path = _resolve_engine_file(base, rel)
         if path.is_file():
             data = path.read_bytes()
             digest.update(len(data).to_bytes(8, 'big'))
@@ -318,13 +342,13 @@ def _validate_entries(folder):
             require(not (anonymous or public_seen[public_digest]), 'duplicate HTML after anonymization')
         public_seen[public_digest] = anonymous
         if anonymous:
-            require(raw.replace(b'\r\n', b'\n') == public, 'anonymous HTML must be prepared with relay.py')
+            require(raw.replace(b'\r\n', b'\n') == public, 'anonymous HTML must be prepared with scripts/relay.py')
         path = d / 'metadata.json'
         require(path.stat().st_size <= 4096, d)
         m = json.loads(path.read_text(encoding='utf8'))
         if anonymous:
             require(path.read_bytes().replace(b'\r\n', b'\n') == public_metadata(m),
-                    'anonymous metadata must be prepared with relay.py')
+                    'anonymous metadata must be prepared with scripts/relay.py')
         require(
             isinstance(m, dict)
             and set(m) == {*GROUP, 'version', 'setup', 'duration_ms', 'usage', 'spec'}

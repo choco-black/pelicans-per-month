@@ -1,6 +1,6 @@
 ---
 name: ppm-submit
-description: Orchestrate a clean, isolated PPM v1 pelican submission using any local coding-agent CLI as the worker, parse and normalize token usage per SPEC.md, run official acceptance/validation checks, and open a compliant PR to klarkxy/pelicans-per-month:submissions. Use when asked to run a PPM v1 benchmark submission, draw a pelican via a target CLI in a clean sandbox, or package and submit a pelican entry.
+description: Orchestrate a clean, isolated PPM v1 pelican submission using any local coding-agent CLI as the worker, parse and normalize token usage per docs/SPEC.md, run official acceptance/validation checks, and open a compliant PR to klarkxy/pelicans-per-month:submissions. Use when asked to run a PPM v1 benchmark submission, draw a pelican via a target CLI in a clean sandbox, or package and submit a pelican entry.
 ---
 
 # PPM v1 纯净跑分与投稿编排指南
@@ -10,7 +10,7 @@ description: Orchestrate a clean, isolated PPM v1 pelican submission using any l
 本 Skill 定义了用任意本地 Agent 编排任意底层 CLI 完成一次 **PPM v1** 投稿的标准 6 步协议，确保：
 1. **环境隔离可核查**：满足独立空沙箱 + 官方纯净启动配置时标 `"setup": "clean"`（9/9 达标且计量完整可参与正式榜聚合）；存在未隔离的个人规则/插件/MCP 或 GUI 手动操作时，如实标 `"setup": "custom"`（9/9 达标后仍可在默认图鉴展出）。
 2. **浏览器渲染验收提前就绪**：计时开始前确认本机已安装锁定版本的 Playwright Chromium、Pillow 与 NumPy，确保底层 CLI 在沙箱内运行 `python3 acceptance.py pelican.html` 时能执行完整的 9 项浏览器运动终审（而非报退出码 `2` 缺少浏览器）。
-3. **Token 计量口径一致**：通过内置 [parse_usage.py](scripts/parse_usage.py) 按 [SPEC.md](../../SPEC.md) 精确归一化四栏互斥 Token（`input`、`cache_read`、`cache_write`、`output`）。
+3. **Token 计量口径一致**：通过内置 [parse_usage.py](scripts/parse_usage.py) 按 [docs/SPEC.md](../../docs/SPEC.md) 精确归一化四栏互斥 Token（`input`、`cache_read`、`cache_write`、`output`）。
 4. **两条公平红线不可逾越**：
    - **禁止外部模型代打**：严禁通过 MCP、插件、脚本或子 Agent 调用其他外部 LLM、VLM、视觉评审模型或生图模型代画、代改或代审；全程仅使用本次申报的同一底层模型与客户端自带能力。
    - **禁止针对本题的专用外挂**：严禁预先安装或注入针对本题（独轮车鹈鹕、抛接三球、公开验收器）的专用 Skill、答案模板、预制生成器或作弊提示词；允许底层 CLI 在独立作画会话内现场读题并自行编写临时脚本生成或自测。
@@ -53,12 +53,12 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
    - `python3 --version`（需 Python 3.11+）
    - `git --version`
    - **正式提 PR**：检查 `gh auth status`，并用 `gh api user --jq .login` 获取本人 GitHub 登录名（转小写）。
-   - **仅本地试跑 / 匿名邮件打包**：可跳过 `gh auth status`，临时使用合规的小写占位登录名（例如 `localtest`）命名目录以便运行 `python3 ppm.py`（匿名 ZIP 根目录只放两个文件，不带此目录名）；若后续决定公开提 PR，**必须**将投稿目录重命名为真实小写 GitHub 登录名 `<login>_<UTC>` 并重新执行第 5 步复测。
+   - **仅本地试跑 / 匿名邮件打包**：可跳过 `gh auth status`，临时使用合规的小写占位登录名（例如 `localtest`）命名目录以便运行 `python3 scripts/ppm.py`（匿名 ZIP 根目录只放两个文件，不带此目录名）；若后续决定公开提 PR，**必须**将投稿目录重命名为真实小写 GitHub 登录名 `<login>_<UTC>` 并重新执行第 5 步复测。
 2. **拉取仓库到独立目录 A（`repo_dir`）并完成浏览器验收环境预检**：
    ```sh
    git clone --branch submissions https://github.com/klarkxy/pelicans-per-month.git <repo_dir>
    ```
-   先阅读 `<repo_dir>/SPEC.md` 与 `<repo_dir>/CONTRIBUTING.md`，并在**开始作画计时之前**确保本机已完成锁定依赖安装与 Playwright Chromium 可用性预检（此步骤不计入 `duration_ms`）：
+   先阅读 `<repo_dir>/docs/SPEC.md` 与 `<repo_dir>/docs/CONTRIBUTING.md`，并在**开始作画计时之前**确保本机已完成锁定依赖安装与 Playwright Chromium 可用性预检（此步骤不计入 `duration_ms`）：
    ```sh
    pip install -r <repo_dir>/requirements.txt
    python3 -m playwright install chromium
@@ -72,15 +72,15 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
      RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppm-run-XXXXXX")" || exit 1
      RUN_DIR="$(cd "$RUN_DIR" && pwd -P)" || exit 1
      mkdir -p "$RUN_DIR/sandbox" "$RUN_DIR/config" "$RUN_DIR/logs" || exit 1
-     cp "$REPO_DIR/prompt.txt" "$REPO_DIR/TASK.md" "$REPO_DIR/svg_v1.py" "$REPO_DIR/render_probe.py" "$REPO_DIR/acceptance.py" "$REPO_DIR/ppm.py" "$RUN_DIR/sandbox/" || exit 1
+     cp "$REPO_DIR/docs/prompt.txt" "$REPO_DIR/docs/TASK.md" "$REPO_DIR/scripts/svg_v1.py" "$REPO_DIR/scripts/render_probe.py" "$REPO_DIR/scripts/acceptance.py" "$REPO_DIR/scripts/ppm.py" "$RUN_DIR/sandbox/" || exit 1
      ```
    - **Windows（PowerShell）**：
      ```powershell
      $RunDir = Join-Path $env:TEMP ("ppm-run-" + [guid]::NewGuid().ToString("N"))
      New-Item -ItemType Directory -Force -Path (Join-Path $RunDir "sandbox"), (Join-Path $RunDir "config"), (Join-Path $RunDir "logs") | Out-Null
      $RunDir = (Resolve-Path -LiteralPath $RunDir).Path
-     foreach ($f in @("prompt.txt", "TASK.md", "svg_v1.py", "render_probe.py", "acceptance.py", "ppm.py")) {
-       Copy-Item -LiteralPath (Join-Path $RepoDir $f) -Destination (Join-Path $RunDir "sandbox") -Force
+     foreach ($rel in @("docs/prompt.txt", "docs/TASK.md", "scripts/svg_v1.py", "scripts/render_probe.py", "scripts/acceptance.py", "scripts/ppm.py")) {
+       Copy-Item -LiteralPath (Join-Path $RepoDir $rel) -Destination (Join-Path $RunDir "sandbox") -Force
      }
      ```
    - 后续各 `references/<cli>.md` 配方均直接复用这里的 `$RUN_DIR` / `$RunDir`（其中 `$SANDBOX="$RUN_DIR/sandbox"`），**切勿**在启动前再另建第二个空沙箱。
@@ -140,10 +140,10 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
          "notes": ["..."]
        }
        ```
-   - **不在 `parse_usage.py --list` 中的 CLI（如 `cursor-cli`、`aider` 或未预置的新 CLI）**：跳过 `parse_usage.py`，直接按对应 `references/<cli>.md` 与 [SPEC.md](../../SPEC.md) 手工核算原始日志；凡无法核实的精确整数项或无法拆分的缓存项，一律填 `null`（9/9 达标作品仍可进入默认图鉴，切勿猜填 `0` 或把舍入文本当整数）。
+   - **不在 `parse_usage.py --list` 中的 CLI（如 `cursor-cli`、`aider` 或未预置的新 CLI）**：跳过 `parse_usage.py`，直接按对应 `references/<cli>.md` 与 [docs/SPEC.md](../../docs/SPEC.md) 手工核算原始日志；凡无法核实的精确整数项或无法拆分的缓存项，一律填 `null`（9/9 达标作品仍可进入默认图鉴，切勿猜填 `0` 或把舍入文本当整数）。
 3. **核对四栏与 `notes`**：
    - `input`、`cache_read`、`cache_write`（仅独立计费 5 分钟缓存写）、`output`（含推理/思考 Token）四栏严格互斥。
-   - **绝不把未知或缺失字段填成 `0`**；除明确证实无 1h 写（例如显式 `ephemeral_1h_input_tokens == 0` 细分，或无头 `goose run` 固定 5m TTL）外，凡日志中未证明为纯 5 分钟 TTL 的正缓存写，`parse_usage.py` 均按 `SPEC.md` 保守原则将 `cache_write` 默认置为 `null` 并在 `notes` 中保留原始写量，避免 1h 缓存写混入 5m 统计（9/9 达标作品照常进入默认图鉴）。
+   - **绝不把未知或缺失字段填成 `0`**；除明确证实无 1h 写（例如显式 `ephemeral_1h_input_tokens == 0` 细分，或无头 `goose run` 固定 5m TTL）外，凡日志中未证明为纯 5 分钟 TTL 的正缓存写，`parse_usage.py` 均按 `docs/SPEC.md` 保守原则将 `cache_write` 默认置为 `null` 并在 `notes` 中保留原始写量，避免 1h 缓存写混入 5m 统计（9/9 达标作品照常进入默认图鉴）。
 4. **编写 `metadata.json`**：
    ```json
    {
@@ -169,15 +169,15 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
    - **严禁**将原始日志、生成器脚本、中间文件或截图放进投稿目录。
 2. 切换到 `<repo_dir>`，使用**仓库原版**脚本复测（防止沙箱内脚本被改动）：
    ```sh
-   python3 acceptance.py submissions/<login>_<UTC>/pelican.html
-   python3 ppm.py --require-browser
+   python3 scripts/acceptance.py submissions/<login>_<UTC>/pelican.html
+   python3 scripts/ppm.py --require-browser
    ```
-   - `acceptance.py` 退出码说明：
+   - `scripts/acceptance.py` 退出码说明：
      - **`0`**：Layer A + Layer B 全部 **9 项硬门禁通过**（可进入默认图鉴；满足纯净 + 计量完整 + 上游有换算依据时进入正式榜）。
-     - **`1`**：存在未通过项。若 `structure` 通过（文件安全与格式合规）而仅部分运动门禁未通过（`0～8/9`），作品仍可合入「实验记录（未达标归档）」，但不会进入默认图鉴和任何榜单；若 `structure` 失败（文件缺失、XML 语法错误或安全白名单违规），属于格式/安全不合格（`ppm.py` 也会拒收），必须停止或修复。
+     - **`1`**：存在未通过项。若 `structure` 通过（文件安全与格式合规）而仅部分运动门禁未通过（`0～8/9`），作品仍可合入「实验记录（未达标归档）」，但不会进入默认图鉴和任何榜单；若 `structure` 失败（文件缺失、XML 语法错误或安全白名单违规），属于格式/安全不合格（`scripts/ppm.py` 也会拒收），必须停止或修复。
      - **`2`**：仅 Layer A 预检通过，但本机缺少匹配的 Playwright / Chromium 浏览器（打印「预检通过，运动未验证（未终审）」）——**绝对不是通过！** 请修复本机浏览器环境后重新复测。
      - **`3`**：渲染超时或基础设施异常，需排查环境后重试。
-   - `python3 ppm.py --require-browser` **必须退出码 0 通过**！若报安全白名单、体积、结构、`metadata.json` 格式、重复 HTML 或浏览器未就绪错误，立即停止，严禁绕过检查。
+   - `python3 scripts/ppm.py --require-browser` **必须退出码 0 通过**！若报安全白名单、体积、结构、`metadata.json` 格式、重复 HTML 或浏览器未就绪错误，立即停止，严禁绕过检查。
 3. 若用户要求「仅本地试跑」，到此步即可停止并输出完整报告（后续如需转正提 PR，请将临时占位目录重命名为真实 GitHub 登录名并重新运行本步检查）。若用户要求「匿名邮件打包」，转到第 6 步的匿名邮件打包模式，不推送、不提 PR。
 
 ### 第 6 步：打包与提 PR（或匿名邮件打包）
@@ -197,14 +197,14 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
    git diff --cached --stat
    ```
    确认暂存区有且仅有本次投稿的新增文件（单稿为 2 个文件；批量 2～10 只时显式暂存全部 `N` 个目标目录的 `pelican.html` 与 `metadata.json`，恰好为 `2 × N` 个新增文件），再提交。
-2. **用 `check_submission.py --draft` 生成标题与正文模板**：
+2. **用 `scripts/check_submission.py --draft` 生成标题与正文模板**：
    ```sh
-   python3 check_submission.py --draft submissions/<login>_<UTC>
+   python3 scripts/check_submission.py --draft submissions/<login>_<UTC>
    ```
    - 单只投稿：首行为 PR 标题（严格格式：`Pelican: <model> / <harness> / <effort>`），余下正文模板已自动填入与 `metadata.json` 一致的 `Spec`、`Version`、`Setup`、`Duration-ms`。
-   - 批量投稿（同一作者 2～10 只）：将多个目录一并传给 `python3 check_submission.py --draft <dir1> <dir2> ...`，生成 `Pelican Batch (<N>): <摘要>` 标题以及含 `- Count:`、`- Submissions:` 的批量正文模板（单 PR 最多 10 只，不得重复 HTML）。
+   - 批量投稿（同一作者 2～10 只）：将多个目录一并传给 `python3 scripts/check_submission.py --draft <dir1> <dir2> ...`，生成 `Pelican Batch (<N>): <摘要>` 标题以及含 `- Count:`、`- Submissions:` 的批量正文模板（单 PR 最多 10 只，不得重复 HTML）。
 3. **补全正文并保存到仓库外临时文件**：
-   - `- Method:` 写一行，交代实际启动方式（脱敏）、沙箱与纯净隔离方式、是否进行视觉自查、调试轮次与计时起止点（对于仅终态汇总的 `-o json` 运行，若无工具轨迹可核实，视觉自查与调试轮次请如实写「终态日志未记录，无法核实」，切勿猜测）。**切勿在 `- Method:` 或 `- Usage:` 中写字面尖括号重定向或占位符**（例如 `< prompt.txt > raw.log` 或 `<sandbox>`），因为 `check_submission.py` 会把 `<...>` 判定为未替换的模板占位符而拒收——请改用自然语言描述（如「标准输入传入 prompt.txt，标准输出保存到沙箱外日志」）。
+   - `- Method:` 写一行，交代实际启动方式（脱敏）、沙箱与纯净隔离方式、是否进行视觉自查、调试轮次与计时起止点（对于仅终态汇总的 `-o json` 运行，若无工具轨迹可核实，视觉自查与调试轮次请如实写「终态日志未记录，无法核实」，切勿猜测）。**切勿在 `- Method:` 或 `- Usage:` 中写字面尖括号重定向或占位符**（例如 `< prompt.txt > raw.log` 或 `<sandbox>`），因为 `scripts/check_submission.py` 会把 `<...>` 判定为未替换的模板占位符而拒收——请改用自然语言描述（如「标准输入传入 prompt.txt，标准输出保存到沙箱外日志」）。
    - `- Usage:` 写一行，交代是否通过 `parse_usage.py` 归一化、缓存扣重与推理含入情况，以及任何 `null` 缺项原因。
    - 替换掉模板中全部尖括号占位符。
    - 确认原创、无外部模型代打且计量真实后，勾选 `- [x] Original work: no copied answer or fabricated usage`。

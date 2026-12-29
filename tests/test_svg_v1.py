@@ -3,8 +3,14 @@ from __future__ import annotations
 
 import dataclasses
 from pathlib import Path
+import sys
 import unittest
 import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parent.parent
+for _p in (ROOT / 'scripts', ROOT):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 import svg_v1
 from svg_v1 import (
@@ -22,7 +28,6 @@ from svg_v1 import (
 )
 from fixtures.generate_fixtures import FIXTURES, build_scene
 
-ROOT = Path(__file__).resolve().parent
 FIXTURE_DIR = ROOT / 'fixtures' / 'v1'
 
 

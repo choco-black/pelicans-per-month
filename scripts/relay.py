@@ -23,6 +23,7 @@ from svg_v1 import check_html, sanitize_and_preflight
 
 REPOSITORY = 'klarkxy/pelicans-per-month'
 REMOTE = f'https://github.com/{REPOSITORY}.git'
+REPO_ROOT = Path(__file__).resolve().parent.parent
 ARCHIVE_LIMIT = 1024 * 1024
 MESSAGE_LIMIT = 2 * ARCHIVE_LIMIT
 
@@ -145,7 +146,7 @@ def receipt(name, files, body):
 
 def prepare(source, review, method, usage):
     ensure(not review.exists() and not review.is_symlink(), '请指定全新的私有审核目录')
-    ensure(not review.resolve().is_relative_to(Path(__file__).resolve().parent),
+    ensure(not review.resolve().is_relative_to(REPO_ROOT),
            '审核目录必须在项目目录之外')
     files = cleaned(attachments(source))
     # Use relay time, never message date, source file time, address or author.

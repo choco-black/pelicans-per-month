@@ -151,7 +151,7 @@ try {
 - **模型**：`--model <provider/name>`（例如 `openai/gpt-6-astra`、`anthropic/claude-opus-5-5`；`--mode` 也接受同样模型 ID）。写入 `metadata.json` 的 `model` 时，请去掉 `provider/` 前缀并对齐上游 [Fei-Craft/real-api-pricing](https://github.com/Fei-Craft/real-api-pricing/blob/main/data/adopted.csv) 的 `served_model` 列（如 `gpt-6-astra`、`claude-opus-5.5`）。
 - **思考档**：`--effort <level>`（如 `medium`、`high`、`xhigh` 等，仅接受所选模型支持的档位；在 `-x` 模式下必须与 `--model` 同传）。未指定时按模型默认档位运行，如实写入 `metadata.json` 的 `effort`。
 
-## 原始 Usage 输出结构与 SPEC.md 四栏映射
+## 原始 Usage 输出结构与 docs/SPEC.md 四栏映射
 
 `amp -x --stream-json` 按行输出 JSON 事件：开头为 `type: "system"`（`subtype: "init"`），中间每轮模型回复为 `type: "assistant"`（携带 `message.usage`），末尾为 `type: "result"`（官方 TypeScript Schema 中 `result.usage` 为可选字段；部分版本示例仅在每条 `assistant` 消息中输出 `message.usage`）：
 
@@ -160,7 +160,7 @@ try {
 {"type":"result","subtype":"success","duration_ms":7363,"is_error":false,"num_turns":2,"result":"...","session_id":"T-..."}
 ```
 
-### 归一化映射规则（严格遵循 `SPEC.md`）
+### 归一化映射规则（严格遵循 `docs/SPEC.md`）
 
 | PPM 字段 | 原始字段来源 | 处理规则 |
 | --- | --- | --- |

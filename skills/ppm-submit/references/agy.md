@@ -136,10 +136,10 @@ try {
   - `gemini-4-carbon-{low,medium,high}` → `metadata.json` 填 `"model": "gemini-4-carbon"` 与对应 `"effort"`
   - `gemini-helium-{low,medium,high,xhigh}` → `metadata.json` **映射为 `"model": "gemini-4-helium"`** 与对应 `"effort"`
   - `gemini-4-hydrogen-{low,medium,high,xhigh}` → `metadata.json` 填 `"model": "gemini-4-hydrogen"` 与对应 `"effort"`
-  - **切勿选择多模型协作的 `Orchestrator`**（如 `gemini-pro-orchestrator-neon`、`gemini-pro-orchestrator`），因为 `SPEC.md` 要求单次挑战固定单一实际模型。
+  - **切勿选择多模型协作的 `Orchestrator`**（如 `gemini-pro-orchestrator-neon`、`gemini-pro-orchestrator`），因为 `docs/SPEC.md` 要求单次挑战固定单一实际模型。
 - **思考档**：选用上述带档位后缀的 `--model` slug 时即固定对应思考档；CLI 亦提供 `--effort <level>`（`none`、`low`、`medium`、`high`、`xhigh`、`max`，不同模型支持子集不同），请将实际生效档位写入 `metadata.json` 的 `effort`。
 
-## 原始 Usage 输出结构与 SPEC.md 四栏映射
+## 原始 Usage 输出结构与 docs/SPEC.md 四栏映射
 
 使用 `--output-format stream-json` 时，首行 `event == "init"` 披露实际加载模型 `init.model`，过程包含多条 `event == "step_update"`（含每步工具调用与分步 `usage`），末行输出一条 `event == "result"`，其 `result.usage` 为整场会话全部步骤的累计总和（`--output-format json` 仅输出与 `result` 同构的单条最终 JSON，不含 `init.model` 与工具轨迹）。
 
@@ -154,7 +154,7 @@ try {
 {"event":"result","result":{"conversation_id":"055a398f-db14-4c5f-abbb-1bf03f8120a7","status":"SUCCESS","duration_seconds":53.11,"num_turns":1,"usage":{"input_tokens":35419,"output_tokens":7960,"thinking_tokens":2836,"cache_read_tokens":77500,"total_tokens":43379}}}
 ```
 
-### 归一化映射规则（严格遵循 `SPEC.md`）
+### 归一化映射规则（严格遵循 `docs/SPEC.md`）
 
 由上述多轮实测可见，`agy` 的每步与汇总 `usage` 均满足严格恒等式：
 

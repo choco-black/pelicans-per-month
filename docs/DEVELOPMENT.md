@@ -1,6 +1,6 @@
 # 本地开发与发布
 
-[返回首页](../README.md) · [报告字段](REPORT.md) · [提交作品](../CONTRIBUTING.md)
+[返回首页](../README.md) · [报告字段](REPORT.md) · [提交作品](CONTRIBUTING.md)
 
 改代码或文档时从 `main` 创建分支，向 `main` 提 PR。下方命令都从仓库根目录运行。需要 Git、Python 3.11+，前端另需 Node.js 22 和 npm。CI 使用 Python 3.12。Windows 可用 `python` 替代 `python3`。
 
@@ -10,10 +10,10 @@
 python3 -m pip install -r requirements.txt
 python3 -m playwright install chromium
 python3 -m unittest -v
-python3 ppm.py --require-browser
+python3 scripts/ppm.py --require-browser
 ```
 
-Linux 缺少系统依赖时可按 CI 使用 `python3 -m playwright install --with-deps chromium`。只验证单件作品时用 `python3 acceptance.py 路径/pelican.html`，见[验收命令与退出码](../TASK.md)。
+Linux 缺少系统依赖时可按 CI 使用 `python3 -m playwright install --with-deps chromium`。只验证单件作品时用 `python3 scripts/acceptance.py 路径/pelican.html`，见[验收命令与退出码](TASK.md)。
 
 ## 生成报告
 
@@ -27,7 +27,7 @@ git -C .rap sparse-checkout set --no-cone /data/adopted.csv /data/conventions.js
 更新数据时先运行 `git -C .rap pull --ff-only`。复现历史结果时应使用同一批投稿、计算代码和当时的价格提交。以下两个命令之间不要更新上游。
 
 ```sh
-python3 ppm.py --require-browser .rap > report.json
+python3 scripts/ppm.py --require-browser .rap > report.json
 git -C .rap rev-parse HEAD > upstream.txt
 ```
 
@@ -36,14 +36,14 @@ git -C .rap rev-parse HEAD > upstream.txt
 ```sh
 npm ci --ignore-scripts
 npm test
-python3 build_site.py
+python3 scripts/build_site.py
 npm run build
 python3 -m http.server 8000 --directory _site
 ```
 
-打开 [localhost:8000](http://localhost:8000/)。`build_site.py` 会重建 `_site`，每次运行后都要重新执行 `npm run build`。关闭脚本时仍可查看静态页面。
+打开 [localhost:8000](http://localhost:8000/)。`scripts/build_site.py` 会重建 `_site`，每次运行后都要重新执行 `npm run build`。关闭脚本时仍可查看静态页面。
 
-[结构检查](../svg_v1.py)读取 XML，按白名单重建 SVG。[浏览器验收](../render_probe.py)渲染重建后的内容。站点使用 `previews/<sample>.svg` 播放动画，使用 `previews/<sample>_strip.png` 展示六帧总览。不要直接执行或发布原始投稿 HTML。
+[结构检查](../scripts/svg_v1.py)读取 XML，按白名单重建 SVG。[浏览器验收](../scripts/render_probe.py)渲染重建后的内容。站点使用 `previews/<sample>.svg` 播放动画，使用 `previews/<sample>_strip.png` 展示六帧总览。不要直接执行或发布原始投稿 HTML。
 
 ## 两条发布路径
 
