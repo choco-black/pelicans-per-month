@@ -1,6 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { entryId, orderedEfforts, rankingFilters, rankRows } from './ranking.js'
+import {
+  basePlanId,
+  basePlanName,
+  dedupKey,
+  entryId,
+  filterOptions,
+  orderedEfforts,
+  planVariantLabel,
+  planVariantsFor,
+  rankingFilters,
+  rankRows,
+  variantSwitcherLabel,
+} from './ranking.js'
 import { coverage, modelRole, roleOptions, resolveRole } from './tiers.js'
 
 const base = Object.freeze({
@@ -30,27 +42,106 @@ const mini = {
 const rows = Object.freeze([mini, fast, base])
 const rank = (options) => rankRows(rows, rankingFilters(rows, options))
 
-test('sort each published metric without mutating the report or losing effort identity', () => {
+test('sort each published metric with dedup off or on without mutating the report', () => {
+  // Default dedup=true collapses (pro_20, gpt-5.6-luna, codex-cli) to its best effort
   assert.deepEqual(
     rank().map((e) => e.row),
-    [base, fast, mini],
-  )
-  assert.deepEqual(
-    rank({ metric: 'per_usd' }).map((e) => e.row),
-    [mini, base, fast],
+    [base, mini],
   )
   assert.deepEqual(
     rank({ metric: 'pph' }).map((e) => e.row),
+    [fast, mini],
+  )
+  // dedup=false exposes every effort row
+  assert.deepEqual(
+    rank({ dedup: false }).map((e) => e.row),
+    [base, fast, mini],
+  )
+  assert.deepEqual(
+    rank({ metric: 'per_usd', dedup: false }).map((e) => e.row),
+    [mini, base, fast],
+  )
+  assert.deepEqual(
+    rank({ metric: 'pph', dedup: false }).map((e) => e.row),
     [fast, mini, base],
   )
   assert.notEqual(entryId(fast), entryId(base))
-  assert.equal(rank()[1].share, 1000 / 1200)
+  assert.equal(dedupKey(fast), dedupKey(base))
+  assert.equal(rank({ dedup: false })[1].share, 1000 / 1200)
   assert.equal(rank({ effort: 'low' })[0].share, 1)
+})
+
+test('dedup keeps every distinct (plan, model, client) while collapsing effort spam', () => {
+  const goGlmHigh = {
+    plan: 'opencode_go',
+    plan_name: 'OpenCode Go',
+    group: ['glm-5.3', 'opencode', 'high'],
+    usd: 10,
+    ppm: 180,
+    pph: 3.1,
+    per_usd: 18,
+  }
+  const goGlmLow = {
+    ...goGlmHigh,
+    group: ['glm-5.3', 'opencode', 'low'],
+    ppm: 320,
+    pph: 6.4,
+    per_usd: 32,
+  }
+  const goHy4 = {
+    ...goGlmHigh,
+    group: ['hy4', 'opencode', 'high'],
+    ppm: 260,
+    pph: 5.2,
+    per_usd: 26,
+  }
+  const goKimi = {
+    ...goGlmHigh,
+    group: ['kimi-k3.1-pro', 'opencode', 'high'],
+    ppm: 210,
+    pph: 4.1,
+    per_usd: 21,
+  }
+  const goDsFlash = {
+    ...goGlmHigh,
+    group: ['deepseek-v4.1-flash', 'opencode', 'high'],
+    ppm: 900,
+    pph: 9.5,
+    per_usd: 90,
+  }
+  const goGlmFlash = {
+    ...goGlmHigh,
+    group: ['glm-5.3-flash', 'opencode', 'high'],
+    ppm: 750,
+    pph: 8.8,
+    per_usd: 75,
+  }
+  const pool = [goGlmHigh, goGlmLow, goHy4, goKimi, goDsFlash, goGlmFlash]
+
+  // Default dedup=true keeps all 5 models under OpenCode Go and collapses glm-5.3 to its winning low effort
+  const deduped = rankRows(pool, rankingFilters(pool))
+  assert.deepEqual(
+    deduped.map((e) => e.row),
+    [goDsFlash, goGlmFlash, goGlmLow, goHy4, goKimi],
+  )
+
+  // dedup=false returns all 6 rows
+  const allEfforts = rankRows(pool, rankingFilters(pool, { dedup: false }))
+  assert.equal(allEfforts.length, 6)
+
+  // Picking a specific effort returns that effort cleanly even with dedup=true
+  const highOnly = rankRows(pool, rankingFilters(pool, { effort: 'high' }))
+  assert.deepEqual(
+    highOnly.map((e) => e.row),
+    [goDsFlash, goGlmFlash, goHy4, goKimi, goGlmHigh],
+  )
 })
 
 test('search applies all terms, ignores punctuation and case, and combines exact filters', () => {
   assert.deepEqual(
-    rank({ query: '  GPT5.6   codex cli  pro' }).map((e) => e.row),
+    rank({ query: '  GPT5.6   codex cli  pro', dedup: false }).map(
+      (e) => e.row,
+    ),
     [base, fast],
   )
   assert.deepEqual(
@@ -68,28 +159,157 @@ test('search applies all terms, ignores punctuation and case, and combines exact
   )
 })
 
-test('retain all winners of tied plans and skip places after a tie', () => {
-  const tie = { ...base, group: ['b', 'cli', 'high'] }
-  const shared = [mini, tie, fast, base]
-  const best = rankRows(shared, rankingFilters(shared, { best: true }))
+test('retain tied places across distinct groups and pick one winner per group', () => {
+  const tieEffort = { ...base, group: ['gpt-5.6-luna', 'codex-cli', 'medium'] }
+  const otherModel = { ...base, group: ['b', 'cli', 'high'] }
+  const shared = [mini, otherModel, tieEffort, fast, base]
+  const deduped = rankRows(shared, rankingFilters(shared, { dedup: true }))
   assert.deepEqual(
-    best.map((e) => e.row),
-    [tie, base, mini],
+    deduped.map((e) => e.row),
+    [otherModel, tieEffort, mini],
   )
   assert.deepEqual(
-    best.map((e) => e.place),
+    deduped.map((e) => e.place),
     [1, 1, 3],
   )
   assert.deepEqual(
-    best.map((e) => e.share),
+    deduped.map((e) => e.share),
     [1, 1, 440 / 1200],
   )
   const zero = [{ ...mini, ppm: 0 }]
   assert.equal(rankRows(zero, rankingFilters(zero))[0].share, 0)
 })
 
-test('separate model roles before choosing a winner, regardless of throughput or effort', () => {
-  const main = {
+test('plan variant helpers strip annual/peak/offpeak suffixes and format labels cleanly', () => {
+  assert.equal(
+    basePlanId('minimax_m_plan_explore_cn_annual_offpeak'),
+    'minimax_m_plan_explore_cn',
+  )
+  assert.equal(
+    basePlanId('minimax_m_plan_explore_cn_annual_peak'),
+    'minimax_m_plan_explore_cn',
+  )
+  assert.equal(
+    basePlanId('minimax_m_plan_explore_cn_offpeak'),
+    'minimax_m_plan_explore_cn',
+  )
+  assert.equal(
+    basePlanId('minimax_m_plan_explore_cn_peak'),
+    'minimax_m_plan_explore_cn',
+  )
+  assert.equal(basePlanId('stepfun_pro_cn_offpeak'), 'stepfun_pro_cn')
+  assert.equal(basePlanId('chatgpt_pro_20x'), 'chatgpt_pro_20x')
+
+  const annualOffpeak = {
+    plan: 'minimax_m_plan_explore_cn_annual_offpeak',
+    plan_name: 'MiniMax M Plan Explore (CN Annual) 闲时',
+  }
+  const monthlyPeak = {
+    plan: 'minimax_m_plan_explore_cn_peak',
+    plan_name: 'MiniMax M Plan Explore (CN) 忙时',
+  }
+  assert.equal(basePlanName(annualOffpeak), 'MiniMax M Plan Explore (CN)')
+  assert.equal(basePlanName(monthlyPeak), 'MiniMax M Plan Explore (CN)')
+  assert.equal(planVariantLabel(annualOffpeak), '年付 闲时')
+  assert.equal(planVariantLabel(monthlyPeak), '忙时')
+  assert.equal(planVariantLabel(monthlyPeak, { includeMonthly: true }), '月付 忙时')
+})
+
+test('MiniMax 4x4=16 billing/period variants collapse to 4 rows with deterministic tie-breaks', () => {
+  const tiers = [
+    ['go', 'Go', 40, 80, 5, 4],
+    ['explore', 'Explore', 120, 240, 15, 12],
+    ['build', 'Build', 300, 600, 35, 28],
+    ['scale', 'Scale', 800, 1600, 80, 64],
+  ]
+  const minimaxRows = []
+  for (const [slug, title, peakPpm, offpeakPpm, monthlyUsd, annualUsd] of tiers) {
+    // Deliberately put annual BEFORE monthly in report order to verify tie-break
+    minimaxRows.push(
+      {
+        plan: `minimax_m_plan_${slug}_cn_annual_offpeak`,
+        plan_name: `MiniMax M Plan ${title} (CN Annual) 闲时`,
+        group: ['minimax-m4', 'mcode', 'high'],
+        usd: annualUsd,
+        ppm: offpeakPpm,
+        pph: 5.5,
+        per_usd: Number((offpeakPpm / annualUsd).toFixed(3)),
+      },
+      {
+        plan: `minimax_m_plan_${slug}_cn_offpeak`,
+        plan_name: `MiniMax M Plan ${title} (CN) 闲时`,
+        group: ['minimax-m4', 'mcode', 'high'],
+        usd: monthlyUsd,
+        ppm: offpeakPpm,
+        pph: 5.5,
+        per_usd: Number((offpeakPpm / monthlyUsd).toFixed(3)),
+      },
+      {
+        plan: `minimax_m_plan_${slug}_cn_annual_peak`,
+        plan_name: `MiniMax M Plan ${title} (CN Annual) 忙时`,
+        group: ['minimax-m4', 'mcode', 'high'],
+        usd: annualUsd,
+        ppm: peakPpm,
+        pph: 5.5,
+        per_usd: Number((peakPpm / annualUsd).toFixed(3)),
+      },
+      {
+        plan: `minimax_m_plan_${slug}_cn_peak`,
+        plan_name: `MiniMax M Plan ${title} (CN) 忙时`,
+        group: ['minimax-m4', 'mcode', 'high'],
+        usd: monthlyUsd,
+        ppm: peakPpm,
+        pph: 5.5,
+        per_usd: Number((peakPpm / monthlyUsd).toFixed(3)),
+      },
+    )
+  }
+  assert.equal(minimaxRows.length, 16)
+
+  // Under ppm: offpeak > peak, monthly ties annual -> monthly offpeak wins, 16 -> 4 rows!
+  const byPpm = rankRows(minimaxRows, rankingFilters(minimaxRows, { metric: 'ppm' }))
+  assert.equal(byPpm.length, 4)
+  assert.deepEqual(
+    byPpm.map((e) => [e.row.plan, e.variantCount]),
+    [
+      ['minimax_m_plan_scale_cn_offpeak', 4],
+      ['minimax_m_plan_build_cn_offpeak', 4],
+      ['minimax_m_plan_explore_cn_offpeak', 4],
+      ['minimax_m_plan_go_cn_offpeak', 4],
+    ],
+  )
+
+  // Under pph: all 4 variants tie at 5.5 -> monthly peak (non-annual, non-offpeak) wins cleanly!
+  const byPph = rankRows(minimaxRows, rankingFilters(minimaxRows, { metric: 'pph' }))
+  assert.equal(byPph.length, 4)
+  assert.ok(byPph.every((e) => e.row.plan.endsWith('_cn_peak') && e.variantCount === 4))
+
+  // Under per_usd: cheaper annual offpeak strictly wins!
+  const byUsd = rankRows(
+    minimaxRows,
+    rankingFilters(minimaxRows, { metric: 'per_usd' }),
+  )
+  assert.equal(byUsd.length, 4)
+  assert.ok(byUsd.every((e) => e.row.plan.endsWith('_cn_annual_offpeak') && e.variantCount === 4))
+
+  // dedup=false expands all 16 raw rows with variantCount=1
+  const expanded = rankRows(
+    minimaxRows,
+    rankingFilters(minimaxRows, { dedup: false }),
+  )
+  assert.equal(expanded.length, 16)
+  assert.ok(expanded.every((e) => e.variantCount === 1))
+
+  // planVariantsFor returns all 4 variants in clean 月付 忙时 | 月付 闲时 | 年付 忙时 | 年付 闲时 order
+  const exploreVariants = planVariantsFor(minimaxRows, byPpm[2].row)
+  assert.deepEqual(
+    exploreVariants.map((v) => variantSwitcherLabel(v, exploreVariants)),
+    ['月付 忙时', '月付 闲时', '年付 忙时', '年付 闲时'],
+  )
+})
+
+test('separate model roles before choosing a winner and preserve legacy main alias', () => {
+  const flagship = {
     ...base,
     group: ['gpt-6.3-astra', 'codex-cli', 'low'],
     ppm: 70,
@@ -101,26 +321,124 @@ test('separate model roles before choosing a winner, regardless of throughput or
   }
   const unknown = {
     ...base,
-    group: ['unlisted-luna', 'codex-cli', 'high'],
+    group: ['mystery-v1', 'codex-cli', 'high'],
     ppm: 9999,
   }
-  const sample = [quick, main, unknown]
+  const sample = [quick, flagship, unknown]
   const filtered = (config) =>
     rankRows(sample, rankingFilters(sample, config)).map((e) => e.row)
-  assert.deepEqual(filtered({ best: true }), [main])
-  assert.deepEqual(filtered({ role: 'fast', best: true }), [quick])
-  assert.deepEqual(filtered({ role: 'all' }), [unknown, quick, main])
+  // Default role is 'all'
+  assert.deepEqual(filtered(), [unknown, quick, flagship])
+  assert.deepEqual(filtered({ role: 'flagship' }), [flagship])
+  assert.deepEqual(filtered({ role: 'main' }), [flagship])
+  assert.deepEqual(filtered({ role: 'fast' }), [quick])
+  assert.deepEqual(filtered({ role: 'all' }), [unknown, quick, flagship])
   assert.deepEqual(filtered({ role: 'unknown' }), [unknown])
-  assert.deepEqual(filtered({ role: 'main', effort: 'max' }), [])
-  assert.deepEqual(filtered({ role: 'made-up' }), [main])
+  assert.deepEqual(filtered({ role: 'flagship', effort: 'max' }), [])
+  assert.deepEqual(filtered({ role: 'made-up' }), [unknown, quick, flagship])
   assert.equal(modelRole('kimi-k3.2-flash'), 'fast')
-  assert.equal(modelRole('gemini-4-neon'), 'main')
-  assert.equal(modelRole('minimax-m4'), 'main')
-  assert.equal(modelRole('future-pro'), 'unknown')
+  assert.equal(modelRole('gemini-4-neon'), 'flagship')
+  assert.equal(modelRole('minimax-m4'), 'flagship')
+  assert.equal(modelRole('future-pro'), 'flagship')
+  assert.equal(modelRole('mystery-v1'), 'unknown')
   assert.equal(resolveRole(['future-pro']), 'all')
   assert.deepEqual(
-    roleOptions(['gpt-6-luna', 'gemini-4-neon', 'future-pro']).map((r) => r[0]),
-    ['main', 'fast', 'unknown', 'all'],
+    roleOptions(['gpt-6-luna', 'gemini-4-neon', 'mystery-v1']).map((r) => r[0]),
+    ['all', 'flagship', 'fast', 'unknown'],
+  )
+})
+
+test('filterOptions cross-links model, client, tier, effort, and budget with zero dead choices', () => {
+  const r1 = {
+    plan: 'cc_max',
+    plan_name: 'Claude Max',
+    group: ['claude-opus-5.6', 'claude-code', 'high'],
+    usd: 100,
+    ppm: 300,
+    pph: 4,
+    per_usd: 3,
+  }
+  const r2 = {
+    plan: 'cc_max',
+    plan_name: 'Claude Max',
+    group: ['claude-opus-5.6', 'claude-code', 'low'],
+    usd: 100,
+    ppm: 500,
+    pph: 7,
+    per_usd: 5,
+  }
+  const r3 = {
+    plan: 'go',
+    plan_name: 'OpenCode Go',
+    group: ['glm-5.3', 'opencode', 'medium'],
+    usd: 10,
+    ppm: 400,
+    pph: 6,
+    per_usd: 40,
+  }
+  const r4 = {
+    plan: 'codex_plus',
+    plan_name: 'Codex Plus',
+    group: ['gpt-6-luna', 'codex-cli', 'high'],
+    usd: 20,
+    ppm: 1200,
+    pph: 10,
+    per_usd: 60,
+  }
+  const pool = [r1, r2, r3, r4]
+
+  // Default state: dedup=true -> 3 visible groups (2 flagship + 1 fast)
+  const baseOpts = filterOptions(pool, rankingFilters(pool))
+  assert.deepEqual(
+    baseOpts.roles.map((r) => [r.id, r.count]),
+    [
+      ['all', 3],
+      ['flagship', 2],
+      ['fast', 1],
+    ],
+  )
+  assert.deepEqual(baseOpts.models, [
+    'claude-opus-5.6',
+    'glm-5.3',
+    'gpt-6-luna',
+  ])
+  assert.deepEqual(baseOpts.clients, ['claude-code', 'codex-cli', 'opencode'])
+
+  // Filtering to flagship + budget <= $20 leaves only glm-5.3 / opencode / medium
+  const narrowState = rankingFilters(pool, { role: 'flagship', ceiling: 20 })
+  const narrowOpts = filterOptions(pool, narrowState)
+  assert.deepEqual(narrowOpts.models, ['glm-5.3'])
+  assert.deepEqual(narrowOpts.clients, ['opencode'])
+  assert.deepEqual(narrowOpts.efforts, [
+    { id: 'low', count: 0 },
+    { id: 'medium', count: 1 },
+    { id: 'high', count: 0 },
+  ])
+  // Role counts under ceiling <= $20: flagship=1 (glm-5.3), fast=1 (gpt-6-luna), all=2
+  assert.deepEqual(
+    narrowOpts.roles.map((r) => [r.id, r.count]),
+    [
+      ['all', 2],
+      ['flagship', 1],
+      ['fast', 1],
+    ],
+  )
+
+  // Selecting client='claude-code' narrows models to ['claude-opus-5.6'] only, while keeping client options cross-linked
+  const byClient = filterOptions(
+    pool,
+    rankingFilters(pool, { client: 'claude-code' }),
+  )
+  assert.deepEqual(byClient.models, ['claude-opus-5.6'])
+  assert.deepEqual(byClient.clients, ['claude-code', 'codex-cli', 'opencode'])
+  assert.deepEqual(
+    byClient.budgets.map((b) => [b.value, b.count]),
+    [
+      [20, 0],
+      [50, 0],
+      [100, 2],
+      [200, 2],
+    ],
   )
 })
 
@@ -152,6 +470,7 @@ test('invalid saved filters cannot supply metrics, scores, or unsupported choice
     query: {},
     effort: 'missing',
     ceiling: -10,
+    dedup: 'no',
     best: 'yes',
     ppm: 99999,
   }
@@ -166,24 +485,26 @@ test('invalid saved filters cannot supply metrics, scores, or unsupported choice
       'xhigh',
       'low',
       'max',
+      'none',
       'high',
       'high',
+      'minimal',
       'special',
       'medium',
     ]),
-    ['low', 'medium', 'high', 'xhigh', 'max', 'special'],
+    ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'special'],
   )
   assert.deepEqual(rankRows([], rankingFilters([], null)), [])
 })
 
 test('new model roles and missing client coverage stay separate from missing prices', () => {
-  assert.equal(modelRole('grok-4.6'), 'main')
-  assert.equal(modelRole('grok-4.7'), 'main')
+  assert.equal(modelRole('grok-4.6'), 'flagship')
+  assert.equal(modelRole('grok-4.7'), 'flagship')
   for (const id of ['hy4', 'glm-5.3']) {
-    assert.equal(modelRole(id), 'main')
+    assert.equal(modelRole(id), 'flagship')
     assert.equal(modelRole(id + '-flash'), 'fast')
   }
-  const rows = coverage({
+  const coverageRows = coverage({
     ranked: [],
     galleryWorks: [{ model: 'minimax-m4', sample: 'test' }],
     skipped: [
@@ -194,23 +515,34 @@ test('new model roles and missing client coverage stay separate from missing pri
       },
     ],
   })
-  assert.equal(rows[0].reason, '暂无同客户端套餐')
+  assert.equal(coverageRows[0].reason, '暂无同客户端套餐')
 })
 
-test('ascending display preserves places, ties, bar scale and plan winners', () => {
+test('ascending display preserves places, ties, bar scale and group winners', () => {
   assert.deepEqual(
-    rank({ ascending: true, best: true }).map(({ row, place, share }) => [
-      row, place, share,
+    rank({ ascending: true }).map(({ row, place, share }) => [
+      row,
+      place,
+      share,
     ]),
-    [[mini, 2, 440 / 1200], [base, 1, 1]],
+    [
+      [mini, 2, 440 / 1200],
+      [base, 1, 1],
+    ],
   )
   assert.deepEqual(
-    rank({ ascending: true, metric: 'pph' }).map(({ row, place }) => [row, place]),
-    [[mini, 2], [base, 2], [fast, 1]],
+    rank({ ascending: true, metric: 'pph', dedup: false }).map(
+      ({ row, place }) => [row, place],
+    ),
+    [
+      [mini, 2],
+      [base, 2],
+      [fast, 1],
+    ],
   )
 })
 
-test('exact model and client filters combine and survive sharing', () => {
+test('exact model, client, and dedup filters combine and survive sharing', () => {
   const data = [
     ...rows,
     { ...mini, group: ['gpt-5.6-luna', 'codex', 'high'] },
@@ -222,9 +554,14 @@ test('exact model and client filters combine and survive sharing', () => {
     client: 'codex-cli',
     effort: 'high',
     ascending: true,
+    dedup: false,
   })
   const restored = rankingFilters(data, JSON.parse(JSON.stringify(state)))
-  assert.deepEqual(rankRows(data, restored).map((e) => e.row), [mini, base])
+  assert.equal(restored.dedup, false)
+  assert.deepEqual(
+    rankRows(data, restored).map((e) => e.row),
+    [mini, base],
+  )
   assert.deepEqual(
     rankingFilters(data, { model: 'missing', client: 'bad', ascending: 'true' }),
     rankingFilters(data),

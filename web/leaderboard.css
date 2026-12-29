@@ -17,21 +17,158 @@
 .results [aria-sort='ascending'] svg {
   transform: rotate(180deg);
 }
-#filterToggle.filtered,
-#filterToggle[aria-expanded='true'] {
-  color: var(--accent);
-  border-color: var(--teal);
-}
-#filterOptions {
+.rank-filter-bar {
+  margin-top: 12px;
+  padding: 11px 14px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 13px;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 10px;
+  gap: 10px;
 }
-#filterOptions select {
-  width: 100%;
-  min-width: 0;
+.filter-row-primary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+.filter-selects {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#app .filter-selects select {
+  height: 34px;
+  min-height: 34px;
+  font-size: 13px;
+  padding-left: 10px;
+  padding-right: 28px;
+  min-width: 144px;
+  max-width: 210px;
   text-overflow: ellipsis;
+}
+.filter-row-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 18px;
+  padding-top: 9px;
+  border-top: 1px solid #edf2f4;
+}
+.pill-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.pill-label {
+  flex: none;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--sub);
+}
+.filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+#app .filter-pills .pill {
+  flex: none;
+  min-width: auto;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--control);
+  background: white;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 600;
+  gap: 5px;
+  white-space: nowrap;
+}
+#app .tier-pills .pill {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+.tier-pills .pill span {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 650;
+  min-width: 20px;
+  padding: 1px 6px;
+  line-height: 16px;
+  border-radius: 999px;
+  color: var(--sub);
+  background: #e9f0f2;
+  font-variant-numeric: tabular-nums;
+}
+#app .filter-pills .pill[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+#app .tier-pills .pill[aria-pressed='true'] span {
+  background: #ffffff2e;
+  color: white;
+}
+#app .filter-pills .pill:disabled {
+  opacity: 0.42;
+  border-color: var(--line);
+  background: #f6f9fa;
+}
+.active-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+#app .filter-chip {
+  min-width: auto;
+  min-height: 26px;
+  height: 26px;
+  padding: 0 8px 0 10px;
+  border-radius: 999px;
+  border: 1px solid #b8dcd7;
+  background: var(--pale);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  gap: 4px;
+}
+#app .filter-chip svg {
+  width: 13px;
+  height: 13px;
+}
+.dedup-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--ink);
+}
+@media (hover: hover) {
+  #app .filter-pills .pill:not(:disabled):not([aria-pressed='true']):hover {
+    border-color: var(--teal);
+    color: var(--accent);
+    background: var(--pale);
+  }
+  #app .filter-pills .pill[aria-pressed='true']:hover {
+    background: #005952;
+    border-color: #005952;
+    color: white;
+  }
+  #app .filter-chip:hover {
+    background: #ccebe6;
+    border-color: var(--teal);
+  }
 }
 .search {
   min-height: 40px;
@@ -67,19 +204,23 @@
 }
 .rank-context {
   color: var(--sub);
-  margin-block: 9px;
+  margin-block: 10px;
   font-size: 13px;
-  min-height: 36px;
+  min-height: 34px;
+  gap: 8px 14px;
 }
-.rank-context .row {
-  gap: 18px;
+.rank-context .context-left {
+  gap: 10px;
+}
+.rank-context .context-right {
+  gap: 14px;
 }
 .rank-context label {
   display: flex;
   align-items: center;
   cursor: pointer;
-  gap: 7px;
-  min-height: 32px;
+  gap: 6px;
+  min-height: 30px;
 }
 #rankCount {
   font-weight: 600;
@@ -165,6 +306,21 @@
 .results .view-plan strong {
   font-size: 15px;
   font-weight: 700;
+}
+.variant-tag {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #edf4f6;
+  border: 1px solid #d4e2e7;
+  color: #365265;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+  vertical-align: 1px;
+  white-space: nowrap;
 }
 .results .view-plan small {
   display: block;
@@ -623,14 +779,39 @@
   .metric-tabs button {
     gap: 4px;
   }
-  .rank-context {
-    gap: 5px;
+  .rank-filter-bar {
+    padding: 10px 11px;
+    gap: 8px;
   }
-  .rank-context .row {
-    gap: 12px;
+  .filter-selects {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  #filterOptions select {
+  #app .filter-selects select {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
     font-size: 14px;
+  }
+  .filter-row-pills {
+    gap: 8px;
+  }
+  .pill-group {
+    width: 100%;
+  }
+  .filter-pills {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    padding-bottom: 2px;
+  }
+  .rank-context {
+    gap: 6px;
+  }
+  .rank-context .context-left,
+  .rank-context .context-right {
+    gap: 10px;
   }
   .search input {
     font-size: 16px;
@@ -645,34 +826,21 @@
   .search input::placeholder {
     font-size: 13px;
   }
-  #filterToggle {
-    display: flex;
-    gap: 4px;
-    padding-inline: 8px;
-  }
-  #filterOptions {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   #shareRank {
     order: 1;
-  }
-  .rank-context .row {
-    gap: 10px;
   }
   .rank-context {
     font-size: 12px;
   }
-  #listGallery svg {
+  .rank-context .context-right {
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  #listGallery svg,
+  #rolesHelp svg,
+  #look svg {
     display: none;
-  }
-  .rank-context:has(#clearRank[hidden]) .row {
-    gap: 7px;
-  }
-  .rank-context:has(#clearRank[hidden]) #listGallery {
-    font-size: 0;
-  }
-  .rank-context:has(#clearRank[hidden]) #listGallery svg {
-    display: block;
   }
   .results tbody tr {
     grid-template-columns: 24px minmax(0, 1fr) auto minmax(32px, max-content);
@@ -750,9 +918,6 @@
 }
 @media (max-width: 389px) {
   .metric-tabs svg {
-    display: none;
-  }
-  #filterToggle .lucide {
     display: none;
   }
   .search {

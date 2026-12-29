@@ -84,3 +84,15 @@ export function telemetrySection(profile) {
   <dl>${items}</dl>
  </section>`
 }
+
+export function telemetryFold(profile) {
+  if (!profile || typeof profile !== 'object') return ''
+  const items = TELEMETRY_FIELDS.map(
+    (f) =>
+      `<div><dt>${escHtml(f.label)}</dt><dd>${escHtml(formatMetric(f.key, profile[f.key]))}</dd></div>`,
+  ).join('')
+  return `<details class="drawer-fold telemetry-fold">
+  <summary><span class="fold-title">运动参数</span></summary>
+  <dl class="telemetry-dl" aria-label="运动遥测">${items}</dl>
+ </details>`
+}

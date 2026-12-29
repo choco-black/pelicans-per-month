@@ -26,7 +26,13 @@ import {
   quota,
 } from './model.js'
 import { orderedEfforts } from './ranking.js'
-import { resolveRole, roleName, roleOptions, rowInRole } from './tiers.js'
+import {
+  normalizeRole,
+  resolveRole,
+  roleName,
+  roleOptions,
+  rowInRole,
+} from './tiers.js'
 use([GridComponent, LineChart, ScatterChart, CanvasRenderer])
 const colors = [
   '#087e76',
@@ -72,8 +78,10 @@ export function board(
   let state = { ...defaults }
   if (config) {
     // Earlier simulator links compared all models without a role filter.
+    const reqRole = normalizeRole(config.role)
     if (!config.role && config.axis) state.role = 'all'
-    else if (roles.some(([id]) => id === config.role)) state.role = config.role
+    else if (reqRole && roles.some(([id]) => id === reqRole))
+      state.role = reqRole
     if (config.axis === 'time') state.axis = 'time'
     state.effort = effortsFor(state.role).includes(config.effort)
       ? config.effort

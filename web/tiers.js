@@ -1,53 +1,102 @@
 // Editorial grouping for the UI, reviewed against the providers' model guides.
 // Never derive a role from price, effort, observed throughput or motion telemetry.
-// Match full IDs so a new model cannot silently stand in for a main model.
 const roles = new Map([
-  ['gpt-6.3-astra', 'main'],
-  ['gpt-6.2-sol', 'main'],
-  ['gemini-4-carbon', 'main'],
-  ['gemini-4-neon', 'main'],
-  ['kimi-k3.1-pro', 'main'],
-  ['minimax-m4', 'main'],
-  ['glm-5.3', 'main'],
-  ['hy4', 'main'],
-  ['grok-4.6', 'main'],
-  ['grok-4.7', 'main'],
-  ['gpt-5.6-luna', 'fast'],
+  // Flagship / primary models
+  ['claude-opus-5.6', 'flagship'],
+  ['claude-opus-5.5', 'flagship'],
+  ['claude-opus-5', 'flagship'],
+  ['claude-opus-4.8', 'flagship'],
+  ['claude-sonnet-5.5', 'flagship'],
+  ['claude-sonnet-5', 'flagship'],
+  ['claude-fable-5.2', 'flagship'],
+  ['claude-fable-5.1', 'flagship'],
+  ['claude-fable-5', 'flagship'],
+  ['gpt-6.3-astra', 'flagship'],
+  ['gpt-6.2-sol', 'flagship'],
+  ['gemini-4-neon', 'flagship'],
+  ['gemini-4-carbon', 'flagship'],
+  ['grok-4.7', 'flagship'],
+  ['grok-4.6', 'flagship'],
+  ['kimi-k3.1-pro', 'flagship'],
+  ['glm-5.3', 'flagship'],
+  ['glm-5.4', 'flagship'],
+  ['minimax-m4', 'flagship'],
+  ['hy4', 'flagship'],
+  ['subq-savant-1.5', 'flagship'],
+  ['qwen4-max', 'flagship'],
+  ['step-5', 'flagship'],
+  ['mimo-v2.6-pro', 'flagship'],
+  // Fast / lightweight models
   ['gpt-6-luna', 'fast'],
-  ['gemini-4-hydrogen', 'fast'],
+  ['gpt-5.6-luna', 'fast'],
   ['gemini-4-helium', 'fast'],
-  ['kimi-k3.2-flash', 'fast'],
-  ['minimax-m3.1-flash', 'fast'],
+  ['gemini-4-hydrogen', 'fast'],
   ['deepseek-v4.1-flash', 'fast'],
   ['glm-5.3-flash', 'fast'],
   ['hy4-flash', 'fast'],
+  ['kimi-k3.2-flash', 'fast'],
+  ['minimax-m3.1-flash', 'fast'],
+  ['muse-ember-1.1', 'fast'],
+  ['claude-haiku-5.5', 'fast'],
+  ['mimo-v2.6-flash', 'fast'],
+  ['qwen3.8-flash', 'fast'],
 ])
 
+// Fast patterns are evaluated before flagship patterns so hybrids like
+// "foo-pro-mini" or "claude-opus-mini" stay in fast rather than flagship.
+const fastPatterns = [
+  /(?:^|-)(?:flash|mini|lite|haiku|luna|helium|hydrogen|nano|fast)(?:$|-)/,
+]
+const flagshipPatterns = [
+  /^claude-(?:opus|sonnet|fable)-/,
+  /(?:^|-)(?:astra|sol|neon|carbon|pro|max)(?:$|-)/,
+]
+
 export const roleNames = {
-  main: '主力模型',
-  fast: '快速模型',
+  all: '全部',
+  flagship: '旗舰主力',
+  fast: '轻量快速',
   unknown: '未分类',
-  all: '全部混排',
 }
-export const modelRole = (id) => roles.get(id) ?? 'unknown'
+
+export function normalizeRole(requested) {
+  if (requested === 'main') return 'flagship'
+  if (['all', 'flagship', 'fast', 'unknown'].includes(requested))
+    return requested
+  return null
+}
+
+export function modelRole(id) {
+  const key = String(id ?? '')
+    .trim()
+    .toLowerCase()
+  if (!key) return 'unknown'
+  const explicit = roles.get(key)
+  if (explicit) return explicit
+  if (fastPatterns.some((re) => re.test(key))) return 'fast'
+  if (flagshipPatterns.some((re) => re.test(key))) return 'flagship'
+  return 'unknown'
+}
+
 export const roleName = (id) => roleNames[modelRole(id)]
-export const inRole = (model, role) =>
-  role === 'all' || modelRole(model) === role
+export const inRole = (model, role) => {
+  const target = normalizeRole(role) ?? 'all'
+  return target === 'all' || modelRole(model) === target
+}
 export const rowInRole = (row, role) => inRole(row.group[0], role)
 
 export function roleOptions(ids, allLabel = roleNames.all) {
   const present = new Set(ids.map(modelRole))
   return [
-    ...['main', 'fast', 'unknown']
+    ['all', allLabel],
+    ...['flagship', 'fast', 'unknown']
       .filter((r) => present.has(r))
       .map((r) => [r, roleNames[r]]),
-    ['all', allLabel],
   ]
 }
 
-export function resolveRole(ids, requested) {
-  if (['main', 'fast', 'unknown', 'all'].includes(requested)) return requested
-  return ids.some((id) => modelRole(id) === 'main') ? 'main' : 'all'
+export function resolveRole(_ids, requested) {
+  return normalizeRole(requested) ?? 'all'
 }
 
 const missing = new Map([

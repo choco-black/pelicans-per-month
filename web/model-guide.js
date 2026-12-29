@@ -1,7 +1,16 @@
-import { $, esc, icon, model, drawer, unique } from './ui.js'
-import { inRole, roleName, roleOptions, roleNames, rowInRole } from './tiers.js'
+import { $, esc, icon, model, drawer } from './ui.js'
+import {
+  inRole,
+  normalizeRole,
+  roleName,
+  roleNames,
+} from './tiers.js'
 
 const references = [
+  [
+    'Anthropic',
+    'https://docs.anthropic.com/en/docs/about-claude/models/overview',
+  ],
   [
     'OpenAI',
     'https://help.openai.com/en/articles/20001354-choosing-a-model-in-chatgpt',
@@ -14,30 +23,6 @@ const references = [
   ['MiniMax', 'https://platform.minimax.io/docs/guides/text-generation'],
   ['DeepSeek', 'https://api-docs.deepseek.com/zh-cn/quick_start/pricing/'],
 ]
-
-export function roleBar(data, models) {
-  const ids = unique(data.map((r) => r.group[0]))
-  return `<div class="line role-bar">
-    <div id="roleTabs" role="group" aria-label="按模型定位分榜">
-      ${roleOptions(ids)
-        .map(
-          ([role, name]) =>
-            `<button data-role="${role}">${name}<span>${data.filter((r) => rowInRole(r, role)).length} 组</span></button>`,
-        )
-        .join('')}
-    </div>
-    <div class="row">
-      <button class="text-link" id="rolesHelp">${icon('layers')} 模型覆盖</button>
-      <button class="text-link" id="look" ${models.length < 2 ? 'hidden' : ''}>${icon('git-compare-arrows')} 作品对照</button>
-    </div>
-  </div>`
-}
-
-export function selectRole(role) {
-  for (const btn of $('roleTabs').children) {
-    btn.setAttribute('aria-pressed', role === btn.dataset.role)
-  }
-}
 
 function modelEntry(m) {
   const name = esc(model(m.model))
@@ -55,9 +40,10 @@ function modelEntry(m) {
 }
 
 export function showRoles({ models, showModel, look }, role) {
-  const groups = ['main', 'fast', 'unknown']
-  if (groups.includes(role))
-    groups.unshift(...groups.splice(groups.indexOf(role), 1))
+  const active = normalizeRole(role) ?? 'all'
+  const groups = ['flagship', 'fast', 'unknown']
+  if (groups.includes(active))
+    groups.unshift(...groups.splice(groups.indexOf(active), 1))
   drawer(
     '模型覆盖',
     `<div class="roles-guide">
@@ -75,7 +61,7 @@ export function showRoles({ models, showModel, look }, role) {
         .join('')}
     </table>
     <details class="role-sources"><summary>分组依据</summary>
-      <p>按型号的产品定位分组，与思考档、样本数和画质无关。未确认的型号单列。</p>
+      <p>按型号的产品定位分为旗舰主力与轻量快速，与思考档、样本数和画质无关。未识别的新型号单列。</p>
       <div class="row">${references.map(([title, url]) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${title} ↗</a>`).join('')}</div>
     </details>
     <button class="btn" id="watchPair" ${models.length < 2 ? 'hidden' : ''}>${icon('git-compare-arrows')} 作品对照</button>
@@ -83,7 +69,7 @@ export function showRoles({ models, showModel, look }, role) {
   )
   for (const b of $('content').querySelectorAll('[data-gallery]'))
     b.onclick = () => showModel(b.dataset.gallery)
-  $('watchPair').onclick = () => look(role)
+  $('watchPair').onclick = () => look(active)
 }
 
 export function roleTag(id) {

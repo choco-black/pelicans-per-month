@@ -4,6 +4,7 @@ import {
   formatMetric,
   telemetrySummary,
   telemetrySection,
+  telemetryFold,
 } from './telemetry.js'
 
 test('continuous physical telemetry formats units accurately and never fakes 0 for unmeasurable values', () => {
@@ -60,4 +61,10 @@ test('telemetry HTML omits PASS/FAIL, scores, and badges', () => {
   assert.equal(summary, '扫掠 1.50 R · 腾空 65.0% · 同空 2 球')
   assert.equal(telemetrySection(null), '')
   assert.equal(telemetrySummary(null), '')
+  const fold = telemetryFold({ wing_sweep_r: 1.5, ball_airborne_ratio: 0.65 })
+  assert.ok(fold.startsWith('<details class="drawer-fold telemetry-fold">'))
+  assert.ok(!fold.includes(' open'))
+  assert.ok(fold.includes('运动参数'))
+  assert.ok(fold.includes('1.50 R'))
+  assert.equal(telemetryFold(null), '')
 })

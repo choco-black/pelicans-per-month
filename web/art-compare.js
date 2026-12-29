@@ -1,6 +1,6 @@
 import { $, esc, drawer, icon, model, opts, unique, toast } from './ui.js'
 import { preview, isPaused } from './cover.js'
-import { inRole, roleName, roleOptions } from './tiers.js'
+import { inRole, normalizeRole, roleName, roleOptions } from './tiers.js'
 import { orderedEfforts } from './ranking.js'
 import { credit } from './attribution.js'
 
@@ -19,7 +19,9 @@ export function compareArt(works, open, initialRole, selected) {
     source.map((s) => s.model),
     '全部模型',
   ).filter(([id]) => pool(id).length >= 2)
-  const role = roles.some(([id]) => id === initialRole) ? initialRole : 'all'
+  const reqRole = normalizeRole(initialRole)
+  const role =
+    reqRole && roles.some(([id]) => id === reqRole) ? reqRole : 'all'
   let pair = []
   let blind = false
   drawer(
