@@ -424,6 +424,37 @@ test('two-board leaderboard defaults to flagship when present and normalizes leg
   assert.deepEqual(filtered({ role: 'unknown' }), [secondary, quick, flagship])
   assert.deepEqual(filtered({ role: 'made-up' }), [secondary, quick, flagship])
 
+  // Legacy shared link targeting a model/client moved out of flagship widens to 全榜
+  // so the restored rows and active board pill count always match
+  const movedModelState = rankingFilters(sample, {
+    role: 'flagship',
+    model: 'claude-sonnet-5.6',
+    client: 'claude-code',
+  })
+  assert.equal(movedModelState.role, 'all')
+  assert.equal(movedModelState.model, 'claude-sonnet-5.6')
+  assert.equal(movedModelState.client, 'claude-code')
+  const movedRows = rankRows(sample, movedModelState)
+  assert.deepEqual(
+    movedRows.map((e) => e.row),
+    [secondary],
+  )
+  const movedOpts = filterOptions(sample, movedModelState)
+  assert.equal(
+    movedOpts.roles.find((r) => r.id === movedModelState.role).count,
+    movedRows.length,
+  )
+
+  const movedClientState = rankingFilters(sample, {
+    role: 'flagship',
+    client: 'claude-code',
+  })
+  assert.equal(movedClientState.role, 'all')
+  assert.deepEqual(
+    rankRows(sample, movedClientState).map((e) => e.row),
+    [secondary],
+  )
+
   // When zero flagship rows exist, default role falls back to 'all' (全榜)
   const otherOnly = [quick, secondary]
   assert.equal(rankingFilters(otherOnly).role, 'all')

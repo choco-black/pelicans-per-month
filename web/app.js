@@ -373,6 +373,15 @@ function start(data) {
       setNote(note, options)
     }
 
+    function hasPanelSelection(panel) {
+      if (!panel) return false
+      const sel = window.getSelection?.()
+      if (!sel || sel.isCollapsed || !sel.rangeCount) return false
+      if (panel.contains(sel.anchorNode) || panel.contains(sel.focusNode))
+        return true
+      return Boolean(sel.containsNode?.(panel, true))
+    }
+
     function startCarousel() {
       if (timer != null) return
       setNote('')
@@ -392,9 +401,11 @@ function start(data) {
           return
         }
         if (
-          metaEl?.contains(document.activeElement) ||
-          foldsEl?.contains(document.activeElement) ||
-          sourceLinkEl?.contains(document.activeElement)
+          [metaEl, foldsEl, sourceLinkEl].some(
+            (panel) =>
+              panel?.contains(document.activeElement) ||
+              hasPanelSelection(panel),
+          )
         ) {
           stopCarousel('正在浏览当前样本详情，自动轮播已暂停')
           return
@@ -448,6 +459,9 @@ function start(data) {
         if (timer != null) stopCarousel('正在浏览当前样本详情，自动轮播已暂停')
       })
     }
+    metaEl?.addEventListener('pointerdown', () => {
+      if (timer != null) stopCarousel('正在浏览当前样本详情，自动轮播已暂停')
+    })
     foldsEl?.addEventListener(
       'toggle',
       (e) => {
@@ -922,7 +936,10 @@ function start(data) {
         .querySelectorAll('.site-tabs a')
         [i].setAttribute('aria-current', t === tab ? 'page' : 'false')
     })
-    const returning = tab === origin && returnY != null
+    const hasExplicitRoute =
+      Boolean(config) ||
+      (tab === 'rank' && new URLSearchParams(parsed.query).has('role'))
+    const returning = tab === origin && returnY != null && !hasExplicitRoute
     if (tab === 'gallery') gallery()
     else {
       $('grid').replaceChildren()

@@ -163,15 +163,30 @@ export function rankingFilters(data, config = {}) {
   let resolvedDedup = true
   if (typeof dedup === 'boolean') resolvedDedup = dedup
   else if (typeof best === 'boolean') resolvedDedup = best
+  const resolvedModel = data.some((r) => r.group[0] === model) ? model : ''
+  const resolvedClient = data.some((r) => r.group[1] === client) ? client : ''
+  let role = resolveBoardRole(
+    data.map((r) => r.group[0]),
+    config?.role,
+  )
+  // Preserve shared links targeting a model/client moved out of 主力榜 by
+  // falling back to 全榜 so restored state and active tab counts always match.
+  if (
+    role !== 'all' &&
+    ((resolvedModel && !inRole(resolvedModel, role)) ||
+      (resolvedClient &&
+        !data.some(
+          (r) => inRole(r.group[0], role) && r.group[1] === resolvedClient,
+        )))
+  ) {
+    role = 'all'
+  }
   return {
-    role: resolveBoardRole(
-      data.map((r) => r.group[0]),
-      config?.role,
-    ),
+    role,
     metric: metrics.some(([id]) => id === metric) ? metric : 'ppm',
     ascending: config?.ascending === true,
-    model: data.some((r) => r.group[0] === model) ? model : '',
-    client: data.some((r) => r.group[1] === client) ? client : '',
+    model: resolvedModel,
+    client: resolvedClient,
     query: typeof query === 'string' ? query.slice(0, 100) : '',
     effort: data.some((r) => r.group[2] === effort) ? effort : '',
     ceiling: Number.isFinite(ceiling) && ceiling > 0 ? ceiling : null,
