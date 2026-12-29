@@ -196,3 +196,37 @@ test('new model roles and missing client coverage stay separate from missing pri
   })
   assert.equal(rows[0].reason, '暂无同客户端套餐')
 })
+
+test('ascending display preserves places, ties, bar scale and plan winners', () => {
+  assert.deepEqual(
+    rank({ ascending: true, best: true }).map(({ row, place, share }) => [
+      row, place, share,
+    ]),
+    [[mini, 2, 440 / 1200], [base, 1, 1]],
+  )
+  assert.deepEqual(
+    rank({ ascending: true, metric: 'pph' }).map(({ row, place }) => [row, place]),
+    [[mini, 2], [base, 2], [fast, 1]],
+  )
+})
+
+test('exact model and client filters combine and survive sharing', () => {
+  const data = [
+    ...rows,
+    { ...mini, group: ['gpt-5.6-luna', 'codex', 'high'] },
+    { ...mini, group: ['gpt-5.6-luna-plus', 'codex-cli', 'high'] },
+  ]
+  const state = rankingFilters(data, {
+    role: 'all',
+    model: 'gpt-5.6-luna',
+    client: 'codex-cli',
+    effort: 'high',
+    ascending: true,
+  })
+  const restored = rankingFilters(data, JSON.parse(JSON.stringify(state)))
+  assert.deepEqual(rankRows(data, restored).map((e) => e.row), [mini, base])
+  assert.deepEqual(
+    rankingFilters(data, { model: 'missing', client: 'bad', ascending: 'true' }),
+    rankingFilters(data),
+  )
+})
