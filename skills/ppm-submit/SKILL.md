@@ -53,7 +53,7 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
    - `python3 --version`（需 Python 3.11+）
    - `git --version`
    - **正式提 PR**：检查 `gh auth status`，并用 `gh api user --jq .login` 获取本人 GitHub 登录名（转小写）。
-   - **仅本地试跑**：可跳过 `gh auth status`，临时使用合规的小写占位登录名（例如 `localtest`）命名目录以便运行 `python3 ppm.py`；若后续决定正式提交 PR，**必须**将投稿目录重命名为真实小写 GitHub 登录名 `<login>_<UTC>` 并重新执行第 5 步复测。
+   - **仅本地试跑 / 匿名邮件打包**：可跳过 `gh auth status`，临时使用合规的小写占位登录名（例如 `localtest`）命名目录以便运行 `python3 ppm.py`（匿名 ZIP 根目录只放两个文件，不带此目录名）；若后续决定公开提 PR，**必须**将投稿目录重命名为真实小写 GitHub 登录名 `<login>_<UTC>` 并重新执行第 5 步复测。
 2. **拉取仓库到独立目录 A（`repo_dir`）并完成浏览器验收环境预检**：
    ```sh
    git clone --branch submissions https://github.com/klarkxy/pelicans-per-month.git <repo_dir>
@@ -178,9 +178,17 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
      - **`2`**：仅 Layer A 预检通过，但本机缺少匹配的 Playwright / Chromium 浏览器（打印「预检通过，运动未验证（未终审）」）——**绝对不是通过！** 请修复本机浏览器环境后重新复测。
      - **`3`**：渲染超时或基础设施异常，需排查环境后重试。
    - `python3 ppm.py --require-browser` **必须退出码 0 通过**！若报安全白名单、体积、结构、`metadata.json` 格式、重复 HTML 或浏览器未就绪错误，立即停止，严禁绕过检查。
-3. 若用户要求「仅本地试跑，不推送」，到此步即可停止并输出完整报告（后续如需转正提 PR，请将临时占位目录重命名为真实 GitHub 登录名并重新运行本步检查）。
+3. 若用户要求「仅本地试跑」，到此步即可停止并输出完整报告（后续如需转正提 PR，请将临时占位目录重命名为真实 GitHub 登录名并重新运行本步检查）。若用户要求「匿名邮件打包」，转到第 6 步的匿名邮件打包模式，不推送、不提 PR。
 
-### 第 6 步：打包与提 PR
+### 第 6 步：打包与提 PR（或匿名邮件打包）
+
+> **「匿名邮件打包」模式（不推送、不提 PR）：** 同样完成第 1～5 步的隔离、计时、用量解析与原版验收器复测后，跳过下方 Git 分支与 PR 步骤：
+> 1. 核查最终 `pelican.html` 与 `metadata.json` 不含水印、署名、作者名、邮箱、密钥或本机路径；`metadata.json` 仅含 8 个标准字段，未知项填 `null`。
+> 2. 在 `<repo_dir>` 之外生成**无密码 ZIP**（`<= 1 MiB`），**根目录仅含 `pelican.html` 和 `metadata.json` 两个普通文件**（不带外层目录、日志或截图）。
+> 3. **严禁**执行 `git commit`、`git push` 或 `gh pr create`。
+> 4. 按 [docs/ANONYMOUS.md](../../docs/ANONYMOUS.md) 打印 ZIP 路径与可直接发送的邮件正文：单行脱敏的 `Method`、单行脱敏的 `Usage`（各不超过 400 字，不含邮箱、链接、路径或尖括号），以及原样声明：`我确认作品原创、计量真实，授权维护者脱敏后以匿名方式公开作品、元数据和上述说明。` 并在最后按下方第 5 条汇报验收、配置与用量摘要。
+
+**「公开投稿」模式：**
 
 1. **从 `origin/submissions` 创建干净分支**：
    ```sh

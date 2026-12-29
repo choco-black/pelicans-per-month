@@ -33,7 +33,7 @@
 
 | 想做什么 | 入口 |
 | --- | --- |
-| 自己挑战一次 | [题目原文](prompt.txt) · [SVG 规范与 9 项检查](TASK.md) |
+| 挑战并记录上榜数据 | 从 [本地 Agent 提示词](SUBMISSION_PROMPT.md) 或 [投稿指南](CONTRIBUTING.md) 开始以记录计时与用量（[prompt.txt](prompt.txt) 仅是发给模型的作画题面，[TASK.md](TASK.md) 为 SVG 规范与 9 项检查） |
 | 公开投稿或排查 CI | [投稿指南](CONTRIBUTING.md) · [客户端操作手册](skills/ppm-submit/SKILL.md) |
 | 弄懂月产量和缓存怎么算 | [计量与换算规则](SPEC.md) |
 | 查某份样本为什么没出数 | [报告字段和排查步骤](docs/REPORT.md) |
