@@ -2,7 +2,7 @@
 
 [让本地 Agent 代办](SUBMISSION_PROMPT.md) · [题面和检查细则](TASK.md) · [计量规则](SPEC.md) · [开发网站或改文档](docs/DEVELOPMENT.md)
 
-**作品投到 `submissions`，每个 PR 只加一个目录、两个文件。** 只想本地试跑，可以做到第 4 步，在本机保留结果。
+**作品投到 `submissions`，每个 PR 默认提交 1 只鹈鹕（1 个目录、2 个文件），也支持同一作者批量提交 2～10 只鹈鹕（每个目录 2 个文件）。** 只想本地试跑，可以做到第 4 步，在本机保留结果。
 
 希望对公众匿名时，请按[邮件匿名投稿](docs/ANONYMOUS.md)发送两个附件，由仓库所有者代开 PR。请勿先从个人账号公开提交。
 
@@ -99,15 +99,26 @@ python3 check_submission.py --draft "$sample"
 
 首行是标题 `Pelican: <model> / <harness> / <effort>`，其余是正文。保留模板标签，核对版本、环境和耗时。将 `Method` 和 `Usage` 各写成一行，分别说明启动与隔离方式、视觉自查和计时范围，以及用量来源、换算和缺项。替换占位符，如实勾选原创与计量声明。
 
+同一作者需要批量提交 2～10 只鹈鹕时，可在同一分支下新增 2～10 个 `submissions/<login>_<UTC>/` 目录，并传入全部目录生成批量文案：
+
+```sh
+python3 check_submission.py --draft submissions/alice_20261226T091703Z submissions/alice_20261226T092500Z
+```
+
+批量 PR 标题须遵循 `Pelican Batch (<N>): <摘要>`，正文保留 `- Spec: v1`、`- Count: <N>`、`- Submissions: <逗号分隔目录名>`、`- Method:`、`- Usage:` 和原创确认勾选。单 PR 上限为 10 只鹈鹕，且批内和基线均不得包含重复 HTML。
+
 已有个人 fork 且配置了 GitHub CLI 时，可在核对文件后运行以下命令。没有 fork 时，先在 GitHub 创建一个。
 
 ```sh
 login=$(gh api user --jq .login)
+# 单稿：暂存该目录的 2 个文件
 git add -- "$sample/pelican.html" "$sample/metadata.json"
+# 批量（2～10 只）：显式暂存每个目标目录的 pelican.html 与 metadata.json（共 2 × N 个新增文件）
+# git add -- submissions/alice_20261226T091703Z/{pelican.html,metadata.json} submissions/alice_20261226T092500Z/{pelican.html,metadata.json}
 git diff --cached --name-only
 ```
 
-确认暂存区只有上面两个文件，再提交并推送。
+确认暂存区仅包含本次投稿的 2 个文件（批量投稿时恰好为对应的 `2 × N` 个新增文件），再提交并推送。
 
 ```sh
 git commit -m "Add ${sample##*/}"

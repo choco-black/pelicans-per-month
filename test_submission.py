@@ -8,7 +8,7 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
-from check_submission import VISUAL, validate
+from check_submission import VISUAL, merge_recheck, validate
 from test_ppm import DummySession, HTML, PASS_CHECKS, batch, fake_eval
 
 
@@ -312,3 +312,343 @@ class SubmissionTests(unittest.TestCase):
         self.folder.rename('outside')
         with self.assertRaisesRegex(ValueError, 'duplicate HTML'):
             self.validate_mocked(self.pr, dup_base, dup_head)
+
+    def test_fast_baseline_dedup_skips_parsing_historical_submissions(self):
+        self.git('checkout', '-qb', 'submissions')
+        for i in range(3):
+            self.add_bird(
+                Path(f'submissions/zed_20261225T12000{i}Z'),
+                html=HTML.replace(b'cx="450"', f'cx="{450 + i}"'.encode()),
+            )
+        sub_base = self.commit()
+        self.add_bird(html=HTML.replace(b'cx="450"', b'cx="499"'))
+        pr_ok = self.commit()
+        self.git('checkout', '-q', sub_base)
+        # Whitespace-padded duplicate of historical HTML must still be caught
+        self.add_bird(html=b'\n  ' + HTML.replace(b'cx="450"', b'cx="451"') + b'\n')
+        pr_dup = self.commit()
+
+        import ppm
+        real_check_html = ppm.check_html
+        checked_blobs = []
+
+        def spy_check_html(raw):
+            checked_blobs.append(raw)
+            return real_check_html(raw)
+
+        with (
+            unittest.mock.patch('ppm.check_html', side_effect=spy_check_html),
+            unittest.mock.patch('ppm.BrowserSession', DummySession),
+            unittest.mock.patch('ppm.evaluate_bytes', return_value=fake_eval('pass')),
+        ):
+            self.assertEqual(validate(self.pr, sub_base, pr_ok), 'Submission passed')
+        # Only the 1 newly submitted HTML was parsed; the 3 historical baseline entries were hashed without XML parsing.
+        self.assertEqual(len(checked_blobs), 1)
+        self.assertIn(b'cx="499"', checked_blobs[0])
+
+        with self.assertRaisesRegex(ValueError, 'duplicate HTML'):
+            self.validate_mocked(self.pr, sub_base, pr_dup)
+
+    def test_merge_recheck_concurrent_pass_and_collisions(self):
+        import relay
+
+        self.git('checkout', '-qb', 'submissions')
+        self.add_bird(Path('submissions/zed_20261225T120000Z'), html=HTML)
+        sub_base = self.commit()
+
+        # PR 1 merges into submissions (advancing submissions from sub_base -> sub_latest)
+        html_1 = HTML.replace(b'cx="450"', b'cx="461"')
+        html_2 = HTML.replace(b'cx="450"', b'cx="462"')
+        html_3 = HTML.replace(b'cx="450"', b'cx="463"')
+        self.add_bird(Path('submissions/alice_20261226T110000Z'), html=html_1)
+        sub_latest = self.commit()
+
+        # PR 2 was branched from old sub_base with disjoint dir & HTML -> MUST PASS merge_recheck!
+        self.git('checkout', '-q', sub_base)
+        self.add_bird(Path('submissions/bob_20261226T110500Z'), html=html_2)
+        pr2_head = self.commit()
+        pr2 = dict(self.pr, user=dict(login='Bob'))
+        self.assertEqual(merge_recheck(pr2, sub_base, pr2_head, sub_latest), 'Merge recheck passed')
+
+        # PR 3 collides on dir name with PR 1 -> REJECTED
+        self.git('checkout', '-q', sub_base)
+        self.add_bird(Path('submissions/alice_20261226T110000Z'), html=html_3)
+        pr3_head = self.commit()
+        with self.assertRaisesRegex(ValueError, '已存在'):
+            merge_recheck(self.pr, sub_base, pr3_head, sub_latest)
+
+        # PR 4 collides on normalized HTML hash with PR 1 -> REJECTED
+        self.git('checkout', '-q', sub_base)
+        self.add_bird(Path('submissions/carol_20261226T111000Z'), html=b'\r\n' + html_1 + b' \n')
+        pr4_head = self.commit()
+        with self.assertRaisesRegex(ValueError, 'duplicate HTML'):
+            merge_recheck(dict(self.pr, user=dict(login='Carol')), sub_base, pr4_head, sub_latest)
+
+        # PR 5 tampers with non-submission file -> REJECTED
+        self.git('checkout', '-q', sub_base)
+        self.add_bird(Path('submissions/dave_20261226T111500Z'), html=html_3)
+        Path('ppm.py').write_text('# tamper\n', encoding='utf8')
+        pr5_head = self.commit()
+        with self.assertRaisesRegex(ValueError, '仅接受投稿目录'):
+            merge_recheck(dict(self.pr, user=dict(login='Dave')), sub_base, pr5_head, sub_latest)
+
+        # Anonymous collision against concurrent named PR 1 (same art after anonymization) -> REJECTED
+        owner = {'type': 'User', 'id': 42, 'login': 'Owner'}
+        anon_pr = dict(
+            user=owner,
+            base={'ref': 'submissions', 'repo': {'owner': owner}},
+            title=self.pr['title'],
+            body=self.pr['body'],
+        )
+        anon_files = relay.cleaned({'pelican.html': html_1, 'metadata.json': json.dumps(self.m).encode()})
+        self.git('checkout', '-q', sub_base)
+        anon_dir = Path('submissions/anon--0123456789abcdef_20261226T112000Z')
+        anon_dir.mkdir()
+        (anon_dir / 'pelican.html').write_bytes(anon_files['pelican.html'])
+        (anon_dir / 'metadata.json').write_bytes(anon_files['metadata.json'])
+        anon_head = self.commit()
+        with self.assertRaisesRegex(ValueError, 'duplicate HTML'):
+            merge_recheck(anon_pr, sub_base, anon_head, sub_latest)
+
+        # Reverse order: latest submissions has anonymous entry, concurrent named PR submits raw with comment -> REJECTED
+        self.git('checkout', '-q', sub_latest)
+        anon_dir2 = Path('submissions/anon--fedcba9876543210_20261226T112500Z')
+        anon_files2 = relay.cleaned({'pelican.html': html_3, 'metadata.json': json.dumps(self.m).encode()})
+        anon_dir2.mkdir()
+        (anon_dir2 / 'pelican.html').write_bytes(anon_files2['pelican.html'])
+        (anon_dir2 / 'metadata.json').write_bytes(anon_files2['metadata.json'])
+        sub_with_anon = self.commit()
+
+        self.git('checkout', '-q', sub_base)
+        commented_html_3 = html_3.replace(b'<svg ', b'<!-- author note --><svg ')
+        self.add_bird(Path('submissions/erin_20261226T113000Z'), html=commented_html_3)
+        erin_head = self.commit()
+        with self.assertRaisesRegex(ValueError, 'duplicate HTML after anonymization'):
+            merge_recheck(dict(self.pr, user=dict(login='Erin')), sub_base, erin_head, sub_with_anon)
+
+        # Unrelated orphan history -> REJECTED
+        self.git('checkout', '--orphan', 'orphan-branch')
+        self.git('rm', '-rfq', '.')
+        Path('submissions').mkdir(exist_ok=True)
+        self.add_bird(Path('submissions/frank_20261226T113500Z'), html=html_3)
+        orphan_head = self.commit()
+        with self.assertRaisesRegex(ValueError, '共同提交历史'):
+            merge_recheck(dict(self.pr, user=dict(login='Frank')), sub_base, orphan_head, sub_latest)
+
+        # CLI --merge-recheck end-to-end check
+        self.git('checkout', '-q', sub_latest)
+        self.git('update-ref', 'refs/remotes/origin/submissions', sub_latest)
+        self.git('fetch', '--no-tags', '.', pr2_head)
+        event_path = Path('event.json')
+        event_path.write_text(json.dumps({
+            'pull_request': {
+                **pr2,
+                'base': {'ref': 'submissions', 'sha': sub_base},
+                'head': {'sha': pr2_head},
+            },
+        }), encoding='utf8')
+        env = dict(os.environ, PYTHONUTF8='1', GITHUB_EVENT_PATH=str(event_path))
+        out = subprocess.check_output(
+            [sys.executable, str(ROOT / 'check_submission.py'), '--merge-recheck'],
+            text=True, encoding='utf8', env=env,
+        )
+        self.assertIn('Merge recheck passed', out)
+
+    def test_batch_submission_2_to_10_and_draft_cli(self):
+        def make_batch_body(names, *, count=None, method='clean cli run', usage='parsed usage', checked=True, relay_line=False):
+            lines = [
+                '- Spec: v1',
+                f'- Count: {len(names) if count is None else count}',
+                f"- Submissions: {', '.join(names)}",
+                f'- Method: {method}',
+                f'- Usage: {usage}',
+                f'- [{"x" if checked else " "}] Original work: no copied answer or fabricated usage',
+            ]
+            if relay_line:
+                lines.append('- [x] Anonymous relay: author consent and public files reviewed')
+            return '\n'.join(lines)
+
+        # 1. Batch of 2 passes with 1 shared BrowserSession & writes batch summary
+        names2 = ['alice_20261226T110001Z', 'alice_20261226T110002Z']
+        for i, name in enumerate(names2):
+            self.add_bird(Path('submissions') / name, html=HTML.replace(b'cx="450"', f'cx="{451 + i}"'.encode()))
+        head2 = self.commit()
+        pr2 = dict(
+            base=dict(ref='submissions'),
+            user=dict(login='Alice'),
+            title='Pelican Batch (2): test / cli',
+            body=make_batch_body(names2),
+        )
+        summary_file = Path('batch_summary.md')
+        DummySession.enters = 0
+        with (
+            unittest.mock.patch.dict(os.environ, {'GITHUB_STEP_SUMMARY': str(summary_file)}),
+            unittest.mock.patch('ppm.BrowserSession', DummySession),
+            unittest.mock.patch('ppm.evaluate_bytes', return_value=fake_eval('pass')) as mock_eval,
+        ):
+            self.assertEqual(validate(pr2, self.base, head2), 'Submission passed')
+        self.assertEqual(DummySession.enters, 1)
+        self.assertEqual(mock_eval.call_count, 2)
+        summary_text = summary_file.read_text(encoding='utf8')
+        summary_file.unlink()
+        self.assertIn('v1 批量投稿（2 只鹈鹕）', summary_text)
+        self.assertIn(names2[0], summary_text)
+        self.assertIn(names2[1], summary_text)
+
+        # --draft CLI with 2 dirs produces matching title and body template
+        draft_out = subprocess.check_output(
+            [sys.executable, str(ROOT / 'check_submission.py'), '--draft',
+             f'submissions/{names2[1]}', f'submissions/{names2[0]}'],
+            text=True, encoding='utf8', env=dict(os.environ, PYTHONUTF8='1'),
+        )
+        draft_title, draft_body = draft_out.split('\n', 1)
+        self.assertEqual(draft_title, 'Pelican Batch (2): test / cli')
+        self.assertIn('- Count: 2', draft_body)
+        self.assertIn(f"- Submissions: {', '.join(sorted(names2))}", draft_body)
+        filled_body = (
+            draft_body
+            .replace('<实际客户端调用方式和计时起止点>', 'clean cli run')
+            .replace('<如何拆分缓存和推理 Token>', 'parsed usage')
+            .replace('- [ ] ', '- [x] ')
+        )
+        self.assertEqual(
+            self.validate_mocked({**pr2, 'title': draft_title, 'body': filled_body}, self.base, head2),
+            'Submission passed',
+        )
+
+        # Invalid batch title/body mutations rejected
+        for bad_pr in [
+            {**pr2, 'title': 'Pelican: test / cli / high'},
+            {**pr2, 'title': 'Pelican Batch (3): test / cli'},
+            {**pr2, 'title': 'Pelican Batch (2):   '},
+            {**pr2, 'title': 'Pelican Batch (2): <summary>'},
+            {**pr2, 'body': make_batch_body(names2, count=3)},
+            {**pr2, 'body': make_batch_body([names2[0]])},
+            {**pr2, 'body': make_batch_body([names2[0], names2[0]])},
+            {**pr2, 'body': make_batch_body(names2, method='<placeholder>')},
+            {**pr2, 'body': make_batch_body(names2, checked=False)},
+        ]:
+            with self.subTest(bad_pr=bad_pr), self.assertRaises(ValueError):
+                self.validate_mocked(bad_pr, self.base, head2)
+
+        # One preflight_only in batch -> REJECTED
+        with (
+            unittest.mock.patch('ppm.BrowserSession', DummySession),
+            unittest.mock.patch('ppm.evaluate_bytes', side_effect=[fake_eval('pass'), fake_eval('preflight_only')]),
+            self.assertRaisesRegex(ValueError, '未完成浏览器运动终审'),
+        ):
+            validate(pr2, self.base, head2)
+
+        # 2. Batch of 10 passes
+        self.git('checkout', '-q', self.base)
+        names10 = [f'alice_20261226T1200{i:02d}Z' for i in range(10)]
+        for i, name in enumerate(names10):
+            self.add_bird(Path('submissions') / name, html=HTML.replace(b'cx="450"', f'cx="{460 + i}"'.encode()))
+        head10 = self.commit()
+        pr10 = dict(
+            base=dict(ref='submissions'),
+            user=dict(login='Alice'),
+            title='Pelican Batch (10): test / cli',
+            body=make_batch_body(names10),
+        )
+        self.assertEqual(self.validate_mocked(pr10, self.base, head10), 'Submission passed')
+
+        # 3. Batch of 11 -> REJECTED (> MAX_BATCH)
+        self.add_bird(Path('submissions/alice_20261226T120010Z'), html=HTML.replace(b'cx="450"', b'cx="499"'))
+        head11 = self.commit()
+        pr11 = dict(
+            base=dict(ref='submissions'),
+            user=dict(login='Alice'),
+            title='Pelican Batch (11): test / cli',
+            body=make_batch_body(names10 + ['alice_20261226T120010Z']),
+        )
+        with self.assertRaisesRegex(ValueError, '最多批量提交 10 只'):
+            self.validate_mocked(pr11, self.base, head11)
+
+        # 4. Batch with intra-PR duplicate HTML -> REJECTED
+        self.git('checkout', '-q', self.base)
+        self.add_bird(Path('submissions') / names2[0], html=HTML)
+        self.add_bird(Path('submissions') / names2[1], html=HTML)
+        head_dup = self.commit()
+        with self.assertRaisesRegex(ValueError, 'duplicate HTML'):
+            self.validate_mocked(pr2, self.base, head_dup)
+
+        # 5. Batch with partial directory (missing pelican.html) -> REJECTED
+        self.git('checkout', '-q', self.base)
+        self.add_bird(Path('submissions') / names2[0], html=HTML)
+        partial = Path('submissions') / names2[1]
+        partial.mkdir()
+        (partial / 'metadata.json').write_text(json.dumps(self.m), encoding='utf8')
+        head_partial = self.commit()
+        with self.assertRaisesRegex(ValueError, '同时包含'):
+            self.validate_mocked(pr2, self.base, head_partial)
+
+        # 6. Batch mixing anonymous and named submissions -> REJECTED
+        import relay
+        owner = {'type': 'User', 'id': 7, 'login': 'alice'}
+        self.git('checkout', '-q', self.base)
+        self.add_bird(Path('submissions') / names2[0], html=HTML)
+        anon_name = 'anon--0123456789abcdef_20261226T110002Z'
+        anon_files = relay.cleaned({'pelican.html': HTML_ALT, 'metadata.json': json.dumps(self.m).encode()})
+        anon_dir = Path('submissions') / anon_name
+        anon_dir.mkdir()
+        (anon_dir / 'pelican.html').write_bytes(anon_files['pelican.html'])
+        (anon_dir / 'metadata.json').write_bytes(anon_files['metadata.json'])
+        head_mixed = self.commit()
+        pr_mixed = dict(
+            base={'ref': 'submissions', 'repo': {'owner': owner}},
+            user=owner,
+            title='Pelican Batch (2): mixed',
+            body=make_batch_body([names2[0], anon_name], relay_line=True),
+        )
+        with self.assertRaisesRegex(ValueError, '混投'):
+            self.validate_mocked(pr_mixed, self.base, head_mixed)
+
+        # 7. Pure anonymous batch by owner passes with RELAY line and fails without it
+        self.git('checkout', '-q', self.base)
+        anon_names = [
+            'anon--0123456789abcdef_20261226T110001Z',
+            'anon--fedcba9876543210_20261226T110002Z',
+        ]
+        for idx, aname in enumerate(anon_names):
+            afiles = relay.cleaned({
+                'pelican.html': HTML.replace(b'cx="450"', f'cx="{470 + idx}"'.encode()),
+                'metadata.json': json.dumps(self.m).encode(),
+            })
+            adir = Path('submissions') / aname
+            adir.mkdir()
+            (adir / 'pelican.html').write_bytes(afiles['pelican.html'])
+            (adir / 'metadata.json').write_bytes(afiles['metadata.json'])
+        head_anon_batch = self.commit()
+        pr_anon_batch = dict(
+            base={'ref': 'submissions', 'repo': {'owner': owner}},
+            user=owner,
+            title='Pelican Batch (2): anonymous relay',
+            body=make_batch_body(anon_names, relay_line=True),
+        )
+        self.assertEqual(self.validate_mocked(pr_anon_batch, self.base, head_anon_batch), 'Submission passed')
+        with self.assertRaisesRegex(ValueError, '匿名代投'):
+            self.validate_mocked(
+                {**pr_anon_batch, 'body': make_batch_body(anon_names, relay_line=False)},
+                self.base,
+                head_anon_batch,
+            )
+
+        # 8. --draft for pure anonymous batch includes RELAY checkbox, and rejects mixed authors or mixed anon+named
+        anon_draft = subprocess.check_output(
+            [sys.executable, str(ROOT / 'check_submission.py'), '--draft',
+             f'submissions/{anon_names[0]}', f'submissions/{anon_names[1]}'],
+            text=True, encoding='utf8', env=dict(os.environ, PYTHONUTF8='1'),
+        )
+        self.assertIn('- [ ] Anonymous relay: author consent and public files reviewed', anon_draft)
+        self.add_bird(Path('submissions/alice_20261226T110001Z'), html=HTML)
+        self.add_bird(Path('submissions/bob_20261226T110002Z'), html=HTML_ALT)
+        for bad_pair in (
+            ['submissions/alice_20261226T110001Z', 'submissions/bob_20261226T110002Z'],
+            ['submissions/alice_20261226T110001Z', f'submissions/{anon_names[0]}'],
+        ):
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / 'check_submission.py'), '--draft', *bad_pair],
+                capture_output=True, text=True, encoding='utf8', env=dict(os.environ, PYTHONUTF8='1'),
+            )
+            self.assertNotEqual(proc.returncode, 0)

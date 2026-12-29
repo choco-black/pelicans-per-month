@@ -188,13 +188,13 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
    git add submissions/<login>_<UTC>/pelican.html submissions/<login>_<UTC>/metadata.json
    git diff --cached --stat
    ```
-   确认暂存区有且仅有上述两个新增文件，再提交。
+   确认暂存区有且仅有本次投稿的新增文件（单稿为 2 个文件；批量 2～10 只时显式暂存全部 `N` 个目标目录的 `pelican.html` 与 `metadata.json`，恰好为 `2 × N` 个新增文件），再提交。
 2. **用 `check_submission.py --draft` 生成标题与正文模板**：
    ```sh
    python3 check_submission.py --draft submissions/<login>_<UTC>
    ```
-   - 首行为 PR 标题（严格格式：`Pelican: <model> / <harness> / <effort>`）。
-   - 余下为 PR 正文模板，已自动填入与 `metadata.json` 一致的 `Spec`、`Version`、`Setup`、`Duration-ms`。
+   - 单只投稿：首行为 PR 标题（严格格式：`Pelican: <model> / <harness> / <effort>`），余下正文模板已自动填入与 `metadata.json` 一致的 `Spec`、`Version`、`Setup`、`Duration-ms`。
+   - 批量投稿（同一作者 2～10 只）：将多个目录一并传给 `python3 check_submission.py --draft <dir1> <dir2> ...`，生成 `Pelican Batch (<N>): <摘要>` 标题以及含 `- Count:`、`- Submissions:` 的批量正文模板（单 PR 最多 10 只，不得重复 HTML）。
 3. **补全正文并保存到仓库外临时文件**：
    - `- Method:` 写一行，交代实际启动方式（脱敏）、沙箱与纯净隔离方式、是否进行视觉自查、调试轮次与计时起止点（对于仅终态汇总的 `-o json` 运行，若无工具轨迹可核实，视觉自查与调试轮次请如实写「终态日志未记录，无法核实」，切勿猜测）。**切勿在 `- Method:` 或 `- Usage:` 中写字面尖括号重定向或占位符**（例如 `< prompt.txt > raw.log` 或 `<sandbox>`），因为 `check_submission.py` 会把 `<...>` 判定为未替换的模板占位符而拒收——请改用自然语言描述（如「标准输入传入 prompt.txt，标准输出保存到沙箱外日志」）。
    - `- Usage:` 写一行，交代是否通过 `parse_usage.py` 归一化、缓存扣重与推理含入情况，以及任何 `null` 缺项原因。

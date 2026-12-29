@@ -40,5 +40,6 @@ for header,path in zip(raw[:-1:2],raw[1::2],strict=True):
 if any(len(files)!=2 for files in pairs.values()):
     raise SystemExit('Incomplete submission')
 PY
+# Honors PPM_EVAL_CACHE_DIR when set, warming the cache only for new submissions.
 "$PY" ppm.py
 git commit -m "Publish daily pelican submissions"
