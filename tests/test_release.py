@@ -3,13 +3,22 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
-from build_site import render
-from test_ppm import HTML, PASS_CHECKS, SAMPLE_PROFILE, batch
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
+for _p in (ROOT / 'scripts', ROOT):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+from build_site import render
+if __package__:
+    from .test_ppm import HTML, PASS_CHECKS, SAMPLE_PROFILE, batch
+else:
+    from test_ppm import HTML, PASS_CHECKS, SAMPLE_PROFILE, batch
+
 HTML_ALT = HTML.replace(b'cx="450"', b'cx="455"')
 
 
@@ -26,7 +35,7 @@ def find_bash():
 
 
 BASH = find_bash()
-DAILY_SH = (ROOT / 'daily.sh').as_posix()
+DAILY_SH = (ROOT / 'scripts' / 'daily.sh').as_posix()
 
 
 class ReleaseTests(unittest.TestCase):
@@ -37,10 +46,11 @@ class ReleaseTests(unittest.TestCase):
         self.git('init', '-q', '-b', 'main')
         self.git('config', 'user.name', 'tester')
         self.git('config', 'user.email', 'test@example.invalid')
+        Path('scripts').mkdir()
         for mod in ('ppm.py', 'acceptance.py', 'svg_v1.py', 'render_probe.py'):
-            src = ROOT / mod
+            src = ROOT / 'scripts' / mod
             if src.is_file():
-                shutil.copy(src, '.')
+                shutil.copy(src, Path('scripts') / mod)
         Path('submissions').mkdir()
         Path('submissions/.gitkeep').touch()
         self.git('add', '.')
@@ -141,13 +151,14 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self.git('rev-parse', 'HEAD'), published)
 
     def test_no_code_from_intake(self):
-        Path('ppm.py').write_text('raise SystemExit(0)', encoding='utf8')
+        Path('scripts/ppm.py').write_text('raise SystemExit(0)', encoding='utf8')
         result = self.release()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Unexpected change', result.stderr)
 
     def test_page(self):
-        shutil.copy(ROOT / 'site.html', '.')
+        Path('web').mkdir(exist_ok=True)
+        shutil.copy(ROOT / 'web' / 'site.html', Path('web/site.html'))
         r = dict(group=['model', 'cli', 'low'], plan='<script>', ppm=120, usd=20,
                  per_usd=6, pph=40, n=5, authors=2, confidence='medium')
         r_single = dict(group=['test', 'cli', 'high'], plan='single-plan',

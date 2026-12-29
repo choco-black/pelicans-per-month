@@ -39,7 +39,7 @@ function methodology(repo) {
       <dt>每小时产量</dt><dd>3,600 秒 ÷ 单实例耗时中位数（秒）。</dd>
       <dt>排名与去重</dt><dd>当前筛选内产量最高为第一，同值并列。再次点击同一指标可切换升降序，名次不变。默认「合并同套餐档位与变体」按基础套餐 + 模型 + 客户端保留当前指标最优行（同值优先月付、标准/忙时），取消勾选可展开全部档位与计费/时段变体。共享额度不可叠加。</dd>
     </dl>
-    <div class="row"><a href="${repo}/blob/main/SPEC.md">完整计算规范 ↗</a><a href="report.json">数据 JSON</a></div>
+    <div class="row"><a href="${repo}/blob/main/docs/SPEC.md">完整计算规范 ↗</a><a href="report.json">数据 JSON</a></div>
   </div>`,
   )
 }

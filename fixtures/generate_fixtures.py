@@ -1026,7 +1026,7 @@ def generate_all(out_dir: Path = OUT_DIR) -> dict[str, Path]:
 
 if __name__ == '__main__':
     import sys
-    sys.path.insert(0, str(ROOT))
+    sys.path.insert(0, str(ROOT / 'scripts'))
     from svg_v1 import sanitize_and_preflight
 
     paths = generate_all()

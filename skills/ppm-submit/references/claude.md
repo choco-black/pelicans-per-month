@@ -103,7 +103,7 @@ try {
 - **模型**：`--model <model>`，支持完整模型名或别名（如 `opus`、`sonnet`）。建议直接传完整模型 ID，并在填写 `metadata.json` 的 `model` 时对齐上游 [Fei-Craft/real-api-pricing](https://github.com/Fei-Craft/real-api-pricing/blob/main/data/adopted.csv) 的 `served_model` 列（小写规范 ID）。
 - **思考档**：`--effort <level>`，支持 `low`、`medium`、`high`、`xhigh`、`max`（具体可用档位以所选模型为准）。将其对应值如实写入 `metadata.json` 的 `effort`；模型不支持思考档时填 `default`。
 
-## 原始 Usage 输出结构与 SPEC.md 四栏映射
+## 原始 Usage 输出结构与 docs/SPEC.md 四栏映射
 
 `--output-format json` 会在会话结束时输出单个 `type: "result"` 的 JSON 对象（`--output-format stream-json --verbose` 的最后一条事件结构相同）：
 
@@ -136,7 +136,7 @@ try {
 }
 ```
 
-### 归一化映射规则（严格遵循 `SPEC.md`）
+### 归一化映射规则（严格遵循 `docs/SPEC.md`）
 
 | PPM 字段 | 原始字段来源 | 处理规则 |
 | --- | --- | --- |
@@ -149,7 +149,7 @@ try {
 
 1. 使用 `--output-format stream-json --verbose` 时，**只取最后一条 `type == "result"` 事件**；切勿将流中所有 `type == "assistant"` 块直接相加（同一 `message.id` 会因流式更新反复出现，直接相加会严重重复计数）。
 2. 当 `modelUsage` 包含多个不同模型（例如内部辅助模型参与了压缩或标题生成）时，应核对各模型分桶与 `result.usage` 是否一致，并在 PR 的 `Usage` 行说明；单次挑战全程应固定同一主模型。
-3. 若会话触发了 Anthropic 1 小时缓存写（`ephemeral_1h_input_tokens > 0`）或日志缺失 5m 细分证明，按 `SPEC.md` `cache_write` 记 `null`（仅进入展览馆，避免按 5 分钟费率误算）。
+3. 若会话触发了 Anthropic 1 小时缓存写（`ephemeral_1h_input_tokens > 0`）或日志缺失 5m 细分证明，按 `docs/SPEC.md` `cache_write` 记 `null`（仅进入展览馆，避免按 5 分钟费率误算）。
 
 ### 使用 `parse_usage.py` 解析示例
 
@@ -170,4 +170,4 @@ python skills/ppm-submit/scripts/parse_usage.py --harness claude-code $RawLog
 - **不要对订阅账号使用 `--bare`**：`--bare` 会跳过 OAuth 与 Keychain 读取，仅接受 `ANTHROPIC_API_KEY` 或 `apiKeyHelper`，导致 Pro / Max 订阅直接报未登录；订阅和 API Key 场景均应优先使用 `--safe-mode`。
 - **企业管理策略例外**：`claude --help` 说明管理员下发的策略（admin-managed policy settings）与托管插件 hooks 在 `--safe-mode` 下仍会生效；若宿主机存在会注入额外提示或外部工具的企业策略，请将 `metadata.json` 中的 `setup` 如实填为 `"custom"`。
 - **沙箱边界**：不要在已有 Git 仓库目录或含 `CLAUDE.md` 的父目录下启动；始终切入本次新建的独立临时空沙箱目录。
-- **计时边界**：不要把 `--output-format json` 里的 `duration_api_ms` 当作 `duration_ms`；`SPEC.md` 要求 `duration_ms` 为本地单调时钟记录的端到端作画耗时（含本地自测与工具执行）。
+- **计时边界**：不要把 `--output-format json` 里的 `duration_api_ms` 当作 `duration_ms`；`docs/SPEC.md` 要求 `duration_ms` 为本地单调时钟记录的端到端作画耗时（含本地自测与工具执行）。

@@ -144,7 +144,7 @@ try {
 - **模型**：`--model=<MODEL>`（或环境变量 `COPILOT_MODEL`），例如 `claude-sonnet-5.5`、`claude-opus-5.5`、`gpt-6-astra`、`gpt-6-luna`、`gemini-4-hydrogen` 等（切勿传 `auto`，PPM 要求固定单一模型）。写入 `metadata.json` 的 `model` 时请对齐上游 [Fei-Craft/real-api-pricing](https://github.com/Fei-Craft/real-api-pricing/blob/main/data/adopted.csv) 的 `served_model` 列。
 - **思考档**：`--effort=<LEVEL>`（别名 `--reasoning-effort=<LEVEL>`），支持 `low`、`medium`、`high`、`xhigh`、`max`（具体可用档位以所选模型为准）。如实写入 `metadata.json` 的 `effort`，模型不支持时填 `default`。
 
-## 原始 Usage 输出结构与 SPEC.md 四栏映射
+## 原始 Usage 输出结构与 docs/SPEC.md 四栏映射
 
 Copilot CLI 在 `--output-format=json`（以及会话持久化 `events.jsonl`）中发射两类标准 Token 事件（Schema 来自官方 `microsoft/copilot-sdk` `session-events.schema.json` 与 `usage-and-billing.md`）：
 
@@ -190,7 +190,7 @@ Copilot CLI 在 `--output-format=json`（以及会话持久化 `events.jsonl`）
 }
 ```
 
-### 归一化映射规则（严格遵循 `SPEC.md`）
+### 归一化映射规则（严格遵循 `docs/SPEC.md`）
 
 **官方实锤关键口径**（`microsoft/copilot-sdk/docs/features/usage-and-billing.md` 原文）：
 - `inputTokens` **已经包含** `cacheReadTokens` 与 `cacheWriteTokens`，**必须扣减**，绝不能相加！

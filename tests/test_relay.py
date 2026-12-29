@@ -1,9 +1,11 @@
 import contextlib
+import html
 import io
 import json
 import os
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -11,13 +13,20 @@ from email.message import EmailMessage
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
-import html
+
+ROOT = Path(__file__).resolve().parent.parent
+for _p in (ROOT / 'scripts', ROOT):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 import build_site
 import check_submission
 import ppm
 import relay
-from test_ppm import HTML, C, P, R, DummySession, fake_eval, batch
+if __package__:
+    from .test_ppm import HTML, C, P, R, DummySession, fake_eval, batch
+else:
+    from test_ppm import HTML, C, P, R, DummySession, fake_eval, batch
 
 META = dict(spec='v1', model='model', harness='cli', version='1.0', effort='high', setup='clean',
             duration_ms=3456, usage=dict(input=100, cache_read=0, cache_write=0, output=100))
@@ -138,6 +147,8 @@ class RelayTests(unittest.TestCase):
         for bad in ('a@example.invalid', 'https://example.invalid', 'a\nb', r'C:\logs\identity'):
             with self.assertRaises(ValueError):
                 relay.description(META, bad, USAGE)
+        with self.assertRaisesRegex(ValueError, '项目目录之外'):
+            relay.prepare(self.source, relay.REPO_ROOT / '_disallowed_review_dir', METHOD, USAGE)
 
     def test_only_owner_and_checked_body(self):
         self.fake_browser()

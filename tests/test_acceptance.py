@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import unittest
@@ -12,6 +13,11 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent.parent
+for _p in (ROOT / 'scripts', ROOT):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 import numpy as np
 from PIL import Image
@@ -35,7 +41,6 @@ from render_probe import (
 )
 from svg_v1 import ROLE_IDS, SVG, PreflightResult, sanitize_and_preflight
 
-ROOT = Path(__file__).resolve().parent
 FIXTURES_DIR = ROOT / 'fixtures' / 'v1'
 
 POSITIVE_FIXTURES: tuple[str, ...] = (
@@ -293,7 +298,7 @@ class GeometryAndSignalTests(unittest.TestCase):
         )
         self.assertEqual(len(PROFILE_KEYS), 8)
         for fname in ('render_probe.py', 'acceptance.py'):
-            src = (ROOT / fname).read_text(encoding='utf-8')
+            src = (ROOT / 'scripts' / fname).read_text(encoding='utf-8')
             self.assertIsNone(
                 re.search(r'(?<![a-z0-9_])v2(?![a-z0-9_])', src, re.IGNORECASE),
                 f'Found forbidden v2 wording in {fname}',
@@ -317,7 +322,7 @@ class CLIRuntimeAndErrorTests(unittest.TestCase):
 
             # 1) --preflight-only exits 0 with explicit notice (not full verification)
             proc = subprocess.run(
-                [sys.executable, str(ROOT / 'acceptance.py'), str(fp), '--preflight-only'],
+                [sys.executable, str(ROOT / 'scripts' / 'acceptance.py'), str(fp), '--preflight-only'],
                 capture_output=True,
                 text=True,
                 encoding='utf-8',
@@ -328,7 +333,7 @@ class CLIRuntimeAndErrorTests(unittest.TestCase):
             # 2) Default mode with PPM_NO_BROWSER=1 exits 2 (NEVER fake green!)
             env = dict(os.environ, PPM_NO_BROWSER='1')
             proc2 = subprocess.run(
-                [sys.executable, str(ROOT / 'acceptance.py'), str(fp)],
+                [sys.executable, str(ROOT / 'scripts' / 'acceptance.py'), str(fp)],
                 capture_output=True,
                 text=True,
                 encoding='utf-8',
@@ -339,7 +344,7 @@ class CLIRuntimeAndErrorTests(unittest.TestCase):
 
             # 3) --json with PPM_NO_BROWSER=1 returns structured preflight_only JSON with None profile metrics
             proc3 = subprocess.run(
-                [sys.executable, str(ROOT / 'acceptance.py'), str(fp), '--json'],
+                [sys.executable, str(ROOT / 'scripts' / 'acceptance.py'), str(fp), '--json'],
                 capture_output=True,
                 text=True,
                 encoding='utf-8',
@@ -377,9 +382,49 @@ class CLIRuntimeAndErrorTests(unittest.TestCase):
         for g in GATES[1:]:
             self.assertIsNotNone(res.checks[g])
 
+    def test_flat_sandbox_copy_runs_preflight_only(self):
+        raw = self._sample_valid_bytes()
+        sandbox_sources = (
+            ROOT / 'docs' / 'prompt.txt',
+            ROOT / 'docs' / 'TASK.md',
+            ROOT / 'scripts' / 'svg_v1.py',
+            ROOT / 'scripts' / 'render_probe.py',
+            ROOT / 'scripts' / 'acceptance.py',
+            ROOT / 'scripts' / 'ppm.py',
+        )
+        with TemporaryDirectory() as tmp:
+            sandbox = Path(tmp) / 'sandbox'
+            sandbox.mkdir()
+            for src in sandbox_sources:
+                self.assertTrue(src.is_file(), f'Missing sandbox source file: {src}')
+                shutil.copy2(src, sandbox / src.name)
+            (sandbox / 'pelican.html').write_bytes(raw)
+
+            env = {k: v for k, v in os.environ.items() if k != 'PYTHONPATH'}
+            proc = subprocess.run(
+                [sys.executable, 'acceptance.py', 'pelican.html', '--preflight-only'],
+                cwd=sandbox,
+                capture_output=True,
+                text=True,
+                encoding='utf-8',
+                env=env,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn('仅预检通过（未做浏览器运动验收）', proc.stdout)
+
+            proc_ppm = subprocess.run(
+                [sys.executable, '-c', 'import ppm; fp = ppm.engine_fingerprint(); assert len(fp) == 64'],
+                cwd=sandbox,
+                capture_output=True,
+                text=True,
+                encoding='utf-8',
+                env=env,
+            )
+            self.assertEqual(proc_ppm.returncode, 0, proc_ppm.stdout + proc_ppm.stderr)
+
     def test_cli_missing_file_and_bad_args_no_traceback(self):
         proc = subprocess.run(
-            [sys.executable, str(ROOT / 'acceptance.py')],
+            [sys.executable, str(ROOT / 'scripts' / 'acceptance.py')],
             capture_output=True,
             text=True,
             encoding='utf-8',
@@ -388,7 +433,7 @@ class CLIRuntimeAndErrorTests(unittest.TestCase):
         self.assertNotIn('Traceback', proc.stderr)
 
         proc2 = subprocess.run(
-            [sys.executable, str(ROOT / 'acceptance.py'), str(ROOT / 'does_not_exist_12345.html')],
+            [sys.executable, str(ROOT / 'scripts' / 'acceptance.py'), str(ROOT / 'does_not_exist_12345.html')],
             capture_output=True,
             text=True,
             encoding='utf-8',
@@ -493,7 +538,7 @@ class LiveChromiumCalibrationTests(unittest.TestCase):
         pos = FIXTURES_DIR / POSITIVE_FIXTURES[0]
         neg = FIXTURES_DIR / 'neg_reversed_ground.html'
         proc_pos = subprocess.run(
-            [sys.executable, str(ROOT / 'acceptance.py'), str(pos)],
+            [sys.executable, str(ROOT / 'scripts' / 'acceptance.py'), str(pos)],
             capture_output=True,
             text=True,
             encoding='utf-8',
@@ -502,7 +547,7 @@ class LiveChromiumCalibrationTests(unittest.TestCase):
         self.assertIn('9/9', proc_pos.stdout)
 
         proc_neg = subprocess.run(
-            [sys.executable, str(ROOT / 'acceptance.py'), str(neg), '--json'],
+            [sys.executable, str(ROOT / 'scripts' / 'acceptance.py'), str(neg), '--json'],
             capture_output=True,
             text=True,
             encoding='utf-8',

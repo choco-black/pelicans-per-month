@@ -289,7 +289,7 @@ PY
 )
 MCODE_EXIT=$?
 if [ "$MCODE_EXIT" -eq 6 ]; then
-  echo "mcode exec 超时退出 (exit=6)；保留日志与已有产物，若 pelican.html 合法可按 SPEC.md 填 null 耗时与用量进展览馆" >&2
+  echo "mcode exec 超时退出 (exit=6)；保留日志与已有产物，若 pelican.html 合法可按 docs/SPEC.md 填 null 耗时与用量进展览馆" >&2
 elif [ "$MCODE_EXIT" -ne 0 ]; then
   echo "mcode exec 退出失败 (exit=$MCODE_EXIT)" >&2
   exit "$MCODE_EXIT"
@@ -488,7 +488,7 @@ raise SystemExit(proc.returncode)
 python $RunnerPy $ResolvedDataDir $CleanCfg $RequireProv $Sandbox $RawLog $DiagDir ("--profile=" + $McodeProfile) $Region
 $McodeExit = $LASTEXITCODE
 if ($McodeExit -eq 6) {
-  Write-Warning "mcode exec 超时退出 (exit=6)；已保留日志与沙箱产物，若 pelican.html 合法可按 SPEC.md 填 null 耗时与用量进展览馆"
+  Write-Warning "mcode exec 超时退出 (exit=6)；已保留日志与沙箱产物，若 pelican.html 合法可按 docs/SPEC.md 填 null 耗时与用量进展览馆"
 } elseif ($McodeExit -ne 0) {
   throw "mcode exec 退出失败 (exit=$McodeExit)"
 }
@@ -503,7 +503,7 @@ if ($McodeExit -eq 6) {
   - `minimax/MiniMax-M3` → `metadata.json` 填 `"model": "minimax-m3"`
 - **思考档**：`--effort <level>`。支持档位以所选模型目录为准（例如 `MiniMax-M4` 支持 `low`/`medium`/`high`/`xhigh`/`max`；`MiniMax-M3.1-Flash` 与 `DeepSeek-Flash` 支持 `low`/`medium`/`high`/`xhigh`/`max`/`default`）；未支持思考档时填 `default`。
 
-## 原始 Usage 输出结构与 SPEC.md 四栏映射
+## 原始 Usage 输出结构与 docs/SPEC.md 四栏映射
 
 使用 `--output-format stream-json` 时，stdout 按行输出 `exec.started`、`session.started`、`turn.started`、逐步骤 `item.started` / `item.updated` / `item.completed`（含全部 `tool_call` 与思考轨迹）、`turn.completed`（或 `turn.failed`），并在末行输出一条 `type: "exec.completed"`，其 `result` 与 `--output-format json` 输出的单条 `exec.result` 完全同构：
 
@@ -550,7 +550,7 @@ if ($McodeExit -eq 6) {
 }
 ```
 
-### 归一化映射规则（严格遵循 `SPEC.md`）
+### 归一化映射规则（严格遵循 `docs/SPEC.md`）
 
 经 `mcode 0.9.2` 源码与多模型实测逐轮核对（并与会话 SQLite 账本逐 token 对账一致），`mcode` 内部在汇总 `exec.result.usage` 时满足恒等式：
 
@@ -562,14 +562,14 @@ if ($McodeExit -eq 6) {
 | --- | --- | --- |
 | `input` | `usage.inputTokens` | **已是非缓存输入，直接取值，切勿再减 `cacheReadTokens` 或 `cacheWriteTokens`** |
 | `cache_read` | `usage.cacheReadTokens` | 直接取值；若缺失但 `usageTotalIncludesCacheRead == true` 且 `inputTokens + outputTokens + cacheWriteTokens == totalTokens`，则可证实为 `0`，否则记 `null` |
-| `cache_write` | `usage.cacheWriteTokens` | 显式 `0` 记 `0`；对 MiniMax / DeepSeek / OpenAI / Gemini 等无独立缓存写费模型，字段缺省时记 `0`；若出现正值 `cacheWriteTokens > 0`，因 `mcode` 未区分 5 分钟与 1 小时缓存写 TTL，按 `SPEC.md` 保守原则默认置为 `null` 并在 `notes` 保留原始写量；Anthropic 或未知模型缺少该字段时记 `null` |
+| `cache_write` | `usage.cacheWriteTokens` | 显式 `0` 记 `0`；对 MiniMax / DeepSeek / OpenAI / Gemini 等无独立缓存写费模型，字段缺省时记 `0`；若出现正值 `cacheWriteTokens > 0`，因 `mcode` 未区分 5 分钟与 1 小时缓存写 TTL，按 `docs/SPEC.md` 保守原则默认置为 `null` 并在 `notes` 保留原始写量；Anthropic 或未知模型缺少该字段时记 `null` |
 | `output` | `usage.outputTokens` | **已包含 `reasoningTokens`，直接取值，切勿重复相加** |
 
 完整性与去重规则：
 
 1. **只取最终 `exec.completed.result`（或 `--output-format json` 的 `exec.result`）**：不要把 `turn.completed` 与 `exec.completed` 重复相加，也不要采信缺少末条 `exec.completed` 的截断流或混合格式日志。
 2. **严查 `status`、`usageIncomplete` 与 `usageSource`**：仅当 `status == "succeeded"`、`usageIncomplete != true` 且 `usageSource != "unavailable"` 时保留计量；其余状态（如超时 `timeout`、缺项或状态缺失）四栏统一置为 `null`。
-3. **核查 `modelReplacement` 与 `advisor`**：若日志出现 `model.replaced` 事件、`result.modelReplacement`，或 `result.advisor` 存在实际副模型活动证据（如正 `stepCount`/`toolCallCount`、非空 `calls`/`reviews` 或其他激活状态字段），说明发生了模型回退或副模型介入，不符合 `SPEC.md` 单次挑战固定单一模型的约束；仅包含显式关闭标记或零活动计数（如 `enabled: false`、`mode: "off"`、`stepCount: 0`）的对象不构成违规。
+3. **核查 `modelReplacement` 与 `advisor`**：若日志出现 `model.replaced` 事件、`result.modelReplacement`，或 `result.advisor` 存在实际副模型活动证据（如正 `stepCount`/`toolCallCount`、非空 `calls`/`reviews` 或其他激活状态字段），说明发生了模型回退或副模型介入，不符合 `docs/SPEC.md` 单次挑战固定单一模型的约束；仅包含显式关闭标记或零活动计数（如 `enabled: false`、`mode: "off"`、`stepCount: 0`）的对象不构成违规。
 
 ### 使用 `parse_usage.py` 解析示例
 
@@ -589,5 +589,5 @@ python skills/ppm-submit/scripts/parse_usage.py --harness mcode $RawLog
 
 - **独立纯净 Profile 是 `setup: "clean"` 的硬条件**：复用日常主目录 `~/.minimax` 时，即便传入 `--config`，运行时仍会读取该目录的 `mcp.json`、个人 `skills/`、本地插件与历史 `<user_profile>` 记忆；必须使用独立的纯净 `--profile`（或 `MINIMAX_DATA_DIR`）并通过会话记录核实 0 外部 MCP、0 个人技能、0 个人记忆后才可标 `"setup": "clean"`，否则须如实标 `"setup": "custom"`。
 - **切勿混用 `beta.advisor: false` 与 `--advisor off`**：两者同时设置会在启动阶段触发配置冲突报错（exit 3）；保留 `advisor.enabled: false`、`defaultAdvisor.enabled: false` 与 `--advisor off` 即可。
-- **单调时钟计时**：`result.durationMs` 仅记录 Runtime 内部耗时，请仍以编排侧单调时钟起止差作为 `metadata.json` 中的 `duration_ms`；若运行超时（exit 6，`status: "timeout"`）但沙箱已产出合法 `pelican.html`，按 `SPEC.md` 将 `duration_ms` 与四项 `usage` 均填 `null` 提交进展览馆。
+- **单调时钟计时**：`result.durationMs` 仅记录 Runtime 内部耗时，请仍以编排侧单调时钟起止差作为 `metadata.json` 中的 `duration_ms`；若运行超时（exit 6，`status: "timeout"`）但沙箱已产出合法 `pelican.html`，按 `docs/SPEC.md` 将 `duration_ms` 与四项 `usage` 均填 `null` 提交进展览馆。
 - **事后红线审计**：`--output-format stream-json` 保留全部 `item.completed`（`item.type == "tool_call"`）记录，提交前应核查全程无 `mcp__*`、无 `skill` 生图/外挂调用、无越界读取外部仓库或既有 `submissions/`。

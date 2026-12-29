@@ -146,14 +146,14 @@ try {
 - **模型**：`-m` / `--model <MODEL>`（可用 `grok models` 查看当前账号可用模型 ID）。请勿使用 `Auto` 自动路由，确保单次挑战固定同一模型，并在 `metadata.json` 的 `model` 中对齐上游 [Fei-Craft/real-api-pricing](https://github.com/Fei-Craft/real-api-pricing/blob/main/data/adopted.csv) 的 `served_model` 列（如 `grok-4.7`、`composer-2.5`、`claude-opus-5.5` 等）。
 - **思考档**：`--effort <LEVEL>`（具体可用档位以所选模型为准）；模型不支持思考档时填 `default`。
 
-## 原始 Usage 输出结构与 SPEC.md 四栏映射
+## 原始 Usage 输出结构与 docs/SPEC.md 四栏映射
 
 **诚实说明（不编造未公开字段）**：
 
 - 官方 [Headless & Scripting](https://docs.grok.com/build/cli/headless-scripting) 文档确认了 `--output-format json` 与 `--output-format streaming-json`，但**未公布 CLI stdout JSON 的精确四栏 Token Usage Schema**（交互式 `/usage` 仅显示额度统计）。
 - 因此内置 `parse_usage.py` 暂不为该 CLI 预设猜测性的字段解析规则。
 - 运行结束后，请直接检查保存的 `$RAW_LOG` / `$RawLog` 原始 JSON：
-  1. 若当前版本的实际 JSON 输出中**明确包含**可核验的精确四栏 Token 计数（且能确认普通输入是否已含缓存读/写、输出是否含推理、无不可拆分的 1 小时缓存写），请按 `SPEC.md` 规则手工核算并在 PR 正文 `Usage` 行写明原始字段路径与换算方式。
+  1. 若当前版本的实际 JSON 输出中**明确包含**可核验的精确四栏 Token 计数（且能确认普通输入是否已含缓存读/写、输出是否含推理、无不可拆分的 1 小时缓存写），请按 `docs/SPEC.md` 规则手工核算并在 PR 正文 `Usage` 行写明原始字段路径与换算方式。
   2. 若输出中**缺少 Token 明细**、仅有总计或无法拆分缓存读/写与普通输入，**必须将不可核实的栏位填 `null`**（切勿将未知项填 `0` 或按字符数估算）；作品仍可正常收录并在展览馆展示！
 
 ## 官方文档与注意事项

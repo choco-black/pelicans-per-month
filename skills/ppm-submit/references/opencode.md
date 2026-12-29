@@ -251,7 +251,7 @@ try {
 - **模型**：`-m <provider/model>` 或 `-m <provider/model>#<variant>`（例如 `opencode-go/deepseek-v4.1-flash#high`、`opencode-go/hy4-flash#none`），可运行 `opencode models --standalone` 查询可用列表。写入 `metadata.json` 的 `model` 时请**去掉 `provider/` 前缀与 `#variant` 后缀**，并严格对齐上游 [Fei-Craft/real-api-pricing](https://github.com/Fei-Craft/real-api-pricing/blob/main/data/adopted.csv) 的 `served_model` 列。
 - **思考档**：OpenCode v2.x 通过 `#<variant>` 指定（如 `#none`、`#minimal`、`#low`、`#medium`、`#high`、`#xhigh`、`#max`；可用 `models.json` 中的 `reasoning_options` 核对各模型支持的取值）。将实际生效档位写入 `metadata.json` 的 `effort`；模型无思考变体或使用默认档时填 `default`。
 
-## 原始 Usage 输出结构与 SPEC.md 四栏映射
+## 原始 Usage 输出结构与 docs/SPEC.md 四栏映射
 
 `opencode run --standalone --format json` 在每个 LLM 调用步骤结束时会输出一条 `type: "step_finish"` JSONL 事件（v2.6.7 起不再输出冗余的 `total` 字段，四栏分项字段保持不变）：
 
@@ -280,7 +280,7 @@ try {
 }
 ```
 
-### 归一化映射规则（严格遵循 `SPEC.md`）
+### 归一化映射规则（严格遵循 `docs/SPEC.md`）
 
 OpenCode 内部在生成 `part.tokens` 时已经跨 Provider 做了统一拆分：先算 `input = max(0, inputTokens - cacheRead - cacheWrite)`，再把思考量从输出中拆为 `output = max(0, outputTokens - reasoning)` 与 `reasoning`。因此映射规则如下：
 

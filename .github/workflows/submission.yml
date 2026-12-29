@@ -58,7 +58,7 @@ jobs:
           if [ "$BASE_REF" = "main" ]; then
             python -m unittest -q
           fi
-          python check_submission.py
+          python scripts/check_submission.py
   merge:
     needs: submission
     if: needs.submission.outputs.eligible == 'yes' && github.event.pull_request.base.ref == 'submissions' && !github.event.pull_request.draft
@@ -112,7 +112,7 @@ jobs:
               git fetch --no-tags --no-recurse-submodules origin "$BASE_SHA"
             fi
             git fetch --no-tags --no-recurse-submodules origin "refs/pull/$PR_NUMBER/head"
-            python check_submission.py --merge-recheck
+            python scripts/check_submission.py --merge-recheck
           }
 
           verify_live_pr
