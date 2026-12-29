@@ -1,4 +1,9 @@
-import { inRole, resolveRole, roleOptions, rowInRole } from './tiers.js'
+import {
+  boardRoleOptions,
+  inRole,
+  resolveBoardRole,
+  rowInRole,
+} from './tiers.js'
 
 // This view uses only the published ranked rows. A different effort is a
 // different result even when plan, model and client are the same.
@@ -115,6 +120,41 @@ export function queryMatcher(query) {
   }
 }
 
+export function parseTabHash(rawHash = '') {
+  const trimmed = String(rawHash ?? '').replace(/^#/, '')
+  const eq = trimmed.indexOf('=')
+  const q = trimmed.indexOf('?')
+  if (q !== -1 && (eq === -1 || q < eq)) {
+    return {
+      id: trimmed.slice(0, q),
+      payload: '',
+      query: trimmed.slice(q + 1),
+    }
+  }
+  if (eq !== -1) {
+    return {
+      id: trimmed.slice(0, eq),
+      payload: trimmed.slice(eq + 1),
+      query: '',
+    }
+  }
+  return { id: trimmed, payload: '', query: '' }
+}
+
+export function mergeRankUrlRole(
+  config,
+  { hashQuery = '', search = '', initialLoad = false } = {},
+) {
+  const hashRole = new URLSearchParams(hashQuery).get('role')
+  const searchRole = new URLSearchParams(search).get('role')
+  const urlRole = hashRole ?? (initialLoad ? searchRole : null)
+  if (config && typeof config === 'object' && !Array.isArray(config)) {
+    if (config.role !== undefined || urlRole === null) return config
+    return { ...config, role: urlRole }
+  }
+  return urlRole !== null ? { role: urlRole } : config
+}
+
 export function rankingFilters(data, config = {}) {
   const { metric, model, client, query, effort, ceiling, dedup, best } =
     config ?? {}
@@ -124,7 +164,7 @@ export function rankingFilters(data, config = {}) {
   if (typeof dedup === 'boolean') resolvedDedup = dedup
   else if (typeof best === 'boolean') resolvedDedup = best
   return {
-    role: resolveRole(
+    role: resolveBoardRole(
       data.map((r) => r.group[0]),
       config?.role,
     ),
@@ -152,16 +192,17 @@ export function matchesFilters(row, state, { omit = null, matcher = null } = {})
 }
 
 export function stateForRole(data, state, nextRole) {
-  const model =
-    state.model && !inRole(state.model, nextRole) ? '' : state.model
+  const role = resolveBoardRole(
+    data.map((r) => r.group[0]),
+    nextRole,
+  )
+  const model = state.model && !inRole(state.model, role) ? '' : state.model
   const client =
     state.client &&
-    !data.some(
-      (r) => inRole(r.group[0], nextRole) && r.group[1] === state.client,
-    )
+    !data.some((r) => inRole(r.group[0], role) && r.group[1] === state.client)
       ? ''
       : state.client
-  return { ...state, role: nextRole, model, client }
+  return { ...state, role, model, client }
 }
 
 function collapsedVariantLabel(winner, bucketVariants) {
@@ -251,7 +292,7 @@ export function orderedEfforts(values) {
 // never expose dead choices and tier/effort/budget pills show live counts.
 export function filterOptions(data, state, { extraBudgets = [] } = {}) {
   const matcher = queryMatcher(state.query || '')
-  const roleList = roleOptions(data.map((r) => r.group[0]))
+  const roleList = boardRoleOptions(data.map((r) => r.group[0]))
   const roles = roleList.map(([id, label]) => ({
     id,
     label,

@@ -1,68 +1,85 @@
-// Editorial grouping for the UI, reviewed against the providers' model guides.
+// Editorial grouping for the UI: one flagship series per vendor (by series,
+// not single generation), with everything else classified as 'other'.
 // Never derive a role from price, effort, observed throughput or motion telemetry.
 const roles = new Map([
-  // Flagship / primary models
+  // Flagship series (one primary line per vendor)
   ['claude-opus-5.6', 'flagship'],
   ['claude-opus-5.5', 'flagship'],
   ['claude-opus-5', 'flagship'],
   ['claude-opus-4.8', 'flagship'],
-  ['claude-sonnet-5.6', 'flagship'],
-  ['claude-sonnet-5.5', 'flagship'],
-  ['claude-sonnet-5', 'flagship'],
-  ['claude-fable-5.2', 'flagship'],
-  ['claude-fable-5.1', 'flagship'],
-  ['claude-fable-5', 'flagship'],
   ['gpt-6.3-astra', 'flagship'],
-  ['gpt-6.2-sol', 'flagship'],
   ['gemini-4-neon', 'flagship'],
-  ['gemini-4-carbon', 'flagship'],
   ['grok-4.7', 'flagship'],
   ['grok-4.6', 'flagship'],
-  ['kimi-k3.1-pro', 'flagship'],
   ['glm-5.3', 'flagship'],
   ['glm-5.4', 'flagship'],
+  ['kimi-k3.1-pro', 'flagship'],
   ['minimax-m4', 'flagship'],
   ['hy4', 'flagship'],
-  ['subq-savant-1.5', 'flagship'],
+  ['deepseek-v4-pro', 'flagship'],
   ['qwen4-max', 'flagship'],
   ['step-5', 'flagship'],
   ['mimo-v2.6-pro', 'flagship'],
-  // Fast / lightweight models
-  ['gpt-6-luna', 'fast'],
-  ['gpt-5.6-luna', 'fast'],
-  ['gemini-4-helium', 'fast'],
-  ['gemini-4-hydrogen', 'fast'],
-  ['deepseek-v4.1-flash', 'fast'],
-  ['glm-5.3-flash', 'fast'],
-  ['hy4-flash', 'fast'],
-  ['kimi-k3.2-flash', 'fast'],
-  ['minimax-m3.1-flash', 'fast'],
-  ['muse-ember-1.1', 'fast'],
-  ['claude-haiku-5.5', 'fast'],
-  ['mimo-v2.6-flash', 'fast'],
-  ['qwen3.8-flash', 'fast'],
+  // Other models (sub-flagship, secondary series, lightweight/flash, niche)
+  ['claude-sonnet-5.6', 'other'],
+  ['claude-sonnet-5.5', 'other'],
+  ['claude-sonnet-5', 'other'],
+  ['claude-fable-5.2', 'other'],
+  ['claude-fable-5.1', 'other'],
+  ['claude-fable-5', 'other'],
+  ['claude-haiku-5.5', 'other'],
+  ['gpt-6.2-sol', 'other'],
+  ['gpt-6-luna', 'other'],
+  ['gpt-5.6-luna', 'other'],
+  ['gemini-4-carbon', 'other'],
+  ['gemini-4-helium', 'other'],
+  ['gemini-4-hydrogen', 'other'],
+  ['deepseek-v4.1-flash', 'other'],
+  ['glm-5.3-flash', 'other'],
+  ['hy4-flash', 'other'],
+  ['kimi-k3.2-flash', 'other'],
+  ['minimax-m3.1-flash', 'other'],
+  ['qwen3.8-flash', 'other'],
+  ['mimo-v2.6-flash', 'other'],
+  ['subq-savant-1.5', 'other'],
+  ['muse-ember-1.1', 'other'],
 ])
 
-// Fast patterns are evaluated before flagship patterns so hybrids like
-// "foo-pro-mini" or "claude-opus-mini" stay in fast rather than flagship.
-const fastPatterns = [
-  /(?:^|-)(?:flash|mini|lite|haiku|luna|helium|hydrogen|nano|fast)(?:$|-)/,
+// Other patterns are evaluated before flagship patterns so hybrids like
+// "claude-opus-mini" or "glm-5.5-flash" stay in other rather than flagship.
+const otherPatterns = [
+  /(?:^|-)(?:flash|mini|lite|air|haiku|sonnet|fable|sol|luna|carbon|helium|hydrogen|nano|fast)(?:$|-)/,
 ]
 const flagshipPatterns = [
-  /^claude-(?:opus|sonnet|fable)-/,
-  /(?:^|-)(?:astra|sol|neon|carbon|pro|max)(?:$|-)/,
+  /^claude-opus(?:$|-)/,
+  /^gpt-\d+(?:\.\d+)*-astra(?:$|-)/,
+  /^gemini-\d+(?:\.\d+)*-neon(?:$|-)/,
+  /^grok-\d+(?:\.\d+)*$/,
+  /^glm-\d+(?:\.\d+)*$/,
+  /^kimi-k\d+(?:\.\d+)*-pro(?:$|-)/,
+  /^minimax-m\d+(?:\.\d+)*$/,
+  /^hy\d+(?:\.\d+)*$/,
+  /^deepseek-v\d+(?:\.\d+)*(?:-pro)?$/,
+  /^qwen\d+(?:\.\d+)*-max(?:$|-)/,
+  /^step-\d+(?:\.\d+)*$/,
+  /^mimo-v\d+(?:\.\d+)*-pro(?:$|-)/,
 ]
 
 export const roleNames = {
   all: '全部',
-  flagship: '旗舰主力',
-  fast: '轻量快速',
-  unknown: '未分类',
+  flagship: '主力',
+  other: '其他',
+}
+
+export const boardRoleNames = {
+  flagship: '主力榜',
+  all: '全榜',
 }
 
 export function normalizeRole(requested) {
   if (requested === 'main') return 'flagship'
-  if (['all', 'flagship', 'fast', 'unknown'].includes(requested))
+  if (requested === 'fast' || requested === 'unknown') return 'other'
+  if (requested === 'all' || requested === 'flagship' || requested === 'other')
     return requested
   return null
 }
@@ -71,12 +88,12 @@ export function modelRole(id) {
   const key = String(id ?? '')
     .trim()
     .toLowerCase()
-  if (!key) return 'unknown'
+  if (!key) return 'other'
   const explicit = roles.get(key)
   if (explicit) return explicit
-  if (fastPatterns.some((re) => re.test(key))) return 'fast'
+  if (otherPatterns.some((re) => re.test(key))) return 'other'
   if (flagshipPatterns.some((re) => re.test(key))) return 'flagship'
-  return 'unknown'
+  return 'other'
 }
 
 export const roleName = (id) => roleNames[modelRole(id)]
@@ -90,14 +107,35 @@ export function roleOptions(ids, allLabel = roleNames.all) {
   const present = new Set(ids.map(modelRole))
   return [
     ['all', allLabel],
-    ...['flagship', 'fast', 'unknown']
+    ...['flagship', 'other']
       .filter((r) => present.has(r))
       .map((r) => [r, roleNames[r]]),
   ]
 }
 
+export function boardRoleOptions(ids) {
+  const hasFlagship = ids.some((id) => modelRole(id) === 'flagship')
+  return hasFlagship
+    ? [
+        ['flagship', boardRoleNames.flagship],
+        ['all', boardRoleNames.all],
+      ]
+    : [['all', boardRoleNames.all]]
+}
+
 export function resolveRole(_ids, requested) {
   return normalizeRole(requested) ?? 'all'
+}
+
+export function resolveBoardRole(ids, requested) {
+  const hasFlagship = ids.some((id) => modelRole(id) === 'flagship')
+  if (requested == null || requested === '') {
+    return hasFlagship ? 'flagship' : 'all'
+  }
+  if (normalizeRole(requested) === 'flagship') {
+    return hasFlagship ? 'flagship' : 'all'
+  }
+  return 'all'
 }
 
 const missing = new Map([

@@ -6,7 +6,9 @@ import {
   dedupKey,
   entryId,
   filterOptions,
+  mergeRankUrlRole,
   orderedEfforts,
+  parseTabHash,
   planVariantLabel,
   planVariantsFor,
   rankingFilters,
@@ -14,7 +16,14 @@ import {
   stateForRole,
   variantSwitcherLabel,
 } from './ranking.js'
-import { coverage, modelRole, roleOptions, resolveRole } from './tiers.js'
+import {
+  boardRoleOptions,
+  coverage,
+  modelRole,
+  resolveBoardRole,
+  resolveRole,
+  roleOptions,
+} from './tiers.js'
 
 const base = Object.freeze({
   plan: 'pro_20',
@@ -119,19 +128,32 @@ test('dedup keeps every distinct (plan, model, client) while collapsing effort s
   }
   const pool = [goGlmHigh, goGlmLow, goHy4, goKimi, goDsFlash, goGlmFlash]
 
-  // Default dedup=true keeps all 5 models under OpenCode Go and collapses glm-5.3 to its winning low effort
-  const deduped = rankRows(pool, rankingFilters(pool))
+  // Default role is flagship (主力榜): keeps 3 flagship models under OpenCode Go and collapses glm-5.3 to its winning low effort
+  const flagshipDeduped = rankRows(pool, rankingFilters(pool))
+  assert.deepEqual(
+    flagshipDeduped.map((e) => e.row),
+    [goGlmLow, goHy4, goKimi],
+  )
+
+  // role='all' (全榜) with dedup=true keeps all 5 models under OpenCode Go and collapses glm-5.3 to low
+  const deduped = rankRows(pool, rankingFilters(pool, { role: 'all' }))
   assert.deepEqual(
     deduped.map((e) => e.row),
     [goDsFlash, goGlmFlash, goGlmLow, goHy4, goKimi],
   )
 
-  // dedup=false returns all 6 rows
-  const allEfforts = rankRows(pool, rankingFilters(pool, { dedup: false }))
+  // dedup=false under role='all' returns all 6 rows
+  const allEfforts = rankRows(
+    pool,
+    rankingFilters(pool, { role: 'all', dedup: false }),
+  )
   assert.equal(allEfforts.length, 6)
 
   // Picking a specific effort returns that effort cleanly even with dedup=true
-  const highOnly = rankRows(pool, rankingFilters(pool, { effort: 'high' }))
+  const highOnly = rankRows(
+    pool,
+    rankingFilters(pool, { role: 'all', effort: 'high' }),
+  )
   assert.deepEqual(
     highOnly.map((e) => e.row),
     [goDsFlash, goGlmFlash, goHy4, goKimi, goGlmHigh],
@@ -368,7 +390,7 @@ test('MiniMax 4x4=16 billing/period variants collapse to 4 rows with determinist
   )
 })
 
-test('separate model roles before choosing a winner and preserve legacy main alias', () => {
+test('two-board leaderboard defaults to flagship when present and normalizes legacy role URLs cleanly', () => {
   const flagship = {
     ...base,
     group: ['gpt-6.3-astra', 'codex-cli', 'low'],
@@ -379,36 +401,60 @@ test('separate model roles before choosing a winner and preserve legacy main ali
     group: ['gpt-6-luna', 'codex-cli', 'max'],
     ppm: 8000,
   }
-  const unknown = {
+  const secondary = {
     ...base,
-    group: ['mystery-v1', 'codex-cli', 'high'],
+    group: ['claude-sonnet-5.6', 'claude-code', 'high'],
     ppm: 9999,
   }
-  const sample = [quick, flagship, unknown]
+  const sample = [quick, flagship, secondary]
   const filtered = (config) =>
     rankRows(sample, rankingFilters(sample, config)).map((e) => e.row)
-  // Default role is 'all'
-  assert.deepEqual(filtered(), [unknown, quick, flagship])
+
+  // Default role is 'flagship' (主力榜) when flagship rows exist
+  assert.equal(rankingFilters(sample).role, 'flagship')
+  assert.deepEqual(filtered(), [flagship])
   assert.deepEqual(filtered({ role: 'flagship' }), [flagship])
   assert.deepEqual(filtered({ role: 'main' }), [flagship])
-  assert.deepEqual(filtered({ role: 'fast' }), [quick])
-  assert.deepEqual(filtered({ role: 'all' }), [unknown, quick, flagship])
-  assert.deepEqual(filtered({ role: 'unknown' }), [unknown])
   assert.deepEqual(filtered({ role: 'flagship', effort: 'max' }), [])
-  assert.deepEqual(filtered({ role: 'made-up' }), [unknown, quick, flagship])
-  assert.equal(modelRole('kimi-k3.2-flash'), 'fast')
+
+  // Explicit 'all' and legacy 'other'/'fast'/'unknown'/invalid all normalize to 'all' (全榜)
+  assert.deepEqual(filtered({ role: 'all' }), [secondary, quick, flagship])
+  assert.deepEqual(filtered({ role: 'other' }), [secondary, quick, flagship])
+  assert.deepEqual(filtered({ role: 'fast' }), [secondary, quick, flagship])
+  assert.deepEqual(filtered({ role: 'unknown' }), [secondary, quick, flagship])
+  assert.deepEqual(filtered({ role: 'made-up' }), [secondary, quick, flagship])
+
+  // When zero flagship rows exist, default role falls back to 'all' (全榜)
+  const otherOnly = [quick, secondary]
+  assert.equal(rankingFilters(otherOnly).role, 'all')
+  assert.equal(rankingFilters(otherOnly, { role: 'flagship' }).role, 'all')
+  assert.deepEqual(
+    filterOptions(otherOnly, rankingFilters(otherOnly)).roles.map((r) => [
+      r.id,
+      r.label,
+      r.count,
+    ]),
+    [['all', '全榜', 2]],
+  )
+
+  assert.equal(modelRole('kimi-k3.2-flash'), 'other')
   assert.equal(modelRole('gemini-4-neon'), 'flagship')
   assert.equal(modelRole('minimax-m4'), 'flagship')
-  assert.equal(modelRole('future-pro'), 'flagship')
-  assert.equal(modelRole('mystery-v1'), 'unknown')
-  assert.equal(resolveRole(['future-pro']), 'all')
+  assert.equal(modelRole('future-pro'), 'other')
+  assert.equal(modelRole('mystery-v1'), 'other')
+  assert.equal(resolveRole(['claude-opus-6']), 'all')
+  assert.equal(resolveBoardRole(['claude-opus-6']), 'flagship')
   assert.deepEqual(
     roleOptions(['gpt-6-luna', 'gemini-4-neon', 'mystery-v1']).map((r) => r[0]),
-    ['all', 'flagship', 'fast', 'unknown'],
+    ['all', 'flagship', 'other'],
   )
+  assert.deepEqual(boardRoleOptions(['gpt-6-luna', 'gemini-4-neon']), [
+    ['flagship', '主力榜'],
+    ['all', '全榜'],
+  ])
 })
 
-test('filterOptions cross-links model, client, tier, effort, and budget with zero dead choices', () => {
+test('filterOptions shows 2 board tabs (主力榜 then 全榜) and cross-links filters with live counts', () => {
   const r1 = {
     plan: 'cc_max',
     plan_name: 'Claude Max',
@@ -447,22 +493,26 @@ test('filterOptions cross-links model, client, tier, effort, and budget with zer
   }
   const pool = [r1, r2, r3, r4]
 
-  // Default state: dedup=true -> 3 visible groups (2 flagship + 1 fast)
+  // Default state: flagship (主力榜) + dedup=true -> 2 flagship rows, 3 total rows on 全榜
   const baseOpts = filterOptions(pool, rankingFilters(pool))
   assert.deepEqual(
-    baseOpts.roles.map((r) => [r.id, r.count]),
+    baseOpts.roles.map((r) => [r.id, r.label, r.count]),
     [
-      ['all', 3],
-      ['flagship', 2],
-      ['fast', 1],
+      ['flagship', '主力榜', 2],
+      ['all', '全榜', 3],
     ],
   )
-  assert.deepEqual(baseOpts.models, [
+  assert.deepEqual(baseOpts.models, ['claude-opus-5.6', 'glm-5.3'])
+  assert.deepEqual(baseOpts.clients, ['claude-code', 'opencode'])
+
+  // Switching to 全榜 exposes all models and clients
+  const allOpts = filterOptions(pool, rankingFilters(pool, { role: 'all' }))
+  assert.deepEqual(allOpts.models, [
     'claude-opus-5.6',
     'glm-5.3',
     'gpt-6-luna',
   ])
-  assert.deepEqual(baseOpts.clients, ['claude-code', 'codex-cli', 'opencode'])
+  assert.deepEqual(allOpts.clients, ['claude-code', 'codex-cli', 'opencode'])
 
   // Filtering to flagship + budget <= $20 leaves only glm-5.3 / opencode / medium
   const narrowState = rankingFilters(pool, { role: 'flagship', ceiling: 20 })
@@ -474,42 +524,61 @@ test('filterOptions cross-links model, client, tier, effort, and budget with zer
     { id: 'medium', count: 1 },
     { id: 'high', count: 0 },
   ])
-  // Role counts under ceiling <= $20: flagship=1 (glm-5.3), fast=1 (gpt-6-luna), all=2
+  // Role counts under ceiling <= $20: flagship=1 (glm-5.3), all=2 (glm-5.3 + gpt-6-luna)
   assert.deepEqual(
     narrowOpts.roles.map((r) => [r.id, r.count]),
     [
-      ['all', 2],
       ['flagship', 1],
-      ['fast', 1],
+      ['all', 2],
     ],
   )
 
-  // Selecting client='claude-code' narrows models to ['claude-opus-5.6'] only, while keeping client options cross-linked
-  const byClient = filterOptions(
+  // Selecting an 'other'-only client='codex-cli' on 全榜 clears incompatible client when computing 主力榜 count -> shows 2 (not 0!)
+  const byOtherClient = filterOptions(
     pool,
-    rankingFilters(pool, { client: 'claude-code' }),
+    rankingFilters(pool, { role: 'all', client: 'codex-cli' }),
   )
-  assert.deepEqual(byClient.models, ['claude-opus-5.6'])
-  assert.deepEqual(byClient.clients, ['claude-code', 'codex-cli', 'opencode'])
-  // Tier counts mirror stateForRole: switching from flagship-only client='claude-code' to fast clears incompatible client -> fast shows 1 (not 0!)
+  assert.deepEqual(byOtherClient.models, ['gpt-6-luna'])
+  assert.deepEqual(byOtherClient.clients, [
+    'claude-code',
+    'codex-cli',
+    'opencode',
+  ])
   assert.deepEqual(
-    byClient.roles.map((r) => [r.id, r.count]),
+    byOtherClient.roles.map((r) => [r.id, r.count]),
     [
+      ['flagship', 2],
       ['all', 1],
-      ['flagship', 1],
-      ['fast', 1],
     ],
   )
-  const switchedToFast = stateForRole(
+  const switchedToFlagship = stateForRole(
     pool,
-    rankingFilters(pool, { model: 'claude-opus-5.6', client: 'claude-code' }),
-    'fast',
+    rankingFilters(pool, {
+      role: 'all',
+      model: 'gpt-6-luna',
+      client: 'codex-cli',
+    }),
+    'flagship',
   )
-  assert.equal(switchedToFast.model, '')
-  assert.equal(switchedToFast.client, '')
-  assert.equal(rankRows(pool, switchedToFast).length, 1)
+  assert.equal(switchedToFlagship.role, 'flagship')
+  assert.equal(switchedToFlagship.model, '')
+  assert.equal(switchedToFlagship.client, '')
+  assert.equal(rankRows(pool, switchedToFlagship).length, 2)
+
+  // Selecting flagship client='claude-code' preserves it when switching to 全榜
+  const byFlagshipClient = filterOptions(
+    pool,
+    rankingFilters(pool, { role: 'flagship', client: 'claude-code' }),
+  )
   assert.deepEqual(
-    byClient.budgets.map((b) => [b.value, b.count]),
+    byFlagshipClient.roles.map((r) => [r.id, r.count]),
+    [
+      ['flagship', 1],
+      ['all', 1],
+    ],
+  )
+  assert.deepEqual(
+    byFlagshipClient.budgets.map((b) => [b.value, b.count]),
     [
       [20, 0],
       [50, 0],
@@ -521,10 +590,63 @@ test('filterOptions cross-links model, client, tier, effort, and budget with zer
   // Non-preset shared ceiling survives when switching to another budget preset via extraBudgets
   const withCustom = filterOptions(
     pool,
-    rankingFilters(pool, { ceiling: 50 }),
+    rankingFilters(pool, { role: 'all', ceiling: 50 }),
     { extraBudgets: [30] },
   )
   assert.ok(withCustom.budgets.some((b) => b.value === 30 && b.count === 2))
+})
+
+test('URL hash and query role parsing round-trips 主力榜, 全榜, and legacy role params cleanly', () => {
+  assert.deepEqual(parseTabHash('#rank'), {
+    id: 'rank',
+    payload: '',
+    query: '',
+  })
+  assert.deepEqual(parseTabHash('#rank?role=all'), {
+    id: 'rank',
+    payload: '',
+    query: 'role=all',
+  })
+  assert.deepEqual(
+    parseTabHash('#rank=%7B%22role%22%3A%22flagship%22%7D'),
+    {
+      id: 'rank',
+      payload: '%7B%22role%22%3A%22flagship%22%7D',
+      query: '',
+    },
+  )
+
+  // Initial load reads ?role=... from location.search
+  assert.deepEqual(
+    mergeRankUrlRole(undefined, { search: '?role=all', initialLoad: true }),
+    { role: 'all' },
+  )
+  // Later tab switches ignore location.search so user choice is preserved
+  assert.equal(
+    mergeRankUrlRole(undefined, { search: '?role=all', initialLoad: false }),
+    undefined,
+  )
+  // Explicit #rank?role=... always applies
+  assert.deepEqual(
+    mergeRankUrlRole(undefined, { hashQuery: 'role=main', initialLoad: false }),
+    { role: 'main' },
+  )
+  // Explicit hash JSON config role takes precedence over query string
+  assert.deepEqual(
+    mergeRankUrlRole(
+      { role: 'flagship', metric: 'pph' },
+      { search: '?role=all', initialLoad: true },
+    ),
+    { role: 'flagship', metric: 'pph' },
+  )
+  // Hash JSON config without role inherits query role on initial load
+  assert.deepEqual(
+    mergeRankUrlRole(
+      { metric: 'pph' },
+      { search: '?role=fast', initialLoad: true },
+    ),
+    { metric: 'pph', role: 'fast' },
+  )
 })
 
 test('coverage keeps unpriced works available and never counts cross-client estimates as ranked plans', () => {
@@ -587,7 +709,7 @@ test('new model roles and missing client coverage stay separate from missing pri
   assert.equal(modelRole('grok-4.7'), 'flagship')
   for (const id of ['hy4', 'glm-5.3']) {
     assert.equal(modelRole(id), 'flagship')
-    assert.equal(modelRole(id + '-flash'), 'fast')
+    assert.equal(modelRole(id + '-flash'), 'other')
   }
   const coverageRows = coverage({
     ranked: [],
