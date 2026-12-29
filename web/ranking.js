@@ -20,13 +20,16 @@ export function queryMatcher(query) {
 }
 
 export function rankingFilters(data, config = {}) {
-  const { metric, query, effort, ceiling, best } = config ?? {}
+  const { metric, model, client, query, effort, ceiling, best } = config ?? {}
   return {
     role: resolveRole(
       data.map((r) => r.group[0]),
       config?.role,
     ),
     metric: metrics.some(([id]) => id === metric) ? metric : 'ppm',
+    ascending: config?.ascending === true,
+    model: data.some((r) => r.group[0] === model) ? model : '',
+    client: data.some((r) => r.group[1] === client) ? client : '',
     query: typeof query === 'string' ? query.slice(0, 100) : '',
     effort: data.some((r) => r.group[2] === effort) ? effort : '',
     ceiling: Number.isFinite(ceiling) && ceiling > 0 ? ceiling : null,
@@ -34,10 +37,13 @@ export function rankingFilters(data, config = {}) {
   }
 }
 
-export function rankRows(data, { metric, query, effort, ceiling, best, role }) {
+export function rankRows(data, state) {
+  const { metric, model, client, query, effort, ceiling, best, role } = state
   const matchesQuery = queryMatcher(query)
   const matches = data.filter((r) => {
     if (!rowInRole(r, role)) return false
+    if (model && r.group[0] !== model) return false
+    if (client && r.group[1] !== client) return false
     if (effort && r.group[2] !== effort) return false
     if (ceiling != null && r.usd > ceiling) return false
     return matchesQuery([r.plan_name, r.plan, ...r.group])
@@ -54,7 +60,7 @@ export function rankRows(data, { metric, query, effort, ceiling, best, role }) {
     : matches
   const maximum = entries[0]?.[metric] || 0
   let place = 0
-  return entries.map((row, i) => {
+  const ranked = entries.map((row, i) => {
     if (!i || row[metric] !== entries[i - 1][metric]) place = i + 1
     return {
       row,
@@ -62,6 +68,9 @@ export function rankRows(data, { metric, query, effort, ceiling, best, role }) {
       share: maximum ? row[metric] / maximum : 0,
     }
   })
+  // Change display order only, keeping tied rows in report order.
+  if (state.ascending) ranked.sort((a, b) => b.place - a.place)
+  return ranked
 }
 
 export function orderedEfforts(values) {

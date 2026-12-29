@@ -58,6 +58,7 @@ export function matrix(
   let enabled = false
   let editing = false
   let sortedColumn = -1
+  let ascending = false
   const all = comparisonData(ranked, projections, true)
   const limits = matrixLimits(ranked, projections)
   let data = ranked
@@ -339,8 +340,8 @@ export function matrix(
       <table class="matrix"><thead><tr><th scope="col">订阅套餐 / 总价</th>${s.cols
         .map(
           (c, j) =>
-            `<th scope="col" ${sortedColumn === j ? 'aria-sort="descending"' : ''}>
-          ${action('sort', c.name + ' ↓', null, j)}
+            `<th scope="col" ${sortedColumn === j ? `aria-sort="${ascending ? 'ascending' : 'descending'}"` : ''}>
+          ${action('sort', c.name + (sortedColumn !== j ? ' ↕' : ascending ? ' ↑' : ' ↓'), null, j)}
           ${editing ? '<div class="tools">' + tools('col', j) + '</div>' : ''}
         </th>`,
         )
@@ -534,7 +535,14 @@ export function matrix(
     if (f === 'whole' || f === 'equal') applyBudget(f)
     if (f === 'editing') editing = !editing
     if (f === 'sort') {
-      s.rows.sort((a, b) => (number(b, i) ?? -1) - (number(a, i) ?? -1))
+      ascending = sortedColumn === i && !ascending
+      s.rows.sort((a, b) => {
+        const left = number(a, i)
+        const right = number(b, i)
+        if (left == null || right == null)
+          return Number(left == null) - Number(right == null)
+        return ascending ? left - right : right - left
+      })
       return refresh(false, i)
     }
     if (f === 'addrow' || f === 'addcol') {

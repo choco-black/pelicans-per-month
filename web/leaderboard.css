@@ -8,13 +8,30 @@
 .rank-filters {
   gap: 10px;
 }
-#filterToggle {
-  display: none;
+.metric-tabs [aria-pressed='true']::after {
+  content: '↓';
+}
+.metric-tabs[data-direction='ascending'] [aria-pressed='true']::after {
+  content: '↑';
+}
+.results [aria-sort='ascending'] svg {
+  transform: rotate(180deg);
+}
+#filterToggle.filtered,
+#filterToggle[aria-expanded='true'] {
+  color: var(--accent);
+  border-color: var(--teal);
 }
 #filterOptions {
-  display: flex;
-  align-items: center;
-  gap: inherit;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+#filterOptions select {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 .search {
   min-height: 40px;
@@ -656,7 +673,7 @@
   .rank-context .row {
     gap: 12px;
   }
-  .rank-filters select {
+  #filterOptions select {
     font-size: 14px;
   }
   .search input {
@@ -677,21 +694,8 @@
     gap: 4px;
     padding-inline: 8px;
   }
-  #filterToggle.filtered,
-  #filterToggle[aria-expanded='true'] {
-    color: var(--accent);
-    border-color: var(--teal);
-  }
-  #filterToggle[aria-expanded='false'] + #filterOptions {
-    display: none;
-  }
   #filterOptions {
-    flex: 1 0 100%;
-    order: 2;
-  }
-  .rank-filters select {
-    flex: 1;
-    width: 40%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   #shareRank {
     order: 1;
