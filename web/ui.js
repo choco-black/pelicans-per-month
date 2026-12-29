@@ -177,6 +177,7 @@ export function toast(text) {
 }
 export async function share(tab, data) {
   const url = new URL(location.href)
+  url.searchParams.delete('role')
   url.hash = tab + '=' + encodeURIComponent(JSON.stringify(data))
   if (url.hash.length >= 100000)
     return toast('链接过长，请减少自定义行列或保存到本机')
