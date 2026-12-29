@@ -14,6 +14,7 @@ import {
 import { cents, sampleIndex } from './model.js'
 import { authorCount } from './attribution.js'
 import {
+  BUDGET_PRESETS,
   basePlanName,
   entryId,
   filterOptions,
@@ -105,6 +106,10 @@ export function leaderboard(data, links, compare, config) {
   const root = $('leaderboard')
   let state = rankingFilters(data, config)
   if (!data.some((r) => inRole(r.group[0], state.role))) state.role = 'all'
+  const extraBudgets =
+    state.ceiling != null && !BUDGET_PRESETS.includes(state.ceiling)
+      ? [state.ceiling]
+      : []
   const entries = new Map(data.map((r) => [entryId(r), r]))
   const selected = new Set(
     Array.isArray(config?.selected)
@@ -211,8 +216,24 @@ export function leaderboard(data, links, compare, config) {
     }
   }
 
+  function focusActivePill(containerId) {
+    const container = $(containerId)
+    const active = container?.querySelector('[aria-pressed=true]')
+    if (!active) return
+    if (container.scrollWidth > container.clientWidth) {
+      const left = active.offsetLeft - container.offsetLeft
+      const right = left + active.offsetWidth
+      if (left < container.scrollLeft) {
+        container.scrollLeft = Math.max(0, left - 12)
+      } else if (right > container.scrollLeft + container.clientWidth) {
+        container.scrollLeft = right - container.clientWidth + 12
+      }
+    }
+    active.focus({ preventScroll: true })
+  }
+
   function renderFilterControls() {
-    const available = filterOptions(data, state)
+    const available = filterOptions(data, state, { extraBudgets })
 
     $('roleTabs').innerHTML = available.roles
       .map(
@@ -382,9 +403,7 @@ export function leaderboard(data, links, compare, config) {
     if (tier) {
       state = stateForRole(data, state, tier.dataset.role)
       render()
-      $('roleTabs')
-        .querySelector('[aria-pressed=true]')
-        ?.focus({ preventScroll: true })
+      focusActivePill('roleTabs')
       return
     }
 
@@ -393,9 +412,7 @@ export function leaderboard(data, links, compare, config) {
       const val = effortBtn.dataset.effort
       state.effort = val && state.effort === val ? '' : val
       render()
-      $('effortPills')
-        .querySelector('[aria-pressed=true]')
-        ?.focus({ preventScroll: true })
+      focusActivePill('effortPills')
       return
     }
 
@@ -405,9 +422,7 @@ export function leaderboard(data, links, compare, config) {
       const val = raw ? Number(raw) : null
       state.ceiling = val != null && state.ceiling === val ? null : val
       render()
-      $('budgetPills')
-        .querySelector('[aria-pressed=true]')
-        ?.focus({ preventScroll: true })
+      focusActivePill('budgetPills')
       return
     }
 

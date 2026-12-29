@@ -158,6 +158,14 @@ test('search applies all terms, ignores punctuation and case, and combines exact
     rank({ best: true }).map((e) => e.row),
     [base, mini],
   )
+  // Legacy shared link with best: false preserves expanded effort rows
+  assert.equal(rankingFilters(rows, { best: false }).dedup, false)
+  assert.deepEqual(
+    rank({ best: false }).map((e) => e.row),
+    [base, fast, mini],
+  )
+  // Explicit dedup takes precedence over legacy best
+  assert.equal(rankingFilters(rows, { best: false, dedup: true }).dedup, true)
 })
 
 test('retain tied places across distinct groups and pick one winner per group', () => {
@@ -292,6 +300,16 @@ test('MiniMax 4x4=16 billing/period variants collapse to 4 rows with determinist
   )
   assert.equal(byUsd.length, 4)
   assert.ok(byUsd.every((e) => e.row.plan.endsWith('_cn_annual_offpeak') && e.variantCount === 4))
+
+  // Even when a search narrows to Annual variants, variantCount still reflects the full 4 sibling variants in the detail drawer
+  const annualSearch = rankRows(
+    minimaxRows,
+    rankingFilters(minimaxRows, { query: 'Explore Annual' }),
+  )
+  assert.equal(annualSearch.length, 1)
+  assert.equal(annualSearch[0].row.plan, 'minimax_m_plan_explore_cn_annual_offpeak')
+  assert.equal(annualSearch[0].variantCount, 4)
+  assert.equal(annualSearch[0].variantLabel, '年付 闲时')
 
   // dedup=false expands all 16 raw rows with variantCount=1
   const expanded = rankRows(
@@ -499,6 +517,14 @@ test('filterOptions cross-links model, client, tier, effort, and budget with zer
       [200, 2],
     ],
   )
+
+  // Non-preset shared ceiling survives when switching to another budget preset via extraBudgets
+  const withCustom = filterOptions(
+    pool,
+    rankingFilters(pool, { ceiling: 50 }),
+    { extraBudgets: [30] },
+  )
+  assert.ok(withCustom.budgets.some((b) => b.value === 30 && b.count === 2))
 })
 
 test('coverage keeps unpriced works available and never counts cross-client estimates as ranked plans', () => {

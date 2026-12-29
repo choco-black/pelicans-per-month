@@ -24,6 +24,7 @@
   border: 1px solid var(--line);
   border-radius: 13px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 .filter-row-primary {
@@ -32,6 +33,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px 14px;
+  min-width: 0;
 }
 .filter-selects {
   display: flex;
@@ -56,6 +58,7 @@
   gap: 8px 18px;
   padding-top: 9px;
   border-top: 1px solid #edf2f4;
+  min-width: 0;
 }
 .pill-group {
   display: flex;
@@ -129,9 +132,12 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 #app .filter-chip {
-  min-width: auto;
+  min-width: 0;
+  max-width: min(100%, 260px);
   min-height: 26px;
   height: 26px;
   padding: 0 8px 0 10px;
@@ -143,7 +149,14 @@
   font-weight: 600;
   gap: 4px;
 }
+.filter-chip span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 #app .filter-chip svg {
+  flex: none;
   width: 13px;
   height: 13px;
 }
@@ -211,6 +224,8 @@
 }
 .rank-context .context-left {
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 .rank-context .context-right {
   gap: 14px;

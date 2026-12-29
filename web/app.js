@@ -284,13 +284,16 @@ function start(data) {
         ? (s.duration_ms / 1000).toFixed(2) + ' 秒'
         : '耗时未知'
     const archived = archiveIds.has(s.sample)
-    const showNote = archived || (s.reasons || []).length > 0
+    const status = statusText(s)
+    const showNote = Boolean(
+      status && status !== s.harness && status !== '已参与排名',
+    )
     const prefix =
       total > 1
         ? `<strong>#${index + 1}</strong>${index === medianIndex ? '<span class="sample-median-tag">中位数</span>' : ''}`
         : ''
     return `<div class="sample-meta-head">${prefix}<span>${esc([dur, setupLabel, credit(s.author)].join(' · '))}</span></div>
-      ${showNote ? `<p class="sample-status-note${archived ? ' archived' : ''}">${esc(statusText(s))}</p>` : ''}
+      ${showNote ? `<p class="sample-status-note${archived ? ' archived' : ''}">${esc(status)}</p>` : ''}
       ${tokenGridHtml(s)}`
   }
 
@@ -386,7 +389,8 @@ function start(data) {
         }
         if (
           metaEl?.contains(document.activeElement) ||
-          foldsEl?.contains(document.activeElement)
+          foldsEl?.contains(document.activeElement) ||
+          sourceLinkEl?.contains(document.activeElement)
         ) {
           stopCarousel('正在浏览当前样本详情，自动轮播已暂停')
           return
@@ -435,7 +439,7 @@ function start(data) {
       if (sourceLinkEl) sourceLinkEl.href = sourceUrl(active)
     }
 
-    for (const panel of [metaEl, foldsEl]) {
+    for (const panel of [metaEl, foldsEl, sourceLinkEl]) {
       panel?.addEventListener('focusin', () => {
         if (timer != null) stopCarousel('正在浏览当前样本详情，自动轮播已暂停')
       })

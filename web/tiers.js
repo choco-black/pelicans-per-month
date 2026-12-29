@@ -6,6 +6,7 @@ const roles = new Map([
   ['claude-opus-5.5', 'flagship'],
   ['claude-opus-5', 'flagship'],
   ['claude-opus-4.8', 'flagship'],
+  ['claude-sonnet-5.6', 'flagship'],
   ['claude-sonnet-5.5', 'flagship'],
   ['claude-sonnet-5', 'flagship'],
   ['claude-fable-5.2', 'flagship'],

@@ -119,10 +119,10 @@ export function rankingFilters(data, config = {}) {
   const { metric, model, client, query, effort, ceiling, dedup, best } =
     config ?? {}
   // Default dedup is true (best effort + billing/time variant per base plan+model+client).
-  // Preserve shared URLs with dedup: false or legacy best: true.
+  // Preserve shared URLs with explicit dedup or legacy boolean best (including best: false).
   let resolvedDedup = true
   if (typeof dedup === 'boolean') resolvedDedup = dedup
-  else if (best === true) resolvedDedup = true
+  else if (typeof best === 'boolean') resolvedDedup = best
   return {
     role: resolveRole(
       data.map((r) => r.group[0]),
@@ -190,22 +190,21 @@ export function rankRows(data, state) {
     }
     const winners = []
     for (const bucket of groups.values()) {
-      const variantMap = new Map()
-      for (const b of bucket) {
-        if (!variantMap.has(b.row.plan)) variantMap.set(b.row.plan, b.row)
-      }
-      const bucketVariants = [...variantMap.values()]
       bucket.sort(
         (a, b) =>
           b.row[metric] - a.row[metric] ||
           variantPriority(a.row) - variantPriority(b.row) ||
           a.order - b.order,
       )
+      const winner = bucket[0].row
+      // Count sibling variants against full data so the table badge always
+      // matches the variant switcher shown in the detail drawer.
+      const fullVariants = planVariantsFor(data, winner)
       winners.push({
-        row: bucket[0].row,
+        row: winner,
         order: bucket[0].order,
-        variantCount: bucketVariants.length,
-        variantLabel: collapsedVariantLabel(bucket[0].row, bucketVariants),
+        variantCount: fullVariants.length,
+        variantLabel: collapsedVariantLabel(winner, fullVariants),
       })
     }
     winners.sort(
@@ -250,7 +249,7 @@ export function orderedEfforts(values) {
 
 // Compute dynamically cross-linked filter options so model/client dropdowns
 // never expose dead choices and tier/effort/budget pills show live counts.
-export function filterOptions(data, state) {
+export function filterOptions(data, state, { extraBudgets = [] } = {}) {
   const matcher = queryMatcher(state.query || '')
   const roleList = roleOptions(data.map((r) => r.group[0]))
   const roles = roleList.map(([id, label]) => ({
@@ -279,10 +278,16 @@ export function filterOptions(data, state) {
   const presetValues = BUDGET_PRESETS.filter((n) =>
     data.some((r) => r.usd <= n),
   )
-  if (state.ceiling != null && !presetValues.includes(state.ceiling)) {
-    presetValues.push(state.ceiling)
-    presetValues.sort((a, b) => a - b)
+  for (const extra of [...extraBudgets, state.ceiling]) {
+    if (
+      Number.isFinite(extra) &&
+      extra > 0 &&
+      !presetValues.includes(extra)
+    ) {
+      presetValues.push(extra)
+    }
   }
+  presetValues.sort((a, b) => a - b)
   const budgets = presetValues.map((value) => ({
     value,
     count: budgetPool.filter((r) => r.usd <= value).length,

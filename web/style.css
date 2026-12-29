@@ -386,6 +386,9 @@
 .drawer-fold > summary::-webkit-details-marker {
   display: none;
 }
+#app .drawer-fold > summary:focus-visible {
+  outline-offset: -3px;
+}
 .drawer-fold > summary::before {
   content: '▸';
   flex: none;
