@@ -1,0 +1,15 @@
+{
+  "spec": "v1",
+  "model": "claude-sonnet-5.6",
+  "harness": "claude-app",
+  "version": "unknown",
+  "setup": "custom",
+  "effort": "default",
+  "duration_ms": null,
+  "usage": {
+    "input": null,
+    "cache_read": null,
+    "cache_write": null,
+    "output": null
+  }
+}
