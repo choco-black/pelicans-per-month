@@ -40,12 +40,23 @@ jobs:
       - name: Install Playwright Chromium OS dependencies
         if: steps.playwright-cache.outputs.cache-hit == 'true'
         run: python -m playwright install-deps chromium
+      - name: Cache PPM browser evaluation results
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ppm-eval
+          key: ppm-eval-${{ runner.os }}-${{ hashFiles('svg_v1.py', 'render_probe.py', 'acceptance.py', 'requirements.txt') }}-${{ github.run_id }}
+          restore-keys: |
+            ppm-eval-${{ runner.os }}-${{ hashFiles('svg_v1.py', 'render_probe.py', 'acceptance.py', 'requirements.txt') }}-
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts && npm test
-      - run: python -m unittest -v && python ppm.py --require-browser
+      - run: python -m unittest -v
+      - name: Validate submissions with eval cache
+        env:
+          PPM_EVAL_CACHE_DIR: ~/.cache/ppm-eval
+        run: python ppm.py --require-browser
       - run: npm run build
   build:
     if: github.event_name != 'pull_request'
@@ -80,10 +91,18 @@ jobs:
       - name: Install Playwright Chromium OS dependencies
         if: steps.playwright-cache.outputs.cache-hit == 'true'
         run: python -m playwright install-deps chromium
+      - name: Cache PPM browser evaluation results
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ppm-eval
+          key: ppm-eval-${{ runner.os }}-${{ hashFiles('svg_v1.py', 'render_probe.py', 'acceptance.py', 'requirements.txt') }}-${{ github.run_id }}
+          restore-keys: |
+            ppm-eval-${{ runner.os }}-${{ hashFiles('svg_v1.py', 'render_probe.py', 'acceptance.py', 'requirements.txt') }}-
       - name: Merge intake locally at midnight or on manual dispatch
         if: github.event_name != 'push'
         env:
           PPM_REQUIRE_BROWSER: '1'
+          PPM_EVAL_CACHE_DIR: ~/.cache/ppm-eval
         run: bash daily.sh
       - uses: actions/checkout@v4
         with:
@@ -108,7 +127,7 @@ jobs:
           PPM_SUBMISSION_EMAIL: ${{ vars.PPM_SUBMISSION_EMAIL }}
         run: |
           python -m unittest -v
-          python ppm.py --require-browser .rap > report.json
+          PPM_EVAL_CACHE_DIR=~/.cache/ppm-eval python ppm.py --require-browser --preview-dir _site/previews .rap > report.json
           git -C .rap rev-parse HEAD > upstream.txt
           python build_site.py
           npm run build

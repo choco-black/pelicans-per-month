@@ -55,7 +55,9 @@ jobs:
             git fetch --no-tags --no-recurse-submodules origin "$BASE_SHA"
           fi
           git fetch --no-tags --no-recurse-submodules origin "refs/pull/$PR_NUMBER/head"
-          python -m unittest -q
+          if [ "$BASE_REF" = "main" ]; then
+            python -m unittest -q
+          fi
           python check_submission.py
   merge:
     needs: submission
@@ -69,29 +71,85 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - name: Recheck the live PR and merge only the validated commit
+      # Never check out the PR head or run any code from it.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Recheck live PR against latest submissions and squash-merge
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           number=$(jq -r '.number' "$GITHUB_EVENT_PATH")
-          old_base=$(jq -r '.pull_request.base.sha' "$GITHUB_EVENT_PATH")
-          route="repos/$GITHUB_REPOSITORY/pulls/$number"
-          gh api "$route" > "$RUNNER_TEMP/live.json"
-          if ! jq -e --slurpfile event "$GITHUB_EVENT_PATH" '
-            . as $now | $event[0].pull_request as $old |
-            .state == "open" and .draft == false and .base.ref == "submissions" and
-            .base.sha == $old.base.sha and
-            .user.id == $old.user.id and .head.sha == $old.head.sha and
-            .title == $old.title and .body == $old.body and .changed_files == 2
-          ' "$RUNNER_TEMP/live.json" >/dev/null; then
-            echo "::error::PR metadata or base changed since validation. Please re-run checks on the latest PR state."
-            exit 1
-          fi
-          live_ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/submissions" --jq .object.sha)
-          if [ "$live_ref" != "$old_base" ]; then
-            echo "::error::submissions branch advanced since validation ($old_base -> $live_ref). Please update or reopen the PR to re-run checks against the latest submissions."
-            exit 1
-          fi
           sha=$(jq -r '.pull_request.head.sha' "$GITHUB_EVENT_PATH")
-          gh api -X PUT "$route/merge" -f sha="$sha" -f merge_method=squash | jq -e '.merged == true'
+          route="repos/$GITHUB_REPOSITORY/pulls/$number"
+
+          verify_live_pr() {
+            gh api "$route" > "$RUNNER_TEMP/live.json"
+            if ! jq -e --slurpfile event "$GITHUB_EVENT_PATH" '
+              . as $now | $event[0].pull_request as $old |
+              .state == "open" and .draft == false and .base.ref == "submissions" and
+              .user.id == $old.user.id and .head.sha == $old.head.sha and
+              .title == $old.title and .body == $old.body and
+              .changed_files == $old.changed_files and
+              (.changed_files >= 2 and .changed_files <= 20 and (.changed_files % 2) == 0)
+            ' "$RUNNER_TEMP/live.json" >/dev/null; then
+              echo "::error::PR metadata or changed files changed since validation. Please re-run checks on the latest PR state."
+              exit 1
+            fi
+          }
+
+          recheck_latest_submissions() {
+            git fetch --no-tags --no-recurse-submodules origin +refs/heads/submissions:refs/remotes/origin/submissions
+            if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+              git fetch --no-tags --no-recurse-submodules origin "$BASE_SHA"
+            fi
+            git fetch --no-tags --no-recurse-submodules origin "refs/pull/$PR_NUMBER/head"
+            python check_submission.py --merge-recheck
+          }
+
+          verify_live_pr
+          recheck_latest_submissions
+
+          merged=0
+          for attempt in 1 2 3; do
+            checked_base=$(git rev-parse refs/remotes/origin/submissions)
+            live_base=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/submissions" --jq .object.sha)
+            if [ "$live_base" != "$checked_base" ]; then
+              echo "submissions branch moved during recheck ($checked_base -> $live_base); rechecking (attempt $attempt/3)..." >&2
+              if [ "$attempt" -lt 3 ]; then
+                verify_live_pr
+                recheck_latest_submissions
+                continue
+              fi
+              echo "::error::submissions branch moved during final merge check ($checked_base -> $live_base)."
+              exit 1
+            fi
+            out=""
+            rc=0
+            out=$(gh api -X PUT "$route/merge" -f sha="$sha" -f merge_method=squash 2>&1) || rc=$?
+            if [ "$rc" -eq 0 ] && jq -e '.merged == true' <<< "$out" >/dev/null 2>&1; then
+              merged=1
+              break
+            fi
+            printf '%s\n' "$out" >&2
+            if [ "$attempt" -lt 3 ] && grep -Eiq 'HTTP 40[59]|mergeable|try again|base branch was modified' <<< "$out"; then
+              echo "Merge attempt $attempt/3 hit transient state; rechecking and retrying in 3s..." >&2
+              sleep 3
+              verify_live_pr
+              recheck_latest_submissions
+              continue
+            fi
+            break
+          done
+          if [ "$merged" -ne 1 ]; then
+            echo "::error::Failed to squash-merge validated PR #$number ($sha)."
+            exit 1
+          fi
