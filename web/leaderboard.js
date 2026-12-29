@@ -8,21 +8,23 @@ import {
   quantity,
   share,
   toast,
-  unique,
   usd,
   model,
 } from './ui.js'
 import { cents, sampleIndex } from './model.js'
 import { authorCount } from './attribution.js'
 import {
+  BUDGET_PRESETS,
+  basePlanName,
   entryId,
+  filterOptions,
   metrics,
-  orderedEfforts,
   queryMatcher,
   rankingFilters,
   rankRows,
+  stateForRole,
 } from './ranking.js'
-import { selectRole, roleBar, roleTag, showRoles } from './model-guide.js'
+import { roleTag, showRoles } from './model-guide.js'
 import { inRole, modelRole, roleName, roleNames } from './tiers.js'
 
 const name = (r) => label(r) + ' · ' + r.group[2]
@@ -35,7 +37,7 @@ function methodology(repo) {
       <dt>月产量</dt><dd>单份月额度 ÷ 单只加权消耗中位数，向下取整。含返工，不计限速。</dd>
       <dt>每美元产量</dt><dd>取整前月产量 ÷ 美元月费。</dd>
       <dt>每小时产量</dt><dd>3,600 秒 ÷ 单实例耗时中位数（秒）。</dd>
-      <dt>排名</dt><dd>当前筛选内产量最高为第一，同值并列。再次点击同一指标可切换升降序，名次不变。共享额度不可叠加。</dd>
+      <dt>排名与去重</dt><dd>当前筛选内产量最高为第一，同值并列。再次点击同一指标可切换升降序，名次不变。默认「合并同套餐档位与变体」按基础套餐 + 模型 + 客户端保留当前指标最优行（同值优先月付、标准/忙时），取消勾选可展开全部档位与计费/时段变体。共享额度不可叠加。</dd>
     </dl>
     <div class="row"><a href="${repo}/blob/main/SPEC.md">完整计算规范 ↗</a><a href="report.json">数据 JSON</a></div>
   </div>`,
@@ -103,32 +105,19 @@ function sideBySide(rows, { thumbnail, detail, openGallery, look }, compare) {
 export function leaderboard(data, links, compare, config) {
   const root = $('leaderboard')
   let state = rankingFilters(data, config)
-  const roles = roleBar(data, links.models)
   if (!data.some((r) => inRole(r.group[0], state.role))) state.role = 'all'
+  const extraBudgets =
+    state.ceiling != null && !BUDGET_PRESETS.includes(state.ceiling)
+      ? [state.ceiling]
+      : []
   const entries = new Map(data.map((r) => [entryId(r), r]))
   const selected = new Set(
     Array.isArray(config?.selected)
       ? config.selected.filter((id) => entries.has(id)).slice(0, 4)
       : [],
   )
-  const models = unique(data.map((r) => r.group[0])).sort()
-  const clients = unique(data.map((r) => r.group[1])).sort()
-  const hasFilters = () =>
-    !!(state.model || state.client || state.effort || state.ceiling)
-  const efforts = orderedEfforts(data.map((r) => r.group[2]))
-  const prices = unique([
-    20,
-    50,
-    100,
-    200,
-    ...data.map((r) => Math.ceil(r.usd)),
-    state.ceiling,
-  ])
-    .filter(
-      (n) => n > 0 && (n === state.ceiling || data.some((r) => r.usd <= n)),
-    )
-    .sort((a, b) => a - b)
-  root.innerHTML = `${roles}<div class="rank-tools line">
+
+  root.innerHTML = `<div class="rank-tools line">
     <div class="metric-tabs switch" role="group" aria-label="排行指标">
       ${metrics
         .map(
@@ -139,21 +128,41 @@ export function leaderboard(data, links, compare, config) {
     </div>
     <div class="rank-filters row">
       <label class="search">${icon('search')}<input id="searchRank" type="search" maxlength="100" aria-label="搜索套餐、模型或客户端" placeholder="搜索套餐、模型或客户端" value="${esc(state.query)}"></label>
-      <button class="btn" id="filterToggle" aria-expanded="${hasFilters()}" aria-controls="filterOptions">${icon('sliders-horizontal')} 筛选</button>
       <button class="btn" id="shareRank" aria-label="分享当前榜单" title="分享当前榜单">${icon('share-2')}</button>
     </div>
   </div>
-  <div id="filterOptions" ${hasFilters() ? '' : 'hidden'}>
-    <select id="rankModel" aria-label="筛选模型">${opts([['', '全部模型'], ...models.map((id) => [id, model(id)])], state.model)}</select>
-    <select id="rankClient" aria-label="筛选客户端">${opts([['', '全部客户端'], ...clients], state.client)}</select>
-    <select id="rankEffort" aria-label="筛选思考档">${opts([['', '全部思考档'], ...efforts], state.effort)}</select>
-    <select id="rankPrice" aria-label="筛选单份月费上限">${opts([['', '月费不限'], ...prices.map((n) => [n, '月费 ≤ ' + usd(Math.round(n * 100))])], state.ceiling)}</select>
+  <div class="rank-filter-bar" aria-label="快速筛选">
+    <div class="filter-row-primary">
+      <div id="roleTabs" class="filter-pills tier-pills" role="group" aria-label="按模型定位筛选"></div>
+      <div class="filter-selects">
+        <select id="rankModel" aria-label="筛选模型"></select>
+        <select id="rankClient" aria-label="筛选客户端"></select>
+      </div>
+    </div>
+    <div class="filter-row-pills">
+      <div class="pill-group">
+        <span class="pill-label">思考档</span>
+        <div id="effortPills" class="filter-pills" role="group" aria-label="按思考档筛选"></div>
+      </div>
+      <div class="pill-group">
+        <span class="pill-label">月费</span>
+        <div id="budgetPills" class="filter-pills" role="group" aria-label="按单份月费上限筛选"></div>
+      </div>
+    </div>
   </div>
   <div class="rank-context line">
-    <div class="row"><span id="rankCount" role="status"></span><button id="clearRank" class="text-link">清除筛选</button>
-      <label><input type="checkbox" id="bestOnly" ${state.best ? 'checked' : ''}>每套餐只看最高</label></div>
-    <div class="row"><button class="text-link" id="listGallery">${icon('images')} <span></span></button>
-      <button class="text-link" id="aboutRank">${icon('circle-help')} 统计口径</button></div>
+    <div class="row context-left">
+      <span id="rankCount" role="status"></span>
+      <div id="activeChips" class="active-chips" hidden></div>
+      <button id="clearRank" class="text-link" hidden>清除筛选</button>
+    </div>
+    <div class="row context-right">
+      <label class="dedup-toggle"><input type="checkbox" id="dedupToggle" ${state.dedup ? 'checked' : ''}>合并同套餐档位与变体</label>
+      <button class="text-link" id="listGallery">${icon('images')} <span></span></button>
+      <button class="text-link" id="rolesHelp">${icon('layers')} 模型覆盖</button>
+      <button class="text-link" id="look" ${links.models.length < 2 ? 'hidden' : ''}>${icon('git-compare-arrows')} 作品对照</button>
+      <button class="text-link" id="aboutRank">${icon('circle-help')} 统计口径</button>
+    </div>
   </div>
   <div class="rank-surface">
     <table class="results">
@@ -176,13 +185,19 @@ export function leaderboard(data, links, compare, config) {
 
   let result = []
   function rowHtml(entry, i) {
-    const { row: r, place } = entry
+    const { row: r, place, variantCount, variantLabel } = entry
     const [id, client, effort] = r.group
+    const groupedVariants = state.dedup && variantCount > 1
+    const displayPlan = groupedVariants ? basePlanName(r) : r.plan_name
+    const vLabel = groupedVariants ? variantLabel : ''
+    const variantBadge = groupedVariants
+      ? `<span class="variant-tag" title="当前展示「${esc(vLabel)}」变体，点击详情可切换全部 ${variantCount} 个计费/时段变体">${esc(vLabel)} · ${variantCount} 变体</span>`
+      : ''
     return `<tr data-index="${i}">
       <td class="place"><span data-place="${place}">${place}</span></td>
       <th scope="row" class="plan-col"><button class="view-plan" aria-label="查看 ${esc(name(r))} 详情">
         ${links.thumbnail(r)}
-        <span><strong>${esc(r.plan_name)}</strong>${state.role === 'all' ? roleTag(id) : ''}<small>${esc(model(id))} · ${esc(client)}</small></span>
+        <span><strong>${esc(displayPlan)}</strong>${variantBadge}${state.role === 'all' ? roleTag(id) : ''}<small>${esc(model(id))} · ${esc(client)}</small></span>
       </button></th>
       <td class="effort"><span>${esc(effort)}</span></td>
       <td class="cost">${usd(cents(r))}<span class="compact-unit">/月</span></td>
@@ -190,6 +205,7 @@ export function leaderboard(data, links, compare, config) {
       <td class="pick"><button aria-label="对比 ${esc(name(r))}" aria-pressed="${selected.has(entryId(r))}" title="加入或移出对比">${icon('plus')}${icon('check')}</button></td>
     </tr>`
   }
+
   function updatePicked() {
     $('picked').hidden = !selected.size
     $('comparePicked').disabled = selected.size < 2
@@ -199,8 +215,95 @@ export function leaderboard(data, links, compare, config) {
       b.setAttribute('aria-pressed', selected.has(entryId(result[index].row)))
     }
   }
+
+  function focusActivePill(containerId) {
+    const container = $(containerId)
+    const active = container?.querySelector('[aria-pressed=true]')
+    if (!active) return
+    if (container.scrollWidth > container.clientWidth) {
+      const left = active.offsetLeft - container.offsetLeft
+      const right = left + active.offsetWidth
+      if (left < container.scrollLeft) {
+        container.scrollLeft = Math.max(0, left - 12)
+      } else if (right > container.scrollLeft + container.clientWidth) {
+        container.scrollLeft = right - container.clientWidth + 12
+      }
+    }
+    active.focus({ preventScroll: true })
+  }
+
+  function renderFilterControls() {
+    const available = filterOptions(data, state, { extraBudgets })
+
+    $('roleTabs').innerHTML = available.roles
+      .map(
+        ({ id, label: text, count }) =>
+          `<button type="button" class="pill" data-role="${id}" aria-pressed="${state.role === id}">${esc(text)}<span>${count}</span></button>`,
+      )
+      .join('')
+
+    const modelList =
+      state.model && !available.models.includes(state.model)
+        ? [state.model, ...available.models].sort()
+        : available.models
+    $('rankModel').innerHTML = opts(
+      [['', '全部模型'], ...modelList.map((id) => [id, model(id)])],
+      state.model,
+    )
+    $('rankModel').value = state.model
+
+    const clientList =
+      state.client && !available.clients.includes(state.client)
+        ? [state.client, ...available.clients].sort()
+        : available.clients
+    $('rankClient').innerHTML = opts(
+      [['', '全部客户端'], ...clientList],
+      state.client,
+    )
+    $('rankClient').value = state.client
+
+    $('effortPills').innerHTML = [
+      `<button type="button" class="pill" data-effort="" aria-pressed="${!state.effort}">全部档位</button>`,
+      ...available.efforts.map(({ id, count }) => {
+        const active = state.effort === id
+        return `<button type="button" class="pill" data-effort="${esc(id)}" aria-pressed="${active}" ${!active && count === 0 ? 'disabled' : ''}>${esc(id)}</button>`
+      }),
+    ].join('')
+
+    $('budgetPills').innerHTML = [
+      `<button type="button" class="pill" data-budget="" aria-pressed="${state.ceiling == null}">月费不限</button>`,
+      ...available.budgets.map(({ value, count }) => {
+        const active = state.ceiling === value
+        const labelText = '≤' + usd(Math.round(value * 100))
+        return `<button type="button" class="pill" data-budget="${value}" aria-pressed="${active}" ${!active && count === 0 ? 'disabled' : ''}>${esc(labelText)}</button>`
+      }),
+    ].join('')
+
+    const chips = []
+    if (state.role !== 'all')
+      chips.push(['role', roleNames[state.role] || state.role])
+    if (state.effort) chips.push(['effort', state.effort])
+    if (state.ceiling != null)
+      chips.push(['ceiling', '≤' + usd(Math.round(state.ceiling * 100))])
+    if (state.model) chips.push(['model', model(state.model)])
+    if (state.client) chips.push(['client', state.client])
+    if (state.query.trim()) chips.push(['query', '“' + state.query.trim() + '”'])
+
+    const chipsEl = $('activeChips')
+    chipsEl.hidden = !chips.length
+    chipsEl.innerHTML = chips
+      .map(
+        ([field, text]) =>
+          `<button type="button" class="filter-chip" data-clear="${field}" aria-label="移除筛选 ${esc(text)}"><span>${esc(text)}</span>${icon('x')}</button>`,
+      )
+      .join('')
+    $('clearRank').hidden = !(chips.length || !state.dedup)
+    $('dedupToggle').checked = state.dedup
+  }
+
   function render() {
     result = rankRows(data, state)
+    renderFilterControls()
     const rows = result.map(({ row }) => row)
     const count = sampleIndex(rows).size
     const direction = state.ascending ? 'ascending' : 'descending'
@@ -225,8 +328,6 @@ export function leaderboard(data, links, compare, config) {
       '入榜样本（' + count + '）'
     $('listGallery').title = '查看 ' + count + ' 份入榜样本'
     $('listGallery').disabled = !count
-    $('clearRank').hidden = !(state.query || hasFilters() || state.best)
-    $('filterToggle').classList.toggle('filtered', hasFilters())
     $('rankEmpty').hidden = !!rows.length
     root.querySelector('.results').hidden = !rows.length
     $('backTop').hidden = !rows.length
@@ -268,27 +369,63 @@ export function leaderboard(data, links, compare, config) {
     }
     updatePicked()
   }
+
   function clear() {
-    const { metric, role, ascending } = state
-    state = rankingFilters(data, { metric, role, ascending })
+    const { metric, ascending } = state
+    state = rankingFilters(data, { metric, ascending })
     $('searchRank').value = ''
-    for (const field of $('filterOptions').children) field.value = ''
-    $('bestOnly').checked = false
     render()
     $('searchRank').focus()
   }
+
   // The section stays mounted across tabs. Replace handlers on a new shared view.
   root.onclick = (event) => {
     const unpriced = event.target.closest('[data-gallery]')
     if (unpriced) return links.showModel(unpriced.dataset.gallery)
-    const tier = event.target.closest('[data-role]')
-    if (tier) {
-      state.role = tier.dataset.role
-      selectRole(state.role)
+
+    const clearChip = event.target.closest('[data-clear]')
+    if (clearChip) {
+      const field = clearChip.dataset.clear
+      if (field === 'role') state.role = 'all'
+      else if (field === 'effort') state.effort = ''
+      else if (field === 'ceiling') state.ceiling = null
+      else if (field === 'model') state.model = ''
+      else if (field === 'client') state.client = ''
+      else if (field === 'query') {
+        state.query = ''
+        $('searchRank').value = ''
+      }
       render()
-      $('roleTabs').querySelector('[aria-pressed=true]').focus()
       return
     }
+
+    const tier = event.target.closest('[data-role]')
+    if (tier) {
+      state = stateForRole(data, state, tier.dataset.role)
+      render()
+      focusActivePill('roleTabs')
+      return
+    }
+
+    const effortBtn = event.target.closest('[data-effort]')
+    if (effortBtn) {
+      const val = effortBtn.dataset.effort
+      state.effort = val && state.effort === val ? '' : val
+      render()
+      focusActivePill('effortPills')
+      return
+    }
+
+    const budgetBtn = event.target.closest('[data-budget]')
+    if (budgetBtn) {
+      const raw = budgetBtn.dataset.budget
+      const val = raw ? Number(raw) : null
+      state.ceiling = val != null && state.ceiling === val ? null : val
+      render()
+      focusActivePill('budgetPills')
+      return
+    }
+
     const sort = event.target.closest('[data-metric]')
     if (sort) {
       state.ascending = state.metric === sort.dataset.metric && !state.ascending
@@ -296,6 +433,7 @@ export function leaderboard(data, links, compare, config) {
       render()
       return
     }
+
     const tr = event.target.closest('[data-index]')
     if (!tr) return
     const { row } = result[tr.dataset.index]
@@ -307,24 +445,19 @@ export function leaderboard(data, links, compare, config) {
     else selected.add(id)
     updatePicked()
   }
-  $('bestOnly').onchange =
-    $('filterOptions').onchange =
+
+  $('dedupToggle').onchange =
+    $('rankModel').onchange =
+    $('rankClient').onchange =
     $('searchRank').oninput =
       () => {
         state.query = $('searchRank').value
         state.model = $('rankModel').value
         state.client = $('rankClient').value
-        state.effort = $('rankEffort').value
-        state.ceiling = Number($('rankPrice').value) || null
-        state.best = $('bestOnly').checked
+        state.dedup = $('dedupToggle').checked
         render()
       }
-  $('filterToggle').onclick = (e) => {
-    const b = e.currentTarget
-    const panel = $('filterOptions')
-    panel.hidden = !panel.hidden
-    b.setAttribute('aria-expanded', !panel.hidden)
-  }
+
   $('shareRank').onclick = () =>
     share('rank', { ...state, selected: [...selected] })
   $('aboutRank').onclick = () => methodology(links.repo)
@@ -349,6 +482,5 @@ export function leaderboard(data, links, compare, config) {
       links,
       compare,
     )
-  selectRole(state.role)
   render()
 }

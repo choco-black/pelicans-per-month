@@ -28,6 +28,7 @@ import { orderedEfforts } from './ranking.js'
 import {
   inRole,
   modelRole,
+  normalizeRole,
   resolveRole,
   roleName,
   roleOptions,
@@ -123,11 +124,12 @@ export function matrix(
         cells: cols.map((_, j) => validFields(r.cells?.[j])),
       }))
     if (!rows.length) return
+    const reqRole = normalizeRole(v.role)
     return {
       rows,
       cols,
       global: validFields(v.global),
-      role: roles.some(([id]) => id === v.role) ? v.role : 'all',
+      role: reqRole && roles.some(([id]) => id === reqRole) ? reqRole : 'all',
       budget: clamp(v.budget, 10000000),
       mode: ['whole', 'equal'].includes(v.mode) ? v.mode : 'manual',
       metric: metrics.some(([m]) => m === v.metric) ? v.metric : 'ppm',

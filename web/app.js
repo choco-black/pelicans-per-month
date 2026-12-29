@@ -16,7 +16,7 @@ import {
 } from './ui.js'
 import { sampleIndex, partitionWorks, cents, stripPreviewUrl } from './model.js'
 import { cacheInfo } from './cache.js'
-import { telemetrySection, telemetrySummary } from './telemetry.js'
+import { telemetryFold, telemetrySummary } from './telemetry.js'
 import { board } from './board.js'
 import { matrix } from './matrix.js'
 
@@ -30,7 +30,11 @@ import {
   onPauseChange,
 } from './cover.js'
 import { leaderboard } from './leaderboard.js'
-import { orderedEfforts } from './ranking.js'
+import {
+  orderedEfforts,
+  planVariantsFor,
+  variantSwitcherLabel,
+} from './ranking.js'
 import { coverage, inRole, roleName, roleOptions } from './tiers.js'
 import { compareArt } from './art-compare.js'
 import { credit, authorCount } from './attribution.js'
@@ -85,19 +89,24 @@ function gateList(s) {
   )
 }
 
-function usageSummary(s) {
+const compactRate = (n) => (n >= 1 ? n.toFixed(2) : n.toFixed(3))
+const sourceUrl = (s) =>
+  `${repo}/blob/main/submissions/${encodeURIComponent(s.sample)}/pelican.html`
+
+function tokenGridHtml(s) {
   const u = s.usage || {}
-  const parts = [
+  const cols = [
     ['input', '输入'],
     ['cache_read', '缓存读'],
     ['cache_write', '缓存写'],
     ['output', '输出'],
-  ].map(([k, name]) => `${name} ${u[k] != null ? fmt(u[k]) : '—'}`)
-  const dur =
-    s.duration_ms != null
-      ? (s.duration_ms / 1000).toFixed(2) + ' 秒'
-      : '耗时未知'
-  return parts.join(' · ') + '<br>' + dur
+  ]
+    .map(
+      ([k, name]) =>
+        `<div><dt>${name}</dt><dd>${u[k] != null ? fmt(u[k]) : '—'}</dd></div>`,
+    )
+    .join('')
+  return `<dl class="token-grid" aria-label="Token 用量">${cols}</dl>`
 }
 
 function start(data) {
@@ -261,74 +270,75 @@ function start(data) {
   artworkControls(reduce)
   const CAROUSEL_MS = 6000
 
-  function sampleStatusHtml(index, total, medianIndex) {
+  function sampleStatusText(index, total, medianIndex) {
     return (
-      `<strong>第 ${index + 1} / ${total} 份</strong>` +
-      (index === medianIndex
-        ? '<span class="sample-median-tag">中位数代表</span>'
-        : '')
+      `第 ${index + 1} / ${total} 份样本` +
+      (index === medianIndex ? '（中位数代表）' : '')
     )
   }
 
-  function workCardHtml(s) {
+  function sampleMetaHtml(s, { index = 0, total = 1, medianIndex = 0 } = {}) {
     const setupLabel = s.setup === 'clean' ? '纯净环境' : '非纯净环境'
+    const dur =
+      s.duration_ms != null
+        ? (s.duration_ms / 1000).toFixed(2) + ' 秒'
+        : '耗时未知'
     const archived = archiveIds.has(s.sample)
-    return `<article class="entry work-detail${archived ? ' archived' : ''}">
-      ${preview(s)}
-      <strong>${esc(s.model)}</strong>
-      <small>${esc([roleName(s.model), s.harness, s.effort, setupLabel, credit(s.author)].join(' · '))}</small>
-      <p>${esc(statusText(s))}</p>
-      <small>${usageSummary(s)}</small>
-      ${telemetrySection(s.profile)}
-      <details open><summary>6 帧总览</summary>${stripPreview(s)}</details>
-      <details${archived ? ' open' : ''}><summary>${esc(gateSummary(s))}</summary>${gateList(s)}</details>
-      <a href="${repo}/blob/main/submissions/${encodeURIComponent(s.sample)}/pelican.html">作品源码 ↗</a>
-    </article>`
+    const status = statusText(s)
+    const showNote = Boolean(
+      status && status !== s.harness && status !== '已参与排名',
+    )
+    const prefix =
+      total > 1
+        ? `<strong>#${index + 1}</strong>${index === medianIndex ? '<span class="sample-median-tag">中位数</span>' : ''}`
+        : ''
+    return `<div class="sample-meta-head">${prefix}<span>${esc([dur, setupLabel, credit(s.author)].join(' · '))}</span></div>
+      ${showNote ? `<p class="sample-status-note${archived ? ' archived' : ''}">${esc(status)}</p>` : ''}
+      ${tokenGridHtml(s)}`
   }
 
-  function sampleStageHtml(
-    samples,
-    weights = null,
-    presetMedian = null,
-    renderItem = workCardHtml,
-  ) {
-    if (!samples.length) return ''
-    if (samples.length === 1) return renderItem(samples[0])
-    const medianIndex =
-      presetMedian != null
-        ? presetMedian
-        : Math.max(0, pickMedianIndex(samples, weights))
+  function sampleFoldsHtml(s, { openStrip = false, includeCache = false } = {}) {
+    const archived = archiveIds.has(s.sample)
+    const plans = includeCache
+      ? ranked.filter((r) => r.samples.includes(s.sample))
+      : []
+    return `${includeCache ? cacheInfo([s], plans) : ''}
+      <details class="drawer-fold"${openStrip ? ' open' : ''}><summary><span class="fold-title">6 帧总览</span></summary><div class="fold-body">${stripPreview(s)}</div></details>
+      <details class="drawer-fold"${archived ? ' open' : ''}><summary><span class="fold-title">${esc(gateSummary(s))}</span></summary><div class="fold-body">${gateList(s)}</div></details>
+      ${telemetryFold(s.profile)}`
+  }
+
+  function sampleSwitcherHtml(samples, medianIndex) {
+    if (samples.length <= 1) return ''
     const pills = samples
       .map((s, i) => {
         const isMed = i === medianIndex
         return `<button type="button" class="sample-pill${isMed ? ' is-median' : ''}" data-sample-index="${i}" aria-pressed="${isMed}" aria-label="第 ${i + 1} 份样本${isMed ? '，中位数代表' : ''}" title="${esc(samplePillTitle(s, isMed))}">#${i + 1}${isMed ? '<span>中位数</span>' : ''}</button>`
       })
       .join('')
-    return `<section class="sample-stage" aria-label="多样本作品切换">
-      <div class="sample-switcher">
-        <div class="sample-switcher-head">
-          <div class="sample-switcher-status" role="status" aria-live="polite">${sampleStatusHtml(medianIndex, samples.length, medianIndex)}</div>
-          <div class="sample-switcher-actions">
-            <button type="button" class="sample-nav" data-sample-step="-1" aria-label="上一份样本" title="上一份样本">${icon('arrow-left')}</button>
-            <button type="button" class="sample-nav" data-sample-step="1" aria-label="下一份样本" title="下一份样本">${icon('arrow-right')}</button>
-            <button type="button" class="btn sample-carousel-toggle" data-sample-carousel aria-pressed="false" title="开启 6 秒自动轮播">${icon('play')}<span>6 秒轮播</span></button>
-          </div>
-        </div>
-        <div class="sample-carousel-note" hidden></div>
+    return `<div class="sample-switcher">
+      <div class="sample-switcher-bar">
+        <button type="button" class="sample-nav" data-sample-step="-1" aria-label="上一份样本" title="上一份样本">${icon('arrow-left')}</button>
         <div class="sample-pills" role="group" aria-label="选择样本">${pills}</div>
+        <button type="button" class="sample-nav" data-sample-step="1" aria-label="下一份样本" title="下一份样本">${icon('arrow-right')}</button>
+        <button type="button" class="btn sample-carousel-toggle" data-sample-carousel aria-pressed="false" title="开启 6 秒自动轮播">${icon('play')}<span>6秒轮播</span></button>
       </div>
-      <div class="sample-stage-card">${renderItem(samples[medianIndex])}</div>
-    </section>`
+      <div class="sample-switcher-status sr-only" role="status" aria-live="polite">${esc(sampleStatusText(medianIndex, samples.length, medianIndex))}</div>
+      <div class="sample-carousel-note" hidden></div>
+    </div>`
   }
 
-  function mountSampleStage(samples, medianIndex, renderItem = workCardHtml) {
+  function mountSampleStage(samples, medianIndex, { includeCache = false } = {}) {
     if (samples.length <= 1) return
     const stage = $('content').querySelector('.sample-stage')
     if (!stage) return
     const statusEl = stage.querySelector('.sample-switcher-status')
     const noteEl = stage.querySelector('.sample-carousel-note')
     const pillsEl = stage.querySelector('.sample-pills')
-    const stageCardEl = stage.querySelector('.sample-stage-card')
+    const artworkEl = stage.querySelector('.stage-artwork')
+    const metaEl = stage.querySelector('.stage-sample-meta')
+    const foldsEl = stage.querySelector('.stage-sample-folds')
+    const sourceLinkEl = stage.querySelector('.stage-source-link')
     const carouselBtn = stage.querySelector('[data-sample-carousel]')
     let current = medianIndex
     let timer = null
@@ -355,7 +365,7 @@ function start(data) {
       }
       if (carouselBtn) {
         carouselBtn.setAttribute('aria-pressed', 'false')
-        carouselBtn.innerHTML = `${icon('play')}<span>6 秒轮播</span>`
+        carouselBtn.innerHTML = `${icon('play')}<span>6秒轮播</span>`
         carouselBtn.title = '开启 6 秒自动轮播'
       }
       setNote(note, options)
@@ -377,8 +387,12 @@ function start(data) {
           })
           return
         }
-        if (stageCardEl.contains(document.activeElement)) {
-          stopCarousel('正在浏览当前作品详情，自动轮播已暂停')
+        if (
+          metaEl?.contains(document.activeElement) ||
+          foldsEl?.contains(document.activeElement) ||
+          sourceLinkEl?.contains(document.activeElement)
+        ) {
+          stopCarousel('正在浏览当前样本详情，自动轮播已暂停')
           return
         }
         select(current + 1, { fromCarousel: true })
@@ -399,22 +413,37 @@ function start(data) {
     function select(nextIndex, { fromCarousel = false } = {}) {
       if (!fromCarousel) stopCarousel()
       current = ((nextIndex % samples.length) + samples.length) % samples.length
-      statusEl.innerHTML = sampleStatusHtml(
+      const active = samples[current]
+      statusEl.textContent = sampleStatusText(
         current,
         samples.length,
         medianIndex,
       )
       for (const pill of pillsEl.querySelectorAll('[data-sample-index]')) {
-        const active = Number(pill.dataset.sampleIndex) === current
-        pill.setAttribute('aria-pressed', active)
-        if (active) revealPill(pill)
+        const isCurrent = Number(pill.dataset.sampleIndex) === current
+        pill.setAttribute('aria-pressed', isCurrent)
+        if (isCurrent) revealPill(pill)
       }
-      stageCardEl.innerHTML = renderItem(samples[current])
+      if (artworkEl) artworkEl.innerHTML = preview(active, { eager: true })
+      if (metaEl)
+        metaEl.innerHTML = sampleMetaHtml(active, {
+          index: current,
+          total: samples.length,
+          medianIndex,
+        })
+      if (foldsEl)
+        foldsEl.innerHTML = sampleFoldsHtml(active, {
+          openStrip: false,
+          includeCache,
+        })
+      if (sourceLinkEl) sourceLinkEl.href = sourceUrl(active)
     }
 
-    stageCardEl.addEventListener('focusin', () => {
-      if (timer != null) stopCarousel('正在浏览当前作品详情，自动轮播已暂停')
-    })
+    for (const panel of [metaEl, foldsEl, sourceLinkEl]) {
+      panel?.addEventListener('focusin', () => {
+        if (timer != null) stopCarousel('正在浏览当前样本详情，自动轮播已暂停')
+      })
+    }
 
     stage.onclick = (e) => {
       const resumeBtn = e.target.closest('[data-resume-play]')
@@ -480,50 +509,170 @@ function start(data) {
     })
   }
 
-  function workWithCacheHtml(s) {
-    const plans = ranked.filter((r) => r.samples.includes(s.sample))
-    return workCardHtml(s) + cacheInfo([s], plans)
-  }
-
   function work(s) {
-    const heading = archiveIds.has(s.sample)
-      ? '实验记录详情（未达标归档）'
-      : '作品详情'
-    drawer(heading, workWithCacheHtml(s))
+    const archived = archiveIds.has(s.sample)
+    const heading = archived ? '实验记录详情（未达标归档）' : model(s.model)
+    const subtitleParts = archived
+      ? [model(s.model), roleName(s.model), s.harness, s.effort]
+      : [roleName(s.model), s.harness, s.effort]
+    drawer(
+      heading,
+      `<article class="sample-stage work-drawer${archived ? ' archived' : ''}">
+        <p class="detail-subtitle">${esc(subtitleParts.join(' · '))}</p>
+        <div class="stage-visual">
+          <div class="stage-artwork">${preview(s, { eager: true })}</div>
+        </div>
+        <div class="stage-sample-meta">${sampleMetaHtml(s)}</div>
+        <div class="drawer-folds">
+          ${sampleFoldsHtml(s, { openStrip: true, includeCache: true })}
+        </div>
+        <div class="drawer-footer row">
+          <a class="stage-source-link" href="${sourceUrl(s)}">作品源码 ↗</a>
+        </div>
+      </article>`,
+    )
   }
 
   function workGroup(g) {
     if (g.count <= 1) return work(g.samples[0])
+    const active = g.samples[g.medianIndex]
     drawer(
       `${model(g.model)} · ${g.effort}`,
-      `<p class="detail-subtitle">${esc([roleName(g.model), g.harness, g.count + ' 份样本', groupAuthorsLabel(g.samples)].join(' · '))}</p>
-      ${sampleStageHtml(g.samples, null, g.medianIndex, workWithCacheHtml)}`,
+      `<article class="sample-stage work-drawer">
+        <p class="detail-subtitle">${esc([roleName(g.model), g.harness, g.count + ' 份样本', groupAuthorsLabel(g.samples)].join(' · '))}</p>
+        <div class="stage-visual">
+          <div class="stage-artwork">${preview(active, { eager: true })}</div>
+          ${sampleSwitcherHtml(g.samples, g.medianIndex)}
+        </div>
+        <div class="stage-sample-meta">${sampleMetaHtml(active, { index: g.medianIndex, total: g.samples.length, medianIndex: g.medianIndex })}</div>
+        <div class="drawer-folds stage-sample-folds">
+          ${sampleFoldsHtml(active, { openStrip: false, includeCache: true })}
+        </div>
+        <div class="drawer-footer row">
+          <a class="stage-source-link" href="${sourceUrl(active)}">作品源码 ↗</a>
+        </div>
+      </article>`,
     )
-    mountSampleStage(g.samples, g.medianIndex, workWithCacheHtml)
+    mountSampleStage(g.samples, g.medianIndex, { includeCache: true })
   }
 
   function detail(r) {
     const samples = samplesFor(r)
     const medianIndex =
       samples.length > 1 ? Math.max(0, pickMedianIndex(samples, r.weights)) : 0
+    const active = samples[medianIndex] || null
+    const variants = planVariantsFor(r.cross_client ? projections : ranked, r)
+    let activeRow = r
+
+    const kpiStripHtml = (row) => {
+      const sampleMeta = `${row.n} 份样本 · ${authorCount(row)}`
+      return `<span class="kpi-main"><strong>${fmt(row.ppm)}</strong><small>只/月</small></span>
+        <span class="kpi-item"><b>${compactRate(row.per_usd)}</b><small>只/$</small></span>
+        <span class="kpi-item"><b>${compactRate(row.pph)}</b><small>只/h</small></span>
+        <span class="kpi-item">单份 <b>${usd(cents(row))}</b>/月</span>
+        <span class="kpi-item kpi-samples">${esc(sampleMeta)}</span>`
+    }
+
+    const basisFoldHtml = (row, open = false) =>
+      `<details class="drawer-fold"${open ? ' open' : ''}><summary><span class="fold-title">换算依据</span></summary>
+        <div class="fold-body">
+          <p>${weightSources.get(row.weight_source) || 'API 分项标价'} · ${esc(row.workload)} 负载<br>输入 / 缓存读 / 缓存写 / 输出：${esc(row.weights.join(' / '))}<br>数据日期：${esc(row.data_date)}</p>
+          <a href="${repo}/blob/main/SPEC.md">完整公式 ↗</a>
+        </div>
+      </details>`
+
+    const variantSwitcherHtml =
+      variants.length > 1
+        ? `<div class="variant-switcher" role="group" aria-label="切换套餐变体">
+            <span class="variant-switcher-label">套餐变体</span>
+            <div class="variant-pills">${variants
+              .map(
+                (v, idx) =>
+                  `<button type="button" class="variant-pill" data-variant-index="${idx}" aria-pressed="${v.plan === activeRow.plan}">${esc(variantSwitcherLabel(v, variants))}</button>`,
+              )
+              .join('')}</div>
+          </div>`
+        : ''
+
     drawer(
       r.plan_name,
-      `<p class="detail-subtitle">${esc([model(r.group[0]), roleName(r.group[0]), ...r.group.slice(1)].join(' · '))}</p>
-      ${r.cross_client ? '<p class="projection">跨客户端估算 · ' + esc(r.group[1]) + '</p>' : ''}
-      <div class="details-stats">
-        <div class="line"><strong>${fmt(r.ppm)} <small>只/月</small></strong><span>单份 ${usd(cents(r))} / 月</span></div>
-        <dl><div><dt>每美元产量</dt><dd>${r.per_usd.toFixed(3)} 只</dd></div>
-          <div><dt>每小时产量</dt><dd>${r.pph.toFixed(3)} 只</dd></div></dl>
-      </div>
-      <p class="detail-meta"><span>${r.n} 份样本 · ${r.anonymous_samples ? r.authors + ' 位署名作者 · ' + r.anonymous_samples + ' 份匿名' : authorCount(r)}</span></p>
-      <button class="btn primary" id="groupGallery" ${!samples.length ? 'disabled' : ''}>${icon('images')} 查看这组作品（${samples.length}）</button>
-      ${cacheInfo(samples, [r])}
-      <details><summary>换算依据</summary><p>${weightSources.get(r.weight_source) || 'API 分项标价'} · ${esc(r.workload)} 负载<br>输入 / 缓存读 / 缓存写 / 输出<br>${esc(r.weights.join(' / '))}<br>${esc(r.data_date)}</p>
-      <a href="${repo}/blob/main/SPEC.md">完整公式 ↗</a></details>
-      ${sampleStageHtml(samples, r.weights, medianIndex)}`,
+      `<div class="sample-stage plan-drawer">
+        <p class="detail-subtitle">${esc([model(r.group[0]), roleName(r.group[0]), ...r.group.slice(1)].join(' · '))}</p>
+        ${r.cross_client ? '<p class="projection">跨客户端估算 · ' + esc(r.group[1]) + '</p>' : ''}
+        ${
+          active
+            ? `<div class="stage-visual">
+            <div class="stage-artwork">${preview(active, { eager: true })}</div>
+            ${sampleSwitcherHtml(samples, medianIndex)}
+          </div>`
+            : ''
+        }
+        ${variantSwitcherHtml}
+        <div class="kpi-strip" aria-label="核心产量指标">${kpiStripHtml(activeRow)}</div>
+        ${
+          active
+            ? `<div class="stage-sample-meta">${sampleMetaHtml(active, { index: medianIndex, total: samples.length, medianIndex })}</div>`
+            : ''
+        }
+        <div class="drawer-folds">
+          <div class="plan-cache-slot">${cacheInfo(samples, [activeRow])}</div>
+          <div class="plan-basis-slot">${basisFoldHtml(activeRow)}</div>
+          ${
+            active
+              ? `<div class="stage-sample-folds">${sampleFoldsHtml(active, { openStrip: false })}</div>`
+              : ''
+          }
+        </div>
+        <div class="drawer-footer row">
+          <button class="btn" id="groupGallery" ${!samples.length ? 'disabled' : ''}>${icon('images')} 查看这组全部作品（${samples.length}）</button>
+          ${active ? `<a class="stage-source-link" href="${sourceUrl(active)}">作品源码 ↗</a>` : ''}
+        </div>
+      </div>`,
     )
-    $('groupGallery').onclick = () => openGallery([r])
-    mountSampleStage(samples, medianIndex)
+    $('groupGallery').onclick = () => openGallery([activeRow])
+    const variantBar = $('content').querySelector('.variant-switcher')
+    if (variantBar) {
+      variantBar.onclick = (e) => {
+        const btn = e.target.closest('[data-variant-index]')
+        if (!btn) return
+        const next = variants[Number(btn.dataset.variantIndex)]
+        if (!next || next.plan === activeRow.plan) return
+        const sameSamples =
+          next.samples.length === activeRow.samples.length &&
+          next.samples.every((id, i) => id === activeRow.samples[i])
+        const sameWeights =
+          Array.isArray(next.weights) &&
+          Array.isArray(activeRow.weights) &&
+          next.weights.length === activeRow.weights.length &&
+          next.weights.every((w, i) => w === activeRow.weights[i])
+        if (!sameSamples || !sameWeights) return detail(next)
+        activeRow = next
+        $('drawerTitle').textContent = next.plan_name
+        for (const p of variantBar.querySelectorAll('[data-variant-index]')) {
+          p.setAttribute(
+            'aria-pressed',
+            variants[Number(p.dataset.variantIndex)].plan === next.plan,
+          )
+        }
+        const kpiEl = $('content').querySelector('.kpi-strip')
+        if (kpiEl) kpiEl.innerHTML = kpiStripHtml(next)
+        const cacheSlot = $('content').querySelector('.plan-cache-slot')
+        if (cacheSlot) {
+          const wasOpen = Boolean(cacheSlot.querySelector('details')?.open)
+          cacheSlot.innerHTML = cacheInfo(samples, [next])
+          if (wasOpen) {
+            const d = cacheSlot.querySelector('details')
+            if (d) d.open = true
+          }
+        }
+        const basisSlot = $('content').querySelector('.plan-basis-slot')
+        if (basisSlot) {
+          const wasOpen = Boolean(basisSlot.querySelector('details')?.open)
+          basisSlot.innerHTML = basisFoldHtml(next, wasOpen)
+        }
+      }
+    }
+    if (samples.length > 1) mountSampleStage(samples, medianIndex)
   }
 
   const links = {

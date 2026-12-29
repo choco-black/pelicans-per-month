@@ -1,4 +1,4 @@
-import { resolveRole, rowInRole } from './tiers.js'
+import { inRole, resolveRole, roleOptions, rowInRole } from './tiers.js'
 
 // This view uses only the published ranked rows. A different effort is a
 // different result even when plan, model and client are the same.
@@ -8,11 +8,107 @@ export const metrics = [
   ['pph', '每小时产量', '只/小时', 'timer'],
 ]
 
+export const BUDGET_PRESETS = [20, 50, 100, 200]
+
 export const entryId = (r) => JSON.stringify([r.plan, ...r.group])
+
+export function basePlanId(planId) {
+  let id = String(planId ?? '')
+  for (;;) {
+    const next = id.replace(/(?:_annual|_offpeak|_peak)$/, '')
+    if (next === id) break
+    id = next
+  }
+  return id
+}
+
+export function planVariantMeta(row) {
+  const id = String(row?.plan ?? '')
+  const name = String(row?.plan_name ?? '')
+  const isAnnual =
+    /(?:^|_)annual(?:$|_)/.test(id) ||
+    /\bAnnual\b/i.test(name) ||
+    /年付/.test(name)
+  const isOffpeak = /(?:^|_)offpeak(?:$|_)/.test(id) || /闲时/.test(name)
+  const isPeak =
+    !isOffpeak && (/(?:^|_)peak(?:$|_)/.test(id) || /忙时/.test(name))
+  const period = isOffpeak ? 'offpeak' : isPeak ? 'peak' : null
+  return { isAnnual, period }
+}
+
+export function basePlanName(row) {
+  const cleaned = String(row?.plan_name ?? '')
+    .replace(/\(\s*Annual\s*\)/gi, '')
+    .replace(/\s+Annual\b/gi, '')
+    .replace(/\s*年付/g, '')
+    .replace(/\s*(?:闲时|忙时)\s*$/g, '')
+    .replace(/\(\s*\)/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+  return cleaned || String(row?.plan_name ?? '')
+}
+
+export function planVariantLabel(row, { includeMonthly = false } = {}) {
+  const { isAnnual, period } = planVariantMeta(row)
+  const parts = []
+  if (isAnnual) parts.push('年付')
+  else if (includeMonthly) parts.push('月付')
+  if (period === 'peak') parts.push('忙时')
+  else if (period === 'offpeak') parts.push('闲时')
+  return parts.join(' ')
+}
+
+function variantPriority(row) {
+  const { isAnnual, period } = planVariantMeta(row)
+  // On exact metric tie: non-annual (月付) before annual (年付),
+  // then standard / peak (non-offpeak) before offpeak (闲时).
+  return (isAnnual ? 10 : 0) + (period === 'offpeak' ? 2 : period === 'peak' ? 1 : 0)
+}
+
+export function variantSwitcherLabel(row, siblings = []) {
+  const hasAnnual = siblings.some((v) => planVariantMeta(v).isAnnual)
+  const hasPeriod = siblings.some((v) => planVariantMeta(v).period != null)
+  const { isAnnual, period } = planVariantMeta(row)
+  const parts = []
+  if (hasAnnual) parts.push(isAnnual ? '年付' : '月付')
+  if (hasPeriod) {
+    parts.push(
+      period === 'peak' ? '忙时' : period === 'offpeak' ? '闲时' : '标准',
+    )
+  }
+  return parts.join(' ') || row.plan_name
+}
+
+export function planVariantsFor(data, row) {
+  if (!row || !Array.isArray(data)) return row ? [row] : []
+  const base = basePlanId(row.plan)
+  const [m, client, effort] = row.group
+  const byPlan = new Map()
+  for (const item of data) {
+    if (
+      basePlanId(item.plan) === base &&
+      item.group[0] === m &&
+      item.group[1] === client &&
+      item.group[2] === effort
+    ) {
+      if (!byPlan.has(item.plan)) byPlan.set(item.plan, item)
+    }
+  }
+  if (!byPlan.has(row.plan)) byPlan.set(row.plan, row)
+  return [...byPlan.values()].sort(
+    (a, b) =>
+      variantPriority(a) - variantPriority(b) ||
+      String(a.plan).localeCompare(String(b.plan)),
+  )
+}
+
+export const dedupKey = (r) =>
+  JSON.stringify([basePlanId(r.plan), r.group[0], r.group[1]])
 const normalize = (v) => v.toLowerCase().replace(/[\s._-]+/g, '')
 
 export function queryMatcher(query) {
-  const terms = query.trim().split(/\s+/).map(normalize)
+  const terms = query.trim().split(/\s+/).filter(Boolean).map(normalize)
+  if (!terms.length) return () => true
   return (fields) => {
     const text = fields.map(normalize)
     return terms.every((term) => text.some((field) => field.includes(term)))
@@ -20,7 +116,13 @@ export function queryMatcher(query) {
 }
 
 export function rankingFilters(data, config = {}) {
-  const { metric, model, client, query, effort, ceiling, best } = config ?? {}
+  const { metric, model, client, query, effort, ceiling, dedup, best } =
+    config ?? {}
+  // Default dedup is true (best effort + billing/time variant per base plan+model+client).
+  // Preserve shared URLs with explicit dedup or legacy boolean best (including best: false).
+  let resolvedDedup = true
+  if (typeof dedup === 'boolean') resolvedDedup = dedup
+  else if (typeof best === 'boolean') resolvedDedup = best
   return {
     role: resolveRole(
       data.map((r) => r.group[0]),
@@ -33,39 +135,102 @@ export function rankingFilters(data, config = {}) {
     query: typeof query === 'string' ? query.slice(0, 100) : '',
     effort: data.some((r) => r.group[2] === effort) ? effort : '',
     ceiling: Number.isFinite(ceiling) && ceiling > 0 ? ceiling : null,
-    best: best === true,
+    dedup: resolvedDedup,
   }
 }
 
+export function matchesFilters(row, state, { omit = null, matcher = null } = {}) {
+  const { model, client, query, effort, ceiling, role } = state
+  if (omit !== 'role' && !rowInRole(row, role)) return false
+  if (omit !== 'model' && model && row.group[0] !== model) return false
+  if (omit !== 'client' && client && row.group[1] !== client) return false
+  if (omit !== 'effort' && effort && row.group[2] !== effort) return false
+  if (omit !== 'ceiling' && ceiling != null && row.usd > ceiling) return false
+  if (omit === 'query') return true
+  const matchesQuery = matcher || queryMatcher(query || '')
+  return matchesQuery([row.plan_name, row.plan, ...row.group])
+}
+
+export function stateForRole(data, state, nextRole) {
+  const model =
+    state.model && !inRole(state.model, nextRole) ? '' : state.model
+  const client =
+    state.client &&
+    !data.some(
+      (r) => inRole(r.group[0], nextRole) && r.group[1] === state.client,
+    )
+      ? ''
+      : state.client
+  return { ...state, role: nextRole, model, client }
+}
+
+function collapsedVariantLabel(winner, bucketVariants) {
+  if (bucketVariants.length <= 1) return ''
+  const explicit = planVariantLabel(winner)
+  if (explicit) return explicit
+  const hasAnnual = bucketVariants.some((v) => planVariantMeta(v).isAnnual)
+  const hasPeriod = bucketVariants.some((v) => planVariantMeta(v).period != null)
+  if (hasPeriod && !hasAnnual) return '标准'
+  return '月付'
+}
+
 export function rankRows(data, state) {
-  const { metric, model, client, query, effort, ceiling, best, role } = state
-  const matchesQuery = queryMatcher(query)
-  const matches = data.filter((r) => {
-    if (!rowInRole(r, role)) return false
-    if (model && r.group[0] !== model) return false
-    if (client && r.group[1] !== client) return false
-    if (effort && r.group[2] !== effort) return false
-    if (ceiling != null && r.usd > ceiling) return false
-    return matchesQuery([r.plan_name, r.plan, ...r.group])
-  })
-  // A tied best stays visible. Retain the report order as the tie breaker
-  // for display only, and give equal published values the same place.
-  matches.sort((a, b) => b[metric] - a[metric])
-  const leaders = new Map()
-  const entries = best
-    ? matches.filter((r) => {
-        if (!leaders.has(r.plan)) leaders.set(r.plan, r[metric])
-        return leaders.get(r.plan) === r[metric]
+  const { metric, query, dedup } = state
+  const matcher = queryMatcher(query || '')
+  const matches = data.filter((r) => matchesFilters(r, state, { matcher }))
+  // Keep original report order index as final deterministic tie-breaker.
+  const indexed = matches.map((row, order) => ({ row, order }))
+  let entries
+  if (dedup !== false) {
+    const groups = new Map()
+    for (const item of indexed) {
+      const k = dedupKey(item.row)
+      if (!groups.has(k)) groups.set(k, [])
+      groups.get(k).push(item)
+    }
+    const winners = []
+    for (const bucket of groups.values()) {
+      bucket.sort(
+        (a, b) =>
+          b.row[metric] - a.row[metric] ||
+          variantPriority(a.row) - variantPriority(b.row) ||
+          a.order - b.order,
+      )
+      const winner = bucket[0].row
+      // Count sibling variants against full data so the table badge always
+      // matches the variant switcher shown in the detail drawer.
+      const fullVariants = planVariantsFor(data, winner)
+      winners.push({
+        row: winner,
+        order: bucket[0].order,
+        variantCount: fullVariants.length,
+        variantLabel: collapsedVariantLabel(winner, fullVariants),
       })
-    : matches
-  const maximum = entries[0]?.[metric] || 0
+    }
+    winners.sort(
+      (a, b) => b.row[metric] - a.row[metric] || a.order - b.order,
+    )
+    entries = winners
+  } else {
+    indexed.sort(
+      (a, b) => b.row[metric] - a.row[metric] || a.order - b.order,
+    )
+    entries = indexed.map(({ row }) => ({
+      row,
+      variantCount: 1,
+      variantLabel: '',
+    }))
+  }
+  const maximum = entries[0]?.row[metric] || 0
   let place = 0
-  const ranked = entries.map((row, i) => {
-    if (!i || row[metric] !== entries[i - 1][metric]) place = i + 1
+  const ranked = entries.map(({ row, variantCount, variantLabel }, i) => {
+    if (!i || row[metric] !== entries[i - 1].row[metric]) place = i + 1
     return {
       row,
       place,
       share: maximum ? row[metric] / maximum : 0,
+      variantCount,
+      variantLabel,
     }
   })
   // Change display order only, keeping tied rows in report order.
@@ -74,10 +239,69 @@ export function rankRows(data, state) {
 }
 
 export function orderedEfforts(values) {
-  const sequence = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+  const sequence = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
   const weight = (value) => {
     const index = sequence.indexOf(value)
     return index === -1 ? sequence.length : index
   }
   return [...new Set(values)].sort((a, b) => weight(a) - weight(b))
+}
+
+// Compute dynamically cross-linked filter options so model/client dropdowns
+// never expose dead choices and tier/effort/budget pills show live counts.
+export function filterOptions(data, state, { extraBudgets = [] } = {}) {
+  const matcher = queryMatcher(state.query || '')
+  const roleList = roleOptions(data.map((r) => r.group[0]))
+  const roles = roleList.map(([id, label]) => ({
+    id,
+    label,
+    count: rankRows(data, stateForRole(data, state, id)).length,
+  }))
+
+  const effortPool = data.filter((r) =>
+    matchesFilters(r, state, { omit: 'effort', matcher }),
+  )
+  const effortCounts = new Map()
+  for (const r of effortPool) {
+    const e = r.group[2]
+    effortCounts.set(e, (effortCounts.get(e) || 0) + 1)
+  }
+  const allEfforts = orderedEfforts(data.map((r) => r.group[2]))
+  const efforts = allEfforts.map((id) => ({
+    id,
+    count: effortCounts.get(id) || 0,
+  }))
+
+  const budgetPool = data.filter((r) =>
+    matchesFilters(r, state, { omit: 'ceiling', matcher }),
+  )
+  const presetValues = BUDGET_PRESETS.filter((n) =>
+    data.some((r) => r.usd <= n),
+  )
+  for (const extra of [...extraBudgets, state.ceiling]) {
+    if (
+      Number.isFinite(extra) &&
+      extra > 0 &&
+      !presetValues.includes(extra)
+    ) {
+      presetValues.push(extra)
+    }
+  }
+  presetValues.sort((a, b) => a - b)
+  const budgets = presetValues.map((value) => ({
+    value,
+    count: budgetPool.filter((r) => r.usd <= value).length,
+  }))
+
+  const modelPool = data.filter((r) =>
+    matchesFilters(r, state, { omit: 'model', matcher }),
+  )
+  const models = [...new Set(modelPool.map((r) => r.group[0]))].sort()
+
+  const clientPool = data.filter((r) =>
+    matchesFilters(r, state, { omit: 'client', matcher }),
+  )
+  const clients = [...new Set(clientPool.map((r) => r.group[1]))].sort()
+
+  return { roles, efforts, budgets, models, clients }
 }

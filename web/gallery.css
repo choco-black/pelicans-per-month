@@ -154,7 +154,8 @@
   font-size: 16px;
 }
 #content .detail-subtitle {
-  margin-top: -8px;
+  margin: 0;
+  font-size: 13px;
 }
 @media (max-width: 610px) {
   #filters {
@@ -176,19 +177,22 @@
 }
 
 .cache {
-  padding: 16px;
-  margin: 16px 0;
+  padding: 12px 14px;
+  margin: 0;
   background: #f6f9fa;
-  border: 1px solid var(--line);
-  border-radius: 14px;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+}
+.cache-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--sub);
 }
 .cache b {
   color: var(--accent);
 }
 .cache .line b {
-  font-size: 23px;
+  font-size: 20px;
 }
 .cache dl,
 .mix-bar {
@@ -277,17 +281,26 @@
   border-radius: 12px;
   font-variant-numeric: tabular-nums;
 }
-.telemetry dl {
+.telemetry dl,
+.telemetry-dl {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px 12px;
   margin-top: 10px;
 }
-.telemetry dt {
+.telemetry-dl {
+  margin: 0;
+  padding: 10px 12px 12px;
+  background: #f6f9fa;
+  font-variant-numeric: tabular-nums;
+}
+.telemetry dt,
+.telemetry-dl dt {
   font-size: 12px;
   color: var(--sub);
 }
-.telemetry dd {
+.telemetry dd,
+.telemetry-dl dd {
   margin: 0;
   font-size: 14px;
   font-weight: 650;
@@ -298,7 +311,7 @@
   font-variant-numeric: tabular-nums;
 }
 .gate-list {
-  margin: 8px 0 0;
+  margin: 0;
   padding-left: 18px;
   font-size: 13px;
   color: #364051;
@@ -307,7 +320,8 @@
   margin: 4px 0;
 }
 @media (max-width: 380px) {
-  .telemetry dl {
+  .telemetry dl,
+  .telemetry-dl {
     grid-template-columns: 1fr;
   }
 }

@@ -2,52 +2,6 @@
   font-size: 13px;
   color: var(--sub);
 }
-.role-bar {
-  border-bottom: 1px solid var(--line);
-}
-#roleTabs {
-  display: flex;
-  gap: 26px;
-}
-#roleTabs button {
-  position: relative;
-  min-height: 47px;
-  font-weight: 650;
-  font-size: 16px;
-  padding: 0 4px;
-  color: var(--sub);
-  border-radius: 5px 5px 0 0;
-}
-#roleTabs button span {
-  display: inline-block;
-  font-size: 12px;
-  font-weight: 600;
-  min-width: 25px;
-  padding: 1px 6px;
-  line-height: 18px;
-  border-radius: 6px;
-  color: var(--sub);
-  background: #e7edf0;
-}
-#roleTabs button[aria-pressed='true'] {
-  color: var(--accent);
-}
-#roleTabs button[aria-pressed='true'] span {
-  color: white;
-  background: var(--accent);
-}
-#roleTabs button[aria-pressed='true']::after {
-  content: '';
-  position: absolute;
-  inset: auto 0 -1px;
-  height: 3px;
-  border-radius: 3px;
-  background: var(--teal);
-}
-.role-bar .row {
-  font-size: 14px;
-  gap: 18px;
-}
 #rolesHelp {
   color: var(--sub);
 }
@@ -186,35 +140,11 @@
   font-size: 14px;
 }
 @media (max-width: 940px) {
-  #roleTabs {
-    gap: 15px;
-  }
   .role-tag {
     margin-left: 3px;
   }
 }
 @media (max-width: 760px) {
-  .role-bar {
-    margin-bottom: 6px;
-    gap: 4px;
-  }
-  #roleTabs {
-    gap: 5px;
-    justify-content: space-between;
-  }
-  #roleTabs button {
-    padding: 0 2px;
-    font-size: 14px;
-    min-height: 40px;
-    gap: 4px;
-  }
-  #roleTabs span {
-    font-size: 12px;
-  }
-  .role-bar .row {
-    font-size: 13px;
-    gap: 8px;
-  }
   #pairStage {
     gap: 12px;
   }
@@ -236,20 +166,6 @@
   }
 }
 @media (max-width: 610px) {
-  .role-bar {
-    gap: 0;
-  }
-  #roleTabs {
-    flex: 1 0 100%;
-    text-wrap: nowrap;
-  }
-  #roleTabs button span {
-    display: none;
-  }
-  .role-bar .row {
-    width: 100%;
-    justify-content: space-between;
-  }
   .report-date {
     display: none;
   }
@@ -300,9 +216,6 @@
   }
 }
 @media (max-width: 350px) {
-  #roleTabs button {
-    font-size: 13px;
-  }
   #look .lucide {
     display: none;
   }
