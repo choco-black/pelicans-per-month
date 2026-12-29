@@ -74,12 +74,19 @@ test('pickMedianSample handles even sample count and deterministic tie-breaks', 
   assert.equal(pickMedianSample([t1, t2], weights), t2)
 })
 
-test('pickMedianSample handles floating point symmetric costs cleanly', () => {
+test('pickMedianSample preserves exact decimal precision for large costs and tiny weight diffs', () => {
   const weights = [0.1, 0.2, 0, 0]
   // 1.1 and 1.3 around median 1.2 have tiny float drift in |x - 1.2|
   const a = makeSample('z_20261227T010000Z', { input: 11, cache_read: 0, cache_write: 0, output: 0 }, 40000)
   const b = makeSample('a_20261227T020000Z', { input: 13, cache_read: 0, cache_write: 0, output: 0 }, 20000)
   assert.equal(pickMedianSample([a, b], weights), b)
+
+  // Large cost where 1e-9 relative tolerance would wrongly swallow a real 0.001 difference
+  const fineWeights = [1, 0.001, 0, 5.12]
+  const c0 = makeSample('a_20261227T010000Z', { input: 1000000, cache_read: 0, cache_write: 0, output: 1000 }, 20000)
+  const c1 = makeSample('b_20261227T020000Z', { input: 1000000, cache_read: 1, cache_write: 0, output: 1000 }, 10000)
+  const c2 = makeSample('c_20261227T030000Z', { input: 1000000, cache_read: 2, cache_write: 0, output: 1000 }, 30000)
+  assert.equal(pickMedianSample([c0, c1, c2], fineWeights), c1)
 })
 
 test('pickMedianSample falls back to duration when weights or usage are missing, and latest ID when duration is null', () => {

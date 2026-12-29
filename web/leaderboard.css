@@ -709,12 +709,15 @@
     display: block;
   }
   .results tbody tr {
-    grid-template-columns: 24px minmax(0, 1fr) auto 32px;
+    grid-template-columns: 24px minmax(0, 1fr) auto minmax(32px, max-content);
     grid-template-areas:
       'place plan effort pick'
       'main main main cost';
     padding: 13px 12px;
     gap: 9px 8px;
+  }
+  .results .pick {
+    justify-self: end;
   }
   .results .mini {
     display: block;

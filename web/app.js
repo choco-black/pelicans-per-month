@@ -21,7 +21,15 @@ import { telemetrySection, telemetrySummary } from './telemetry.js'
 import { board } from './board.js'
 import { matrix } from './matrix.js'
 
-import { cover, mark, artworkControls, preview, isPaused } from './cover.js'
+import {
+  cover,
+  mark,
+  artworkControls,
+  preview,
+  isPaused,
+  setPaused,
+  onPauseChange,
+} from './cover.js'
 import { leaderboard } from './leaderboard.js'
 import { orderedEfforts } from './ranking.js'
 import { coverage, inRole, roleName, roleOptions } from './tiers.js'
@@ -247,8 +255,9 @@ function start(data) {
     </div>`)
   }
   $('drawer').onclose = () => {
+    if ($('drawer').open) return
     runDrawerCleanup()
-    if (!$('drawer').open) $('content').replaceChildren()
+    $('content').replaceChildren()
   }
   artworkControls(reduce)
   const CAROUSEL_MS = 6000
@@ -278,9 +287,14 @@ function start(data) {
     </article>`
   }
 
-  function sampleStageHtml(samples, weights = null, presetMedian = null) {
+  function sampleStageHtml(
+    samples,
+    weights = null,
+    presetMedian = null,
+    renderItem = workCardHtml,
+  ) {
     if (!samples.length) return ''
-    if (samples.length === 1) return workCardHtml(samples[0])
+    if (samples.length === 1) return renderItem(samples[0])
     const medianIndex =
       presetMedian != null
         ? presetMedian
@@ -301,14 +315,14 @@ function start(data) {
             <button type="button" class="btn sample-carousel-toggle" data-sample-carousel aria-pressed="false" title="开启 6 秒自动轮播">${icon('play')}<span>6 秒轮播</span></button>
           </div>
         </div>
-        <p class="sample-carousel-note" hidden></p>
+        <div class="sample-carousel-note" hidden></div>
         <div class="sample-pills" role="group" aria-label="选择样本">${pills}</div>
       </div>
-      <div class="sample-stage-card">${workCardHtml(samples[medianIndex])}</div>
+      <div class="sample-stage-card">${renderItem(samples[medianIndex])}</div>
     </section>`
   }
 
-  function mountSampleStage(samples, medianIndex) {
+  function mountSampleStage(samples, medianIndex, renderItem = workCardHtml) {
     if (samples.length <= 1) return
     const stage = $('content').querySelector('.sample-stage')
     if (!stage) return
@@ -320,12 +334,22 @@ function start(data) {
     let current = medianIndex
     let timer = null
 
-    function setNote(text) {
-      noteEl.textContent = text
-      noteEl.hidden = !text
+    function setNote(text, { pauseAction = false } = {}) {
+      noteEl.dataset.pauseNote = pauseAction ? '1' : ''
+      if (!text) {
+        noteEl.replaceChildren()
+        noteEl.hidden = true
+        return
+      }
+      noteEl.innerHTML =
+        `<span>${esc(text)}</span>` +
+        (pauseAction
+          ? '<button type="button" class="text-link" data-resume-play>恢复播放并轮播</button>'
+          : '')
+      noteEl.hidden = false
     }
 
-    function stopCarousel(note = '') {
+    function stopCarousel(note = '', options = {}) {
       if (timer != null) {
         clearInterval(timer)
         timer = null
@@ -335,7 +359,31 @@ function start(data) {
         carouselBtn.innerHTML = `${icon('play')}<span>6 秒轮播</span>`
         carouselBtn.title = '开启 6 秒自动轮播'
       }
-      setNote(note)
+      setNote(note, options)
+    }
+
+    function startCarousel() {
+      setNote('')
+      carouselBtn.setAttribute('aria-pressed', 'true')
+      carouselBtn.innerHTML = `${icon('pause')}<span>停止轮播</span>`
+      carouselBtn.title = '停止 6 秒自动轮播'
+      timer = setInterval(() => {
+        if (!$('drawer')?.open || !stage.isConnected) {
+          stopCarousel()
+          return
+        }
+        if (isPaused()) {
+          stopCarousel('全局作品动画已暂停，自动轮播已停止', {
+            pauseAction: true,
+          })
+          return
+        }
+        if (stageCardEl.contains(document.activeElement)) {
+          stopCarousel('正在浏览当前作品详情，自动轮播已暂停')
+          return
+        }
+        select(current + 1, { fromCarousel: true })
+      }, CAROUSEL_MS)
     }
 
     function revealPill(pill) {
@@ -362,10 +410,21 @@ function start(data) {
         pill.setAttribute('aria-pressed', active)
         if (active) revealPill(pill)
       }
-      stageCardEl.innerHTML = workCardHtml(samples[current])
+      stageCardEl.innerHTML = renderItem(samples[current])
     }
 
+    stageCardEl.addEventListener('focusin', () => {
+      if (timer != null) stopCarousel('正在浏览当前作品详情，自动轮播已暂停')
+    })
+
     stage.onclick = (e) => {
+      const resumeBtn = e.target.closest('[data-resume-play]')
+      if (resumeBtn) {
+        setPaused(false)
+        if (timer == null) startCarousel()
+        carouselBtn.focus({ preventScroll: true })
+        return
+      }
       const stepBtn = e.target.closest('[data-sample-step]')
       if (stepBtn) {
         select(current + Number(stepBtn.dataset.sampleStep))
@@ -383,56 +442,65 @@ function start(data) {
         return
       }
       if (isPaused()) {
-        setNote('全局作品动画已暂停，请先点击顶部播放按钮后再开启 6 秒轮播')
-        toast('全局作品动画已暂停，请先恢复播放')
+        setNote('全局作品动画已暂停，无法自动轮播。', { pauseAction: true })
+        toast('全局作品动画已暂停')
         return
       }
-      setNote('')
-      toggle.setAttribute('aria-pressed', 'true')
-      toggle.innerHTML = `${icon('pause')}<span>停止轮播</span>`
-      toggle.title = '停止 6 秒自动轮播'
-      timer = setInterval(() => {
-        if (!$('drawer')?.open || !stage.isConnected) {
-          stopCarousel()
-          return
-        }
-        if (isPaused()) {
-          stopCarousel('全局作品动画已暂停，自动轮播已停止')
-          return
-        }
-        select(current + 1, { fromCarousel: true })
-      }, CAROUSEL_MS)
+      startCarousel()
     }
 
     revealPill(pillsEl.querySelector(`[data-sample-index="${medianIndex}"]`))
+
+    const unsubPause = onPauseChange((nowPaused) => {
+      if (nowPaused && timer != null) {
+        stopCarousel('全局作品动画已暂停，自动轮播已停止', {
+          pauseAction: true,
+        })
+      } else if (!nowPaused && noteEl.dataset.pauseNote) {
+        setNote('')
+      }
+    })
+
+    const resizeObserver =
+      typeof ResizeObserver === 'function'
+        ? new ResizeObserver(() => {
+            revealPill(
+              pillsEl.querySelector(`[data-sample-index="${current}"]`),
+            )
+          })
+        : null
+    resizeObserver?.observe(pillsEl)
 
     onDrawerCleanup(() => {
       if (timer != null) {
         clearInterval(timer)
         timer = null
       }
+      unsubPause()
+      resizeObserver?.disconnect()
     })
   }
 
-  function work(s) {
+  function workWithCacheHtml(s) {
     const plans = ranked.filter((r) => r.samples.includes(s.sample))
+    return workCardHtml(s) + cacheInfo([s], plans)
+  }
+
+  function work(s) {
     const heading = archiveIds.has(s.sample)
       ? '实验记录详情（未达标归档）'
       : '作品详情'
-    drawer(heading, workCardHtml(s) + cacheInfo([s], plans))
+    drawer(heading, workWithCacheHtml(s))
   }
 
   function workGroup(g) {
     if (g.count <= 1) return work(g.samples[0])
-    const sampleIds = new Set(g.samples.map((s) => s.sample))
-    const plans = ranked.filter((r) => r.samples.some((id) => sampleIds.has(id)))
     drawer(
       `${model(g.model)} · ${g.effort}`,
       `<p class="detail-subtitle">${esc([roleName(g.model), g.harness, g.count + ' 份样本', groupAuthorsLabel(g.samples)].join(' · '))}</p>
-      ${sampleStageHtml(g.samples, null, g.medianIndex)}
-      ${cacheInfo(g.samples, plans)}`,
+      ${sampleStageHtml(g.samples, null, g.medianIndex, workWithCacheHtml)}`,
     )
-    mountSampleStage(g.samples, g.medianIndex)
+    mountSampleStage(g.samples, g.medianIndex, workWithCacheHtml)
   }
 
   function detail(r) {

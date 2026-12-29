@@ -13,8 +13,21 @@ export const mark = `<svg class="brand-mark" viewBox="0 0 56 52" aria-hidden="tr
   <circle cx="23.2" cy="15.7" r="2.6" stroke="none" fill="#132e40"/>
 </svg>`
 
-let paused
+let paused = false
+const pauseListeners = new Set()
 export const isPaused = () => paused
+export function onPauseChange(fn) {
+  pauseListeners.add(fn)
+  return () => pauseListeners.delete(fn)
+}
+let applyPauseUi = () => {}
+export function setPaused(next) {
+  const value = Boolean(next)
+  if (paused === value) return
+  paused = value
+  applyPauseUi()
+  for (const fn of [...pauseListeners]) fn(paused)
+}
 export function preview(
   s,
   { small = false, eager = false, anonymous = false, stillFrame = paused } = {},
@@ -49,14 +62,9 @@ export function artworkControls(reduce) {
       $('pairTime').dispatchEvent(new Event('change'))
     }
   }
-  $('playArt').onclick = () => {
-    paused = !paused
-    update()
-  }
-  reduce.addEventListener('change', () => {
-    paused = reduce.matches
-    update()
-  })
+  applyPauseUi = update
+  $('playArt').onclick = () => setPaused(!paused)
+  reduce.addEventListener('change', () => setPaused(reduce.matches))
   update()
 }
 
