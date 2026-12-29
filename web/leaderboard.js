@@ -18,10 +18,10 @@ import {
   entryId,
   filterOptions,
   metrics,
-  planVariantLabel,
   queryMatcher,
   rankingFilters,
   rankRows,
+  stateForRole,
 } from './ranking.js'
 import { roleTag, showRoles } from './model-guide.js'
 import { inRole, modelRole, roleName, roleNames } from './tiers.js'
@@ -180,11 +180,11 @@ export function leaderboard(data, links, compare, config) {
 
   let result = []
   function rowHtml(entry, i) {
-    const { row: r, place, variantCount } = entry
+    const { row: r, place, variantCount, variantLabel } = entry
     const [id, client, effort] = r.group
     const groupedVariants = state.dedup && variantCount > 1
     const displayPlan = groupedVariants ? basePlanName(r) : r.plan_name
-    const vLabel = groupedVariants ? planVariantLabel(r) || '月付' : ''
+    const vLabel = groupedVariants ? variantLabel : ''
     const variantBadge = groupedVariants
       ? `<span class="variant-tag" title="当前展示「${esc(vLabel)}」变体，点击详情可切换全部 ${variantCount} 个计费/时段变体">${esc(vLabel)} · ${variantCount} 变体</span>`
       : ''
@@ -380,17 +380,7 @@ export function leaderboard(data, links, compare, config) {
 
     const tier = event.target.closest('[data-role]')
     if (tier) {
-      const nextRole = tier.dataset.role
-      state.role = nextRole
-      if (state.model && !inRole(state.model, nextRole)) state.model = ''
-      if (
-        state.client &&
-        !data.some(
-          (r) => inRole(r.group[0], nextRole) && r.group[1] === state.client,
-        )
-      ) {
-        state.client = ''
-      }
+      state = stateForRole(data, state, tier.dataset.role)
       render()
       $('roleTabs')
         .querySelector('[aria-pressed=true]')

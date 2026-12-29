@@ -303,6 +303,9 @@
   justify-content: flex-start;
   overflow-wrap: anywhere;
 }
+.results .view-plan > span {
+  min-width: 0;
+}
 .results .view-plan strong {
   font-size: 15px;
   font-weight: 700;

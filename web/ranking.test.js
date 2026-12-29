@@ -11,6 +11,7 @@ import {
   planVariantsFor,
   rankingFilters,
   rankRows,
+  stateForRole,
   variantSwitcherLabel,
 } from './ranking.js'
 import { coverage, modelRole, roleOptions, resolveRole } from './tiers.js'
@@ -306,6 +307,47 @@ test('MiniMax 4x4=16 billing/period variants collapse to 4 rows with determinist
     exploreVariants.map((v) => variantSwitcherLabel(v, exploreVariants)),
     ['月付 忙时', '月付 闲时', '年付 忙时', '年付 闲时'],
   )
+
+  // Period-only plan (no annual variant) uses '标准' instead of '月付' when standard wins
+  const stepStandard = {
+    plan: 'stepfun_pro_cn',
+    plan_name: 'StepFun Pro (CN)',
+    group: ['step-5', 'opencode', 'high'],
+    usd: 20,
+    ppm: 300,
+    pph: 5.0,
+    per_usd: 15,
+  }
+  const stepOffpeak = {
+    plan: 'stepfun_pro_cn_offpeak',
+    plan_name: 'StepFun Pro (CN) 闲时',
+    group: ['step-5', 'opencode', 'high'],
+    usd: 20,
+    ppm: 600,
+    pph: 5.0,
+    per_usd: 30,
+  }
+  const stepPool = [stepOffpeak, stepStandard]
+  const stepByPph = rankRows(
+    stepPool,
+    rankingFilters(stepPool, { metric: 'pph' }),
+  )
+  assert.equal(stepByPph.length, 1)
+  assert.equal(stepByPph[0].row.plan, 'stepfun_pro_cn')
+  assert.equal(stepByPph[0].variantCount, 2)
+  assert.equal(stepByPph[0].variantLabel, '标准')
+  const stepByPpm = rankRows(
+    stepPool,
+    rankingFilters(stepPool, { metric: 'ppm' }),
+  )
+  assert.equal(stepByPpm[0].row.plan, 'stepfun_pro_cn_offpeak')
+  assert.equal(stepByPpm[0].variantLabel, '闲时')
+  assert.deepEqual(
+    planVariantsFor(stepPool, stepByPpm[0].row).map((v, _, arr) =>
+      variantSwitcherLabel(v, arr),
+    ),
+    ['标准', '闲时'],
+  )
 })
 
 test('separate model roles before choosing a winner and preserve legacy main alias', () => {
@@ -431,6 +473,23 @@ test('filterOptions cross-links model, client, tier, effort, and budget with zer
   )
   assert.deepEqual(byClient.models, ['claude-opus-5.6'])
   assert.deepEqual(byClient.clients, ['claude-code', 'codex-cli', 'opencode'])
+  // Tier counts mirror stateForRole: switching from flagship-only client='claude-code' to fast clears incompatible client -> fast shows 1 (not 0!)
+  assert.deepEqual(
+    byClient.roles.map((r) => [r.id, r.count]),
+    [
+      ['all', 1],
+      ['flagship', 1],
+      ['fast', 1],
+    ],
+  )
+  const switchedToFast = stateForRole(
+    pool,
+    rankingFilters(pool, { model: 'claude-opus-5.6', client: 'claude-code' }),
+    'fast',
+  )
+  assert.equal(switchedToFast.model, '')
+  assert.equal(switchedToFast.client, '')
+  assert.equal(rankRows(pool, switchedToFast).length, 1)
   assert.deepEqual(
     byClient.budgets.map((b) => [b.value, b.count]),
     [

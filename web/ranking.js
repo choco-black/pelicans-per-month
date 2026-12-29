@@ -1,4 +1,4 @@
-import { resolveRole, roleOptions, rowInRole } from './tiers.js'
+import { inRole, resolveRole, roleOptions, rowInRole } from './tiers.js'
 
 // This view uses only the published ranked rows. A different effort is a
 // different result even when plan, model and client are the same.
@@ -151,6 +151,29 @@ export function matchesFilters(row, state, { omit = null, matcher = null } = {})
   return matchesQuery([row.plan_name, row.plan, ...row.group])
 }
 
+export function stateForRole(data, state, nextRole) {
+  const model =
+    state.model && !inRole(state.model, nextRole) ? '' : state.model
+  const client =
+    state.client &&
+    !data.some(
+      (r) => inRole(r.group[0], nextRole) && r.group[1] === state.client,
+    )
+      ? ''
+      : state.client
+  return { ...state, role: nextRole, model, client }
+}
+
+function collapsedVariantLabel(winner, bucketVariants) {
+  if (bucketVariants.length <= 1) return ''
+  const explicit = planVariantLabel(winner)
+  if (explicit) return explicit
+  const hasAnnual = bucketVariants.some((v) => planVariantMeta(v).isAnnual)
+  const hasPeriod = bucketVariants.some((v) => planVariantMeta(v).period != null)
+  if (hasPeriod && !hasAnnual) return '标准'
+  return '月付'
+}
+
 export function rankRows(data, state) {
   const { metric, query, dedup } = state
   const matcher = queryMatcher(query || '')
@@ -167,7 +190,11 @@ export function rankRows(data, state) {
     }
     const winners = []
     for (const bucket of groups.values()) {
-      const variantPlans = new Set(bucket.map((b) => b.row.plan))
+      const variantMap = new Map()
+      for (const b of bucket) {
+        if (!variantMap.has(b.row.plan)) variantMap.set(b.row.plan, b.row)
+      }
+      const bucketVariants = [...variantMap.values()]
       bucket.sort(
         (a, b) =>
           b.row[metric] - a.row[metric] ||
@@ -177,7 +204,8 @@ export function rankRows(data, state) {
       winners.push({
         row: bucket[0].row,
         order: bucket[0].order,
-        variantCount: variantPlans.size,
+        variantCount: bucketVariants.length,
+        variantLabel: collapsedVariantLabel(bucket[0].row, bucketVariants),
       })
     }
     winners.sort(
@@ -188,17 +216,22 @@ export function rankRows(data, state) {
     indexed.sort(
       (a, b) => b.row[metric] - a.row[metric] || a.order - b.order,
     )
-    entries = indexed.map(({ row }) => ({ row, variantCount: 1 }))
+    entries = indexed.map(({ row }) => ({
+      row,
+      variantCount: 1,
+      variantLabel: '',
+    }))
   }
   const maximum = entries[0]?.row[metric] || 0
   let place = 0
-  const ranked = entries.map(({ row, variantCount }, i) => {
+  const ranked = entries.map(({ row, variantCount, variantLabel }, i) => {
     if (!i || row[metric] !== entries[i - 1].row[metric]) place = i + 1
     return {
       row,
       place,
       share: maximum ? row[metric] / maximum : 0,
       variantCount,
+      variantLabel,
     }
   })
   // Change display order only, keeping tied rows in report order.
@@ -223,7 +256,7 @@ export function filterOptions(data, state) {
   const roles = roleList.map(([id, label]) => ({
     id,
     label,
-    count: rankRows(data, { ...state, role: id }).length,
+    count: rankRows(data, stateForRole(data, state, id)).length,
   }))
 
   const effortPool = data.filter((r) =>
