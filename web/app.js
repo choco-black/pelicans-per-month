@@ -31,7 +31,9 @@ import {
 } from './cover.js'
 import { leaderboard } from './leaderboard.js'
 import {
+  mergeRankUrlRole,
   orderedEfforts,
+  parseTabHash,
   planVariantsFor,
   variantSwitcherLabel,
 } from './ranking.js'
@@ -371,7 +373,17 @@ function start(data) {
       setNote(note, options)
     }
 
+    function hasPanelSelection(panel) {
+      if (!panel) return false
+      const sel = window.getSelection?.()
+      if (!sel || sel.isCollapsed || !sel.rangeCount) return false
+      if (panel.contains(sel.anchorNode) || panel.contains(sel.focusNode))
+        return true
+      return Boolean(sel.containsNode?.(panel, true))
+    }
+
     function startCarousel() {
+      if (timer != null) return
       setNote('')
       carouselBtn.setAttribute('aria-pressed', 'true')
       carouselBtn.innerHTML = `${icon('pause')}<span>停止轮播</span>`
@@ -381,6 +393,7 @@ function start(data) {
           stopCarousel()
           return
         }
+        if (document.hidden) return
         if (isPaused()) {
           stopCarousel('全局作品动画已暂停，自动轮播已停止', {
             pauseAction: true,
@@ -388,9 +401,11 @@ function start(data) {
           return
         }
         if (
-          metaEl?.contains(document.activeElement) ||
-          foldsEl?.contains(document.activeElement) ||
-          sourceLinkEl?.contains(document.activeElement)
+          [metaEl, foldsEl, sourceLinkEl].some(
+            (panel) =>
+              panel?.contains(document.activeElement) ||
+              hasPanelSelection(panel),
+          )
         ) {
           stopCarousel('正在浏览当前样本详情，自动轮播已暂停')
           return
@@ -444,6 +459,17 @@ function start(data) {
         if (timer != null) stopCarousel('正在浏览当前样本详情，自动轮播已暂停')
       })
     }
+    metaEl?.addEventListener('pointerdown', () => {
+      if (timer != null) stopCarousel('正在浏览当前样本详情，自动轮播已暂停')
+    })
+    foldsEl?.addEventListener(
+      'toggle',
+      (e) => {
+        if (timer != null && e.target?.open)
+          stopCarousel('正在浏览当前样本详情，自动轮播已暂停')
+      },
+      true,
+    )
 
     stage.onclick = (e) => {
       const resumeBtn = e.target.closest('[data-resume-play]')
@@ -478,6 +504,7 @@ function start(data) {
     }
 
     revealPill(pillsEl.querySelector(`[data-sample-index="${medianIndex}"]`))
+    if (!isPaused()) startCarousel()
 
     const unsubPause = onPauseChange((nowPaused) => {
       if (nowPaused && timer != null) {
@@ -890,12 +917,12 @@ function start(data) {
     location.hash = 'compare'
   }
   function route() {
-    const [id, hash] = location.hash.slice(1).split('=')
-    let tab = tabs.includes(id) ? id : 'rank'
+    const parsed = parseTabHash(location.hash)
+    let tab = tabs.includes(parsed.id) ? parsed.id : 'rank'
     let config
-    if (hash && hash.length < 100000) {
+    if (parsed.payload && parsed.payload.length < 100000) {
       try {
-        config = JSON.parse(decodeURIComponent(hash))
+        config = JSON.parse(decodeURIComponent(parsed.payload))
       } catch {}
     }
     // Older #rank links contain the simulator's axis and cursor.
@@ -909,7 +936,10 @@ function start(data) {
         .querySelectorAll('.site-tabs a')
         [i].setAttribute('aria-current', t === tab ? 'page' : 'false')
     })
-    const returning = tab === origin && returnY != null
+    const hasExplicitRoute =
+      Boolean(config) ||
+      (tab === 'rank' && new URLSearchParams(parsed.query).has('role'))
+    const returning = tab === origin && returnY != null && !hasExplicitRoute
     if (tab === 'gallery') gallery()
     else {
       $('grid').replaceChildren()
@@ -918,10 +948,19 @@ function start(data) {
       linked = null
       if (returning) config = undefined
     }
-    if (tab === 'rank' && (!rankingReady || config)) {
-      if (!rankingReady) cover(galleryWorks, ranked, work)
-      leaderboard(ranked, links, compareRows, config)
-      rankingReady = true
+    if (tab === 'rank') {
+      const rankConfig = returning
+        ? undefined
+        : mergeRankUrlRole(config, {
+            hashQuery: parsed.query,
+            search: location.search,
+            initialLoad: !rankingReady,
+          })
+      if (!rankingReady || rankConfig) {
+        if (!rankingReady) cover(galleryWorks, ranked, work)
+        leaderboard(ranked, links, compareRows, rankConfig)
+        rankingReady = true
+      }
     }
     if (tab === 'simulate') {
       if (!chart || config) {

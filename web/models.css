@@ -6,11 +6,29 @@
   color: var(--sub);
 }
 .role-tag {
-  margin-left: 8px;
-  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-weight: 600;
   color: var(--sub);
-  font-size: 12px;
+  background: #f0f4f7;
+  border: 1px solid #dce5ea;
+  font-size: 11px;
+  line-height: 1.45;
+  vertical-align: 1px;
   white-space: nowrap;
+}
+.role-tag.role-flagship {
+  color: var(--accent);
+  background: var(--pale);
+  border-color: #b8dcd7;
+}
+.role-tag.role-other {
+  color: var(--sub);
+  background: #f0f4f7;
+  border-color: #dce5ea;
 }
 .unpriced {
   margin: 10px auto;

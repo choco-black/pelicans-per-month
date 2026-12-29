@@ -25,7 +25,7 @@ import {
   stateForRole,
 } from './ranking.js'
 import { roleTag, showRoles } from './model-guide.js'
-import { inRole, modelRole, roleName, roleNames } from './tiers.js'
+import { boardRoleNames, inRole, roleName } from './tiers.js'
 
 const name = (r) => label(r) + ' · ' + r.group[2]
 
@@ -133,7 +133,7 @@ export function leaderboard(data, links, compare, config) {
   </div>
   <div class="rank-filter-bar" aria-label="快速筛选">
     <div class="filter-row-primary">
-      <div id="roleTabs" class="filter-pills tier-pills" role="group" aria-label="按模型定位筛选"></div>
+      <div id="roleTabs" class="filter-pills tier-pills" role="group" aria-label="切换榜单"></div>
       <div class="filter-selects">
         <select id="rankModel" aria-label="筛选模型"></select>
         <select id="rankClient" aria-label="筛选客户端"></select>
@@ -280,8 +280,6 @@ export function leaderboard(data, links, compare, config) {
     ].join('')
 
     const chips = []
-    if (state.role !== 'all')
-      chips.push(['role', roleNames[state.role] || state.role])
     if (state.effort) chips.push(['effort', state.effort])
     if (state.ceiling != null)
       chips.push(['ceiling', '≤' + usd(Math.round(state.ceiling * 100))])
@@ -332,11 +330,9 @@ export function leaderboard(data, links, compare, config) {
     root.querySelector('.results').hidden = !rows.length
     $('backTop').hidden = !rows.length
     if (!rows.length) {
-      const matches =
-        state.role !== 'all' && rankRows(data, { ...state, role: 'all' })
-      const alternative = matches?.length
-        ? modelRole(matches[0].row.group[0])
-        : null
+      const hasAllMatches =
+        state.role !== 'all' &&
+        rankRows(data, stateForRole(data, state, 'all')).length > 0
       const match = queryMatcher(state.query)
       const unpriced = links.models.filter(
         (m) =>
@@ -345,6 +341,13 @@ export function leaderboard(data, links, compare, config) {
           state.query.trim() &&
           match([m.model]),
       )
+      const hasAllUnpriced =
+        state.role !== 'all' &&
+        Boolean(state.query.trim()) &&
+        links.models.some(
+          (m) => !m.plans && !inRole(m.model, state.role) && match([m.model]),
+        )
+      const canSwitchToAll = hasAllMatches || hasAllUnpriced
       $('rankEmpty').innerHTML = data.length
         ? `<strong>${unpriced.length ? '已收录，暂无换算' : '无匹配组合'}</strong>
           ${
@@ -359,7 +362,7 @@ export function leaderboard(data, links, compare, config) {
               : ''
           }
           <div class="row">
-          ${alternative ? `<button class="btn primary" data-role="${alternative}">切换到${roleNames[alternative]}</button>` : ''}
+          ${canSwitchToAll ? `<button class="btn primary" data-role="all">切换到${boardRoleNames.all}</button>` : ''}
           ${!$('clearRank').hidden ? '<button class="btn" id="showAll">清除筛选</button>' : ''}
           <button id="emptyHelp" class="btn">查看模型覆盖</button></div>`
         : `<strong>暂无可换算套餐</strong><a class="btn" href="#gallery">作品图鉴</a>`
@@ -371,8 +374,8 @@ export function leaderboard(data, links, compare, config) {
   }
 
   function clear() {
-    const { metric, ascending } = state
-    state = rankingFilters(data, { metric, ascending })
+    const { role, metric, ascending } = state
+    state = rankingFilters(data, { role, metric, ascending })
     $('searchRank').value = ''
     render()
     $('searchRank').focus()
@@ -386,8 +389,7 @@ export function leaderboard(data, links, compare, config) {
     const clearChip = event.target.closest('[data-clear]')
     if (clearChip) {
       const field = clearChip.dataset.clear
-      if (field === 'role') state.role = 'all'
-      else if (field === 'effort') state.effort = ''
+      if (field === 'effort') state.effort = ''
       else if (field === 'ceiling') state.ceiling = null
       else if (field === 'model') state.model = ''
       else if (field === 'client') state.client = ''

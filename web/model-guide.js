@@ -1,8 +1,8 @@
 import { $, esc, icon, model, drawer } from './ui.js'
 import {
   inRole,
+  modelRole,
   normalizeRole,
-  roleName,
   roleNames,
 } from './tiers.js'
 
@@ -41,7 +41,7 @@ function modelEntry(m) {
 
 export function showRoles({ models, showModel, look }, role) {
   const active = normalizeRole(role) ?? 'all'
-  const groups = ['flagship', 'fast', 'unknown']
+  const groups = ['flagship', 'other']
   if (groups.includes(active))
     groups.unshift(...groups.splice(groups.indexOf(active), 1))
   drawer(
@@ -61,7 +61,7 @@ export function showRoles({ models, showModel, look }, role) {
         .join('')}
     </table>
     <details class="role-sources"><summary>分组依据</summary>
-      <p>按型号的产品定位分为旗舰主力与轻量快速，与思考档、样本数和画质无关。未识别的新型号单列。</p>
+      <p>按各家旗舰系列归类（每家保留一条主力系列，包含同系列各代；其余归入其他），排行榜分「主力榜」与「全榜」。</p>
       <div class="row">${references.map(([title, url]) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${title} ↗</a>`).join('')}</div>
     </details>
     <button class="btn" id="watchPair" ${models.length < 2 ? 'hidden' : ''}>${icon('git-compare-arrows')} 作品对照</button>
@@ -73,5 +73,6 @@ export function showRoles({ models, showModel, look }, role) {
 }
 
 export function roleTag(id) {
-  return `<span class="role-tag">${roleName(id)}</span>`
+  const role = modelRole(id)
+  return `<span class="role-tag role-${role}">${roleNames[role]}</span>`
 }

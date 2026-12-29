@@ -230,7 +230,7 @@ export function matrix(
       value == null
         ? !item
           ? !inRole(group(r, j)[0], s.role)
-            ? '其他分组'
+            ? '非当前分组'
             : '暂无换算'
           : '缺少基准'
         : s.metric === 'relative'
