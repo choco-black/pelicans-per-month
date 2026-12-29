@@ -97,10 +97,10 @@ def table(rows):
         <td>${r['usd']:,.2f}</td><td><b>{r['ppm']:,}</b>
         <meter min="0" max="{maximum}" value="{r['ppm']}"></meter></td>
         <td>{r['per_usd']:,.2f}</td><td>{r['pph']:,.1f}</td>
-        <td>{r['n']} / {escape(attribution)}</td><td>{escape(r['confidence'])}</td></tr>""")
+        <td>{r['n']} / {escape(attribution)}</td></tr>""")
     return """<div class="scroll"><table><thead><tr><th>套餐与配置</th><th>月费</th>
     <th>只 / 月 ↓</th><th>只 / 美元</th><th>只 / 小时</th><th>样本 / 作者</th>
-    <th>置信度</th></tr></thead><tbody>""" + ''.join(content) + '</tbody></table></div>'
+    </tr></thead><tbody>""" + ''.join(content) + '</tbody></table></div>'
 
 
 _SAFE_SAMPLE_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
@@ -213,12 +213,12 @@ def _card_status(s, report, archived):
     if any(sample in r['samples'] for r in report.get('projections', [])):
         return '默认图鉴 · 暂无同客户端套餐换算'
     if participating(group_estimates):
-        return '默认图鉴 · 置信度低'
+        return '默认图鉴 · 参考估算'
     if (group_ranked or group_estimates) and s['usage'].get('cache_write'):
         return '默认图鉴 · 缓存写暂缺费率'
     if any(tuple(r['group']) == group for r in report.get('skipped', [])):
         return '默认图鉴 · 暂无可用换算'
-    return '默认图鉴 · 样本或置信度不足'
+    return '默认图鉴 · 暂无换算'
 
 
 def card(s, report, preview_dir=None, *, session=None, archived=None, strip_manifest=None):
@@ -295,7 +295,7 @@ def render(report, entries, upstream, preview_dir=None, *, session=None, strip_m
             archive_cards.append(card(s, report, preview_dir=preview_dir, session=session, archived=True, strip_manifest=effective_manifest))
 
     ranked = table(report['ranked']) or """<div class="empty"><strong>等待首组达标样本</strong>
-    <p>同一模型、客户端和思考档只需 1 份纯净环境、9 项硬门禁全过且计量完整的样本，且同客户端套餐有换算依据即可上榜；当前样本/作者数与置信度档位会如实标出。</p></div>"""
+    <p>同一模型、客户端和思考档只需 1 份纯净环境、9 项硬门禁全过且计量完整的样本，且同客户端套餐有换算依据即可上榜；当前样本/作者数会如实标出。</p></div>"""
     estimates = table(report.get('estimates', []))
     archive_html = ''
     if archive_cards:
@@ -316,7 +316,7 @@ def render(report, entries, upstream, preview_dir=None, *, session=None, strip_m
         '@PLANS@': str(len(report['ranked'])),
         '@UPSTREAM@': escape(upstream),
         '@RANK@': ranked,
-        '@LOW@': '<h2>低置信度估算</h2>' + estimates if estimates else '',
+        '@LOW@': '<h2>参考估算</h2>' + estimates if estimates else '',
         '@ENTRIES@': ''.join(gallery_cards) or '<p>还没有通过全部 9 项硬门禁的达标投稿。第一只会是谁画的？</p>',
         '@ARCHIVE@': archive_html,
     }

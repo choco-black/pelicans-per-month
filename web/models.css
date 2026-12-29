@@ -58,9 +58,6 @@
   font-size: 12px;
   white-space: nowrap;
 }
-.confidence .role-tag {
-  display: none;
-}
 .unpriced {
   margin: 10px auto;
   font-size: 15px;
@@ -256,14 +253,6 @@
   .report-date {
     display: none;
   }
-  .plan-col .role-tag {
-    display: none;
-  }
-  .confidence .role-tag {
-    display: inline;
-    margin: 0 12px 0 0;
-    color: var(--accent);
-  }
   .pair-bar .row {
     width: 100%;
   }
@@ -316,8 +305,5 @@
   }
   #look .lucide {
     display: none;
-  }
-  .confidence .role-tag {
-    margin-right: 6px;
   }
 }
