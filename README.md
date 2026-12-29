@@ -1,42 +1,43 @@
 # 鹈鹕月产量 · Pelicans Per Month
 
-**把一个月的 AI 订阅额度全拿来画鹈鹕，能画多少只？**
+![骑着独轮车、用双翅交替抛接红黄蓝三球的鹈鹕](docs/assets/hero.webp)
 
-[打开排行榜和图鉴](https://klarkxy.github.io/pelicans-per-month/)　·　**[让本地 Agent 投一只（推荐）](SUBMISSION_PROMPT.md)**　·　[手动投稿](docs/CONTRIBUTING.md)　·　[邮件匿名投稿](docs/ANONYMOUS.md)
+**把一个月的 AI 订阅额度全拿来画「骑独轮车抛三球」的鹈鹕，能画多少只？**
 
-每只鹈鹕都要骑独轮车，用双翅交替抛接红、黄、蓝三颗球，连续表演 6 秒，还得无缝循环。模型可以看题、读验收代码、写工具、返工。我们把它交出一份达标动画所花的 Token 和时间，换算成不同套餐的理论产量。
+**[打开排行榜与图鉴](https://klarkxy.github.io/pelicans-per-month/)**　·　**[让本地 Agent 投一只（推荐）](SUBMISSION_PROMPT.md)**　·　[邮件匿名投稿](docs/ANONYMOUS.md)
 
-> **纯娱乐，不构成购买建议。** 只统计达标交付的消耗，不统计成功率。单个短任务的缓存命中率可能偏低，不能代表日常工作。
+> **纯娱乐，不构成购买建议。** 仅统计达标交付的实际消耗，不统计成功率；单个短任务的缓存命中率不能代表日常工作负载。
 
-## 怎么看榜
+## 挑战什么 & 怎么验收
 
-例如每月有 200 美元预算，想比较 10 份 20 美元套餐和 1 份 200 美元套餐，可以这样看。
+模型需要在独立空沙箱里交付一份**离线单文件、无脚本的 SVG 动画**（`pelican.html`）：一只特征鲜明的鹈鹕骑着独轮车向右行进，双腿双脚真实踩踏，双翅交替抛接红、黄、蓝三颗球，连续表演 6 秒并无缝循环。作画过程中模型可以看题、读公开验收脚本、写辅助工具并反复返工；我们记录交付达标作品所花的 Token 和耗时，联动 [real-api-pricing](https://github.com/Fei-Craft/real-api-pricing) 的套餐额度换算理论月产量、每美元产量与每小时产量。
 
-1. **先看价格榜。** 选同一个思考强度，把游标移到 $200。每多买得起一整份，曲线就上一个台阶。图例会列出份数、实际月费和月产量。默认只看 `high`，可以切换。
-2. **再看时间榜。** 看单个会话连续画 8 小时能交出多少只，最长可看 24 小时。速度一样时曲线可能重合，图例会告诉你各套餐已消耗多少月额度。多买几份不会让单个会话画得更快。
-3. **想自己配就用自由比较。** 每行选套餐和份数，每列选模型与思考强度。统一预算默认允许小数份，也可限制为整份。买不起一份的行会隐藏，提高预算后可恢复。
-4. **最后看看画成什么样。** 点图例或表格里的缩略图看对应作品。「本榜图鉴」和「本表图鉴」可以一次看完当前比较用到的样本。
+验收**不依赖 AI 主观打分**：所有投稿先经安全白名单重建 SVG 并完成结构安全预检，再由真实 Chromium 逐帧渲染并验证其余 8 项几何与运动硬门禁（像素可见性、鹈鹕形态与喙袋、车轮与地面滚动、踏板曲柄、双脚踩踏跟随、双翅运动、三球交替抛接、6 秒首尾循环），共 9 项，排除不可见替身与假动作。
 
-正式榜只在同一客户端、同一模型支持的套餐之间换算。自由比较可以手动开启跨客户端估算，默认关闭。开启后请留意样本来自哪个客户端。
-
-## 一只鹈鹕怎样上榜
-
-| 作品情况 | 发布后在哪里看 |
+| 作品情况 | 发布后去向 |
 | --- | --- |
-| 文件合规，浏览器验收未满 9 项 | 图鉴底部的「实验记录」 |
-| 9 项全过 | 默认图鉴，包括下方参与排名的作品 |
-| 9 项全过，环境纯净、计量完整，并能匹配套餐和计价数据 | 对应套餐的榜单详情 |
+| 9 项全过 + 纯净环境（`clean`）+ 完整计量 + 匹配同模型同客户端套餐且具备有效计价依据 | 进入排行榜（**主力榜**按每家一条旗舰系列展示，**全榜**收录全部模型）并在图鉴展出 |
+| 9 项全过（日常环境 `custom`、缺计量、暂缺同客户端套餐或缺少可用计价依据） | 进入默认图鉴展出 |
+| 文件合规，浏览器运动验收未满 9 项 | 归档至图鉴底部的「实验记录」 |
 
-一份符合条件的样本就能上榜。**思考强度**是作画时的模型设置，**置信度**反映样本和价格依据有多充分。两者都可能写成 `high`，都不代表画得好。点开作品可以看动画、六帧总览和运动数据。
+## 参与投稿（推荐交给本地 Agent）
 
-## 从这里继续
+不建议手工折腾隔离环境和原始日志解析——最省心、最标准的方式是直接交给本地 Agent 自动跑：
+
+1. 打开 **[SUBMISSION_PROMPT.md](SUBMISSION_PROMPT.md)**，**先在第一行选好发布模式**（默认为**「公开投稿」**；如需不公开账号或只在本机运行，务必先改为**「匿名邮件打包」**或**「仅本地试跑」**），并填上客户端 CLI、模型与思考强度，再把整段提示词发给本地 Agent。
+2. Agent 会按内置的 [客户端操作手册](skills/ppm-submit/SKILL.md)（覆盖 Claude Code、Codex、Gemini CLI、Antigravity、OpenCode、Kimi Code、MiniMax Code、Qwen Code 等常见 CLI）自动准备独立沙箱、按配方做好隔离（无法彻底隔离时如实标 `custom`）、计时、跑 9 项真浏览器验收，并按 [SPEC.md](docs/SPEC.md) 归一化四栏 Token 用量。
+3. 收尾按所选模式执行：公开投稿会向 `submissions` 提 PR，非草稿 PR 通过 Submission CI 后自动合入；匿名邮件打包会在仓库外生成脱敏 ZIP 与邮件正文，按 [邮件匿名投稿](docs/ANONYMOUS.md) 发送即可；仅本地试跑则只保留本地结果。
+
+如需完全手工执行每一步，也可参考 [手动投稿指南](docs/CONTRIBUTING.md)。
+
+## 文档与导航
 
 | 想做什么 | 入口 |
 | --- | --- |
-| 推荐：让本地 Agent 自动挑战并投稿 | 复制 [本地 Agent 提示词](SUBMISSION_PROMPT.md)（标准推荐入口，自动完成沙箱隔离、计时、用量归一化、9 项验收与打包；支持公开 PR、匿名邮件 ZIP 与仅本地试跑） |
-| 手动投稿、题面与检查细则 | [手动投稿指南](docs/CONTRIBUTING.md) · [客户端操作手册](skills/ppm-submit/SKILL.md) · [SVG 规范与 9 项检查](docs/TASK.md)（[docs/prompt.txt](docs/prompt.txt) 仅是发给模型的作画题面） |
-| 弄懂月产量和缓存怎么算 | [计量与换算规则](docs/SPEC.md) |
-| 查某份样本为什么没出数 | [报告字段和排查步骤](docs/REPORT.md) |
-| 本地跑测试、重算榜单或改网站 | [开发与发布](docs/DEVELOPMENT.md) |
+| **推荐**：让本地 Agent 一键跑分与投稿 | [SUBMISSION_PROMPT.md](SUBMISSION_PROMPT.md) |
+| 查各家 CLI 的纯净隔离与用量解析配方 | [skills/ppm-submit/SKILL.md](skills/ppm-submit/SKILL.md) |
+| 看题目细则、9 项硬门禁与换算口径 | [SVG 规范与验收](docs/TASK.md) · [计量与换算规则](docs/SPEC.md) |
+| 匿名邮件投稿或手工步骤 | [邮件匿名投稿](docs/ANONYMOUS.md) · [手动投稿指南](docs/CONTRIBUTING.md) |
+| 本地跑测试、查报告字段或改网站 | [本地开发与发布](docs/DEVELOPMENT.md) · [报告字段与排障](docs/REPORT.md) |
 
-投稿 PR 投到 `submissions`，代码和文档 PR 投到 `main`。[发布工作流](https://github.com/klarkxy/pelicans-per-month/actions/workflows/ppm.yml)计划在北京时间每天 00:00 汇总投稿，并用 [real-api-pricing](https://github.com/Fei-Craft/real-api-pricing) 的套餐数据重算。GitHub 调度可能延迟。
+投稿 PR 请提交到 `submissions` 分支，代码与文档 PR 请提交到 `main` 分支。[发布工作流](https://github.com/klarkxy/pelicans-per-month/actions/workflows/ppm.yml)计划于每天北京时间 00:00 自动汇总新投稿并同步 [real-api-pricing](https://github.com/Fei-Craft/real-api-pricing) 数据重算发布（GitHub 定时调度可能略有延迟）。
