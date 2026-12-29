@@ -152,7 +152,19 @@ export function enter(node, x = 0) {
       { duration: 0.3, ease: 'easeOut' },
     )
 }
+let drawerCleanup = null
+export function onDrawerCleanup(fn) {
+  runDrawerCleanup()
+  drawerCleanup = typeof fn === 'function' ? fn : null
+}
+export function runDrawerCleanup() {
+  if (!drawerCleanup) return
+  const fn = drawerCleanup
+  drawerCleanup = null
+  fn()
+}
 export function drawer(title, body) {
+  runDrawerCleanup()
   $('drawerTitle').textContent = title
   $('content').innerHTML = body
   if (!$('drawer').open) $('drawer').showModal()

@@ -48,14 +48,12 @@ function badge(r) {
   return `<span class="evidence" data-level="${esc(r.confidence)}">${confidence(r.confidence)}</span>`
 }
 
-function metricCell(id, entry, active) {
+function metricCell(id, entry) {
   const { row, share } = entry
   const number = quantity(row, id)
   const unit = metrics.find(([k]) => k === id)[2]
-  return active
-    ? `<td class="main-value"><div class="measure"><span class="track" aria-hidden="true"><i style="width:${share * 100}%"></i></span>
-       <b>${number}<small class="compact-unit"> ${unit}</small></b></div></td>`
-    : `<td class="other-value"><span class="compact-unit">${unit} </span>${number}</td>`
+  return `<td class="main-value"><div class="measure"><span class="track" aria-hidden="true"><i style="width:${share * 100}%"></i></span>
+     <b>${number}<small class="metric-unit"> ${unit}</small></b></div></td>`
 }
 
 function sideBySide(rows, { thumbnail, detail, openGallery, look }, compare) {
@@ -170,8 +168,8 @@ export function leaderboard(data, links, compare, config) {
       <thead><tr>
         <th scope="col">名次</th><th scope="col" class="plan-col">套餐与模型</th>
         <th scope="col">思考档</th><th scope="col">月费</th>
-        ${metrics.map(([id, , unit]) => `<th scope="col" data-column="${id}"><span class="compact-unit">${unit}</span><button data-metric="${id}">${unit} ${icon('arrow-down')}</button></th>`).join('')}
-        <th scope="col">样本 / 作者</th><th scope="col">置信度</th><th scope="col">对比</th>
+        <th scope="col" id="activeMetricHead" data-column="${state.metric}"><button id="activeMetricSort" data-metric="${state.metric}"></button></th>
+        <th scope="col">对比</th>
       </tr></thead>
       <tbody id="rankRows"></tbody>
     </table>
@@ -195,9 +193,7 @@ export function leaderboard(data, links, compare, config) {
       </button></th>
       <td class="effort"><span>${esc(effort)}</span></td>
       <td class="cost">${usd(cents(r))}<span class="compact-unit">/月</span></td>
-      ${metrics.map(([k]) => metricCell(k, entry, state.metric === k)).join('')}
-      <td class="sample-count">${r.n} 份 <span>/</span> ${authorCount(r)}</td>
-      <td class="confidence">${state.role === 'all' ? roleTag(id) : ''}<span class="compact-unit">置信度</span>${badge(r)}</td>
+      ${metricCell(state.metric, entry)}
       <td class="pick"><button aria-label="对比 ${esc(name(r))}" aria-pressed="${selected.has(entryId(r))}" title="加入或移出对比">${icon('plus')}${icon('check')}</button></td>
     </tr>`
   }
@@ -215,6 +211,14 @@ export function leaderboard(data, links, compare, config) {
     const rows = result.map(({ row }) => row)
     const count = sampleIndex(rows).size
     const direction = state.ascending ? 'ascending' : 'descending'
+    const activeMetric = metrics.find(([id]) => id === state.metric) || metrics[0]
+    const [, activeTitle, activeUnit] = activeMetric
+    const metricHead = $('activeMetricHead')
+    metricHead.dataset.column = state.metric
+    metricHead.setAttribute('aria-sort', direction)
+    const metricBtn = $('activeMetricSort')
+    metricBtn.dataset.metric = state.metric
+    metricBtn.innerHTML = `${esc(activeTitle)} <span class="head-unit">(${esc(activeUnit)})</span> ${icon('arrow-down')}`
     for (const btn of root.querySelectorAll('[data-metric]')) {
       const active = state.metric === btn.dataset.metric
       btn.setAttribute('aria-pressed', active)
@@ -222,11 +226,6 @@ export function leaderboard(data, links, compare, config) {
       btn.setAttribute('aria-label', btn.textContent.trim() + '，' + btn.title)
     }
     root.querySelector('.metric-tabs').dataset.direction = direction
-    for (const th of root.querySelectorAll('[data-column]')) {
-      if (state.metric === th.dataset.column)
-        th.setAttribute('aria-sort', direction)
-      else th.removeAttribute('aria-sort')
-    }
     $('rankRows').innerHTML = result.map(rowHtml).join('')
     $('rankCount').textContent = rows.length + ' 组'
     $('listGallery').querySelector('span').textContent =

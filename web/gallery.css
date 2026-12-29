@@ -30,9 +30,11 @@
   inset: auto 0 0 auto;
   background: #132e40e6;
   color: white;
-  padding: 3px;
-  line-height: 1;
+  padding: 2px 4px;
+  border-top-left-radius: 5px;
+  line-height: 1.1;
   font-size: 11px;
+  font-weight: 650;
 }
 #linked {
   border-radius: 10px;

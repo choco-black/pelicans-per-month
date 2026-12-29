@@ -10,6 +10,9 @@ import {
   opts,
   enter,
   drawer,
+  onDrawerCleanup,
+  runDrawerCleanup,
+  toast,
   reduce,
 } from './ui.js'
 import { sampleIndex, partitionWorks, cents, stripPreviewUrl } from './model.js'
@@ -18,12 +21,20 @@ import { telemetrySection, telemetrySummary } from './telemetry.js'
 import { board } from './board.js'
 import { matrix } from './matrix.js'
 
-import { cover, mark, artworkControls, preview } from './cover.js'
+import { cover, mark, artworkControls, preview, isPaused } from './cover.js'
 import { leaderboard } from './leaderboard.js'
 import { orderedEfforts } from './ranking.js'
 import { coverage, inRole, roleName, roleOptions } from './tiers.js'
 import { compareArt } from './art-compare.js'
 import { credit, authorCount } from './attribution.js'
+import {
+  pickMedianSample,
+  pickMedianIndex,
+  groupGalleryWorks,
+  groupAuthorsLabel,
+  samplePillTitle,
+  compareSampleDesc,
+} from './samples.js'
 
 const repo = 'https://github.com/klarkxy/pelicans-per-month'
 const weightSources = new Map([
@@ -119,7 +130,8 @@ function start(data) {
 
   function thumbnail(r) {
     if (!r) return ''
-    const s = bySample.get(r.samples[0])
+    const samples = samplesFor(r)
+    const s = pickMedianSample(samples, r.weights) || bySample.get(r.samples[0])
     return s
       ? '<div class="mini">' +
           preview(s, { small: true }) +
@@ -140,6 +152,7 @@ function start(data) {
     if ($('drawer').open) $('drawer').close()
     returnY = window.scrollY
     resetFilters()
+    $('groupWorks').checked = !linked
     location.hash = 'gallery'
   }
 
@@ -204,7 +217,7 @@ function start(data) {
           })
           .join(
             '',
-          )}<button class="text-link" id="galleryReset">${icon('rotate-ccw')} 重置筛选</button>
+          )}<label class="gallery-group-toggle"><input type="checkbox" id="groupWorks" checked> 按组合归并</label><button class="text-link" id="galleryReset">${icon('rotate-ccw')} 重置筛选</button>
       <span id="total" role="status"></span></div>
       <div id="grid"></div>
       <details id="archiveBox" class="archive-box" hidden><summary id="archiveSummary"></summary>
@@ -234,9 +247,21 @@ function start(data) {
     </div>`)
   }
   $('drawer').onclose = () => {
+    runDrawerCleanup()
     if (!$('drawer').open) $('content').replaceChildren()
   }
   artworkControls(reduce)
+  const CAROUSEL_MS = 6000
+
+  function sampleStatusHtml(index, total, medianIndex) {
+    return (
+      `<strong>第 ${index + 1} / ${total} 份</strong>` +
+      (index === medianIndex
+        ? '<span class="sample-median-tag">中位数代表</span>'
+        : '')
+    )
+  }
+
   function workCardHtml(s) {
     const setupLabel = s.setup === 'clean' ? '纯净环境' : '非纯净环境'
     const archived = archiveIds.has(s.sample)
@@ -253,6 +278,142 @@ function start(data) {
     </article>`
   }
 
+  function sampleStageHtml(samples, weights = null, presetMedian = null) {
+    if (!samples.length) return ''
+    if (samples.length === 1) return workCardHtml(samples[0])
+    const medianIndex =
+      presetMedian != null
+        ? presetMedian
+        : Math.max(0, pickMedianIndex(samples, weights))
+    const pills = samples
+      .map((s, i) => {
+        const isMed = i === medianIndex
+        return `<button type="button" class="sample-pill${isMed ? ' is-median' : ''}" data-sample-index="${i}" aria-pressed="${isMed}" aria-label="第 ${i + 1} 份样本${isMed ? '，中位数代表' : ''}" title="${esc(samplePillTitle(s, isMed))}">#${i + 1}${isMed ? '<span>中位数</span>' : ''}</button>`
+      })
+      .join('')
+    return `<section class="sample-stage" aria-label="多样本作品切换">
+      <div class="sample-switcher">
+        <div class="sample-switcher-head">
+          <div class="sample-switcher-status" role="status" aria-live="polite">${sampleStatusHtml(medianIndex, samples.length, medianIndex)}</div>
+          <div class="sample-switcher-actions">
+            <button type="button" class="sample-nav" data-sample-step="-1" aria-label="上一份样本" title="上一份样本">${icon('arrow-left')}</button>
+            <button type="button" class="sample-nav" data-sample-step="1" aria-label="下一份样本" title="下一份样本">${icon('arrow-right')}</button>
+            <button type="button" class="btn sample-carousel-toggle" data-sample-carousel aria-pressed="false" title="开启 6 秒自动轮播">${icon('play')}<span>6 秒轮播</span></button>
+          </div>
+        </div>
+        <p class="sample-carousel-note" hidden></p>
+        <div class="sample-pills" role="group" aria-label="选择样本">${pills}</div>
+      </div>
+      <div class="sample-stage-card">${workCardHtml(samples[medianIndex])}</div>
+    </section>`
+  }
+
+  function mountSampleStage(samples, medianIndex) {
+    if (samples.length <= 1) return
+    const stage = $('content').querySelector('.sample-stage')
+    if (!stage) return
+    const statusEl = stage.querySelector('.sample-switcher-status')
+    const noteEl = stage.querySelector('.sample-carousel-note')
+    const pillsEl = stage.querySelector('.sample-pills')
+    const stageCardEl = stage.querySelector('.sample-stage-card')
+    const carouselBtn = stage.querySelector('[data-sample-carousel]')
+    let current = medianIndex
+    let timer = null
+
+    function setNote(text) {
+      noteEl.textContent = text
+      noteEl.hidden = !text
+    }
+
+    function stopCarousel(note = '') {
+      if (timer != null) {
+        clearInterval(timer)
+        timer = null
+      }
+      if (carouselBtn) {
+        carouselBtn.setAttribute('aria-pressed', 'false')
+        carouselBtn.innerHTML = `${icon('play')}<span>6 秒轮播</span>`
+        carouselBtn.title = '开启 6 秒自动轮播'
+      }
+      setNote(note)
+    }
+
+    function revealPill(pill) {
+      if (!pill || pillsEl.scrollWidth <= pillsEl.clientWidth) return
+      const left = pill.offsetLeft - pillsEl.offsetLeft
+      const right = left + pill.offsetWidth
+      if (left < pillsEl.scrollLeft) {
+        pillsEl.scrollLeft = Math.max(0, left - 12)
+      } else if (right > pillsEl.scrollLeft + pillsEl.clientWidth) {
+        pillsEl.scrollLeft = right - pillsEl.clientWidth + 12
+      }
+    }
+
+    function select(nextIndex, { fromCarousel = false } = {}) {
+      if (!fromCarousel) stopCarousel()
+      current = ((nextIndex % samples.length) + samples.length) % samples.length
+      statusEl.innerHTML = sampleStatusHtml(
+        current,
+        samples.length,
+        medianIndex,
+      )
+      for (const pill of pillsEl.querySelectorAll('[data-sample-index]')) {
+        const active = Number(pill.dataset.sampleIndex) === current
+        pill.setAttribute('aria-pressed', active)
+        if (active) revealPill(pill)
+      }
+      stageCardEl.innerHTML = workCardHtml(samples[current])
+    }
+
+    stage.onclick = (e) => {
+      const stepBtn = e.target.closest('[data-sample-step]')
+      if (stepBtn) {
+        select(current + Number(stepBtn.dataset.sampleStep))
+        return
+      }
+      const pill = e.target.closest('[data-sample-index]')
+      if (pill) {
+        select(Number(pill.dataset.sampleIndex))
+        return
+      }
+      const toggle = e.target.closest('[data-sample-carousel]')
+      if (!toggle) return
+      if (timer != null) {
+        stopCarousel()
+        return
+      }
+      if (isPaused()) {
+        setNote('全局作品动画已暂停，请先点击顶部播放按钮后再开启 6 秒轮播')
+        toast('全局作品动画已暂停，请先恢复播放')
+        return
+      }
+      setNote('')
+      toggle.setAttribute('aria-pressed', 'true')
+      toggle.innerHTML = `${icon('pause')}<span>停止轮播</span>`
+      toggle.title = '停止 6 秒自动轮播'
+      timer = setInterval(() => {
+        if (!$('drawer')?.open || !stage.isConnected) {
+          stopCarousel()
+          return
+        }
+        if (isPaused()) {
+          stopCarousel('全局作品动画已暂停，自动轮播已停止')
+          return
+        }
+        select(current + 1, { fromCarousel: true })
+      }, CAROUSEL_MS)
+    }
+
+    revealPill(pillsEl.querySelector(`[data-sample-index="${medianIndex}"]`))
+
+    onDrawerCleanup(() => {
+      if (timer != null) {
+        clearInterval(timer)
+        timer = null
+      }
+    })
+  }
+
   function work(s) {
     const plans = ranked.filter((r) => r.samples.includes(s.sample))
     const heading = archiveIds.has(s.sample)
@@ -261,8 +422,23 @@ function start(data) {
     drawer(heading, workCardHtml(s) + cacheInfo([s], plans))
   }
 
+  function workGroup(g) {
+    if (g.count <= 1) return work(g.samples[0])
+    const sampleIds = new Set(g.samples.map((s) => s.sample))
+    const plans = ranked.filter((r) => r.samples.some((id) => sampleIds.has(id)))
+    drawer(
+      `${model(g.model)} · ${g.effort}`,
+      `<p class="detail-subtitle">${esc([roleName(g.model), g.harness, g.count + ' 份样本', groupAuthorsLabel(g.samples)].join(' · '))}</p>
+      ${sampleStageHtml(g.samples, null, g.medianIndex)}
+      ${cacheInfo(g.samples, plans)}`,
+    )
+    mountSampleStage(g.samples, g.medianIndex)
+  }
+
   function detail(r) {
     const samples = samplesFor(r)
+    const medianIndex =
+      samples.length > 1 ? Math.max(0, pickMedianIndex(samples, r.weights)) : 0
     drawer(
       r.plan_name,
       `<p class="detail-subtitle">${esc([model(r.group[0]), roleName(r.group[0]), ...r.group.slice(1)].join(' · '))}</p>
@@ -272,14 +448,15 @@ function start(data) {
         <dl><div><dt>每美元产量</dt><dd>${r.per_usd.toFixed(3)} 只</dd></div>
           <div><dt>每小时产量</dt><dd>${r.pph.toFixed(3)} 只</dd></div></dl>
       </div>
-      <p>${r.n} 份样本 · ${r.anonymous_samples ? r.authors + ' 位署名作者 · ' + r.anonymous_samples + ' 份匿名' : authorCount(r)} · 置信度${confidence(r.confidence)}</p>
+      <p class="detail-meta"><span>${r.n} 份样本 · ${r.anonymous_samples ? r.authors + ' 位署名作者 · ' + r.anonymous_samples + ' 份匿名' : authorCount(r)}</span><span class="evidence" data-level="${esc(r.confidence)}">置信度：${confidence(r.confidence)}</span></p>
       <button class="btn primary" id="groupGallery" ${!samples.length ? 'disabled' : ''}>${icon('images')} 查看这组作品（${samples.length}）</button>
       ${cacheInfo(samples, [r])}
       <details><summary>换算依据</summary><p>${weightSources.get(r.weight_source) || 'API 分项标价'} · ${esc(r.workload)} 负载<br>输入 / 缓存读 / 缓存写 / 输出<br>${esc(r.weights.join(' / '))}<br>${esc(r.data_date)}</p>
       <a href="${repo}/blob/main/SPEC.md">完整公式 ↗</a></details>
-      ${samples.map((s) => workCardHtml(s)).join('')}`,
+      ${sampleStageHtml(samples, r.weights, medianIndex)}`,
     )
     $('groupGallery').onclick = () => openGallery([r])
+    mountSampleStage(samples, medianIndex)
   }
 
   const links = {
@@ -297,6 +474,7 @@ function start(data) {
   $('clearLink').onclick = () => {
     linked = null
     resetFilters()
+    $('groupWorks').checked = true
     gallery()
   }
   $('galleryReset').onclick = () => {
@@ -311,9 +489,7 @@ function start(data) {
       $('archiveGrid').replaceChildren()
       return
     }
-    const sorted = [...archiveWorks].sort((a, b) =>
-      b.sample.split('_')[1].localeCompare(a.sample.split('_')[1]),
-    )
+    const sorted = [...archiveWorks].sort(compareSampleDesc)
     box.hidden = false
     $('archiveSummary').textContent =
       `实验记录（未达标归档 · ${sorted.length} 幅）`
@@ -361,10 +537,8 @@ function start(data) {
             : !f.value || f.value === w[f.name],
         ),
       )
-      .sort((a, b) =>
-        b.sample.split('_')[1].localeCompare(a.sample.split('_')[1]),
-      )
-    $('total').textContent = list.length + ' 幅达标作品'
+      .sort(compareSampleDesc)
+    const grouped = $('groupWorks').checked
     $('galleryLook').disabled = list.length < 2
     $('galleryLook').onclick = () =>
       look(
@@ -373,39 +547,121 @@ function start(data) {
           ? list.map((w) => w.sample)
           : undefined,
       )
-    $('grid').innerHTML =
-      list
-        .map((w, i) => {
-          const tel = telemetrySummary(w.profile)
-          return (
-            '<button data-i="' +
-            i +
-            '">' +
-            preview(w) +
-            '<strong>' +
-            caption(w) +
-            '</strong>' +
-            (linked
-              ? '<small>' +
-                esc([...linked.get(w.sample)].join(' · ')) +
-                '</small>'
-              : '') +
-            (tel
-              ? '<small class="telemetry-summary">' + esc(tel) + '</small>'
-              : '') +
-            '<small>' +
-            esc(
-              roleName(w.model) +
-                ' · ' +
-                statusText(w).replace(/^默认图鉴 · /, ''),
-            ) +
-            '</small></button>'
-          )
-        })
-        .join('') || '<p>无匹配作品</p>'
-    $('grid').onclick = (e) => {
-      const b = e.target.closest('button')
-      if (b) work(list[b.dataset.i])
+    if (grouped) {
+      const groups = groupGalleryWorks(list)
+      $('total').textContent = groups.length
+        ? `${groups.length} 组（共 ${list.length} 幅达标作品）`
+        : '0 幅达标作品'
+      $('grid').innerHTML =
+        groups
+          .map((g, i) => {
+            const rep = g.representative
+            const tel = telemetrySummary(rep.profile)
+            const linkedPlans = linked
+              ? unique(
+                  g.samples.flatMap((s) => [...(linked.get(s.sample) || [])]),
+                )
+              : []
+            if (g.count === 1) {
+              return (
+                '<button data-gi="' +
+                i +
+                '">' +
+                preview(rep) +
+                '<strong>' +
+                caption(rep) +
+                '</strong>' +
+                (linkedPlans.length
+                  ? '<small>' + esc(linkedPlans.join(' · ')) + '</small>'
+                  : '') +
+                (tel
+                  ? '<small class="telemetry-summary">' + esc(tel) + '</small>'
+                  : '') +
+                '<small>' +
+                esc(
+                  roleName(rep.model) +
+                    ' · ' +
+                    statusText(rep).replace(/^默认图鉴 · /, ''),
+                ) +
+                '</small></button>'
+              )
+            }
+            return (
+              '<button data-gi="' +
+              i +
+              '">' +
+              '<div class="card-media">' +
+              preview(rep) +
+              '<span class="sample-badge" aria-label="共 ' +
+              g.count +
+              ' 份样本">×' +
+              g.count +
+              '</span></div>' +
+              '<strong>' +
+              esc(model(g.model) + ' · ' + g.effort) +
+              '</strong>' +
+              (linkedPlans.length
+                ? '<small>' + esc(linkedPlans.join(' · ')) + '</small>'
+                : '') +
+              (tel
+                ? '<small class="telemetry-summary">' + esc(tel) + '</small>'
+                : '') +
+              '<small>' +
+              esc(
+                roleName(g.model) +
+                  ' · ' +
+                  g.harness +
+                  ' · ' +
+                  g.count +
+                  ' 份 · ' +
+                  groupAuthorsLabel(g.samples),
+              ) +
+              '</small></button>'
+            )
+          })
+          .join('') || '<p>无匹配作品</p>'
+      $('grid').onclick = (e) => {
+        const b = e.target.closest('button')
+        if (!b) return
+        const g = groups[b.dataset.gi]
+        if (g) workGroup(g)
+      }
+    } else {
+      $('total').textContent = list.length + ' 幅达标作品'
+      $('grid').innerHTML =
+        list
+          .map((w, i) => {
+            const tel = telemetrySummary(w.profile)
+            return (
+              '<button data-i="' +
+              i +
+              '">' +
+              preview(w) +
+              '<strong>' +
+              caption(w) +
+              '</strong>' +
+              (linked
+                ? '<small>' +
+                  esc([...linked.get(w.sample)].join(' · ')) +
+                  '</small>'
+                : '') +
+              (tel
+                ? '<small class="telemetry-summary">' + esc(tel) + '</small>'
+                : '') +
+              '<small>' +
+              esc(
+                roleName(w.model) +
+                  ' · ' +
+                  statusText(w).replace(/^默认图鉴 · /, ''),
+              ) +
+              '</small></button>'
+            )
+          })
+          .join('') || '<p>无匹配作品</p>'
+      $('grid').onclick = (e) => {
+        const b = e.target.closest('button')
+        if (b) work(list[b.dataset.i])
+      }
     }
     renderArchive()
     enter($('grid'))
@@ -442,6 +698,7 @@ function start(data) {
     else {
       $('grid').replaceChildren()
       $('archiveGrid').replaceChildren()
+      if (linked) $('groupWorks').checked = true
       linked = null
       if (returning) config = undefined
     }
