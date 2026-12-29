@@ -188,7 +188,7 @@ Windows 环境可将下文命令中的 `python3` 替换为 `python`。
    git add submissions/<login>_<UTC>/pelican.html submissions/<login>_<UTC>/metadata.json
    git diff --cached --stat
    ```
-   确认暂存区有且仅有上述两个新增文件，再提交。
+   确认暂存区有且仅有本次投稿的新增文件（单稿为 2 个文件；批量 2～10 只时显式暂存全部 `N` 个目标目录的 `pelican.html` 与 `metadata.json`，恰好为 `2 × N` 个新增文件），再提交。
 2. **用 `check_submission.py --draft` 生成标题与正文模板**：
    ```sh
    python3 check_submission.py --draft submissions/<login>_<UTC>

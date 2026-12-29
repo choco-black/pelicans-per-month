@@ -111,11 +111,14 @@ python3 check_submission.py --draft submissions/alice_20261226T091703Z submissio
 
 ```sh
 login=$(gh api user --jq .login)
+# 单稿：暂存该目录的 2 个文件
 git add -- "$sample/pelican.html" "$sample/metadata.json"
+# 批量（2～10 只）：显式暂存每个目标目录的 pelican.html 与 metadata.json（共 2 × N 个新增文件）
+# git add -- submissions/alice_20261226T091703Z/{pelican.html,metadata.json} submissions/alice_20261226T092500Z/{pelican.html,metadata.json}
 git diff --cached --name-only
 ```
 
-确认暂存区只有上面两个文件，再提交并推送。
+确认暂存区仅包含本次投稿的 2 个文件（批量投稿时恰好为对应的 `2 × N` 个新增文件），再提交并推送。
 
 ```sh
 git commit -m "Add ${sample##*/}"

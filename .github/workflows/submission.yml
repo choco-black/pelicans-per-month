@@ -120,6 +120,18 @@ jobs:
 
           merged=0
           for attempt in 1 2 3; do
+            checked_base=$(git rev-parse refs/remotes/origin/submissions)
+            live_base=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/submissions" --jq .object.sha)
+            if [ "$live_base" != "$checked_base" ]; then
+              echo "submissions branch moved during recheck ($checked_base -> $live_base); rechecking (attempt $attempt/3)..." >&2
+              if [ "$attempt" -lt 3 ]; then
+                verify_live_pr
+                recheck_latest_submissions
+                continue
+              fi
+              echo "::error::submissions branch moved during final merge check ($checked_base -> $live_base)."
+              exit 1
+            fi
             out=""
             rc=0
             out=$(gh api -X PUT "$route/merge" -f sha="$sha" -f merge_method=squash 2>&1) || rc=$?
@@ -129,8 +141,8 @@ jobs:
             fi
             printf '%s\n' "$out" >&2
             if [ "$attempt" -lt 3 ] && grep -Eiq 'HTTP 40[59]|mergeable|try again|base branch was modified' <<< "$out"; then
-              echo "Merge attempt $attempt/3 hit transient state; rechecking and retrying in 5s..." >&2
-              sleep 5
+              echo "Merge attempt $attempt/3 hit transient state; rechecking and retrying in 3s..." >&2
+              sleep 3
               verify_live_pr
               recheck_latest_submissions
               continue

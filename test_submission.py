@@ -633,3 +633,22 @@ class SubmissionTests(unittest.TestCase):
                 self.base,
                 head_anon_batch,
             )
+
+        # 8. --draft for pure anonymous batch includes RELAY checkbox, and rejects mixed authors or mixed anon+named
+        anon_draft = subprocess.check_output(
+            [sys.executable, str(ROOT / 'check_submission.py'), '--draft',
+             f'submissions/{anon_names[0]}', f'submissions/{anon_names[1]}'],
+            text=True, encoding='utf8', env=dict(os.environ, PYTHONUTF8='1'),
+        )
+        self.assertIn('- [ ] Anonymous relay: author consent and public files reviewed', anon_draft)
+        self.add_bird(Path('submissions/alice_20261226T110001Z'), html=HTML)
+        self.add_bird(Path('submissions/bob_20261226T110002Z'), html=HTML_ALT)
+        for bad_pair in (
+            ['submissions/alice_20261226T110001Z', 'submissions/bob_20261226T110002Z'],
+            ['submissions/alice_20261226T110001Z', f'submissions/{anon_names[0]}'],
+        ):
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / 'check_submission.py'), '--draft', *bad_pair],
+                capture_output=True, text=True, encoding='utf8', env=dict(os.environ, PYTHONUTF8='1'),
+            )
+            self.assertNotEqual(proc.returncode, 0)

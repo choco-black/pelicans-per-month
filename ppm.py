@@ -3,6 +3,7 @@ import argparse
 import csv
 import datetime as dt
 import hashlib
+import io
 import json
 import math
 import os
@@ -14,7 +15,12 @@ from fractions import Fraction
 from pathlib import Path
 from statistics import median, quantiles
 
-from acceptance import BrowserSession, GATES, SVG, evaluate_bytes
+try:
+    from PIL import Image as _PILImage
+except ImportError:
+    _PILImage = None
+
+from acceptance import BrowserSession, GATES, PROFILE_KEYS, SVG, evaluate_bytes
 from svg_v1 import ROLE_ID_SET, URL_GRAD_RE, _serialize_svg, check_html
 
 FIELDS = ('input', 'cache_read', 'cache_write', 'output')
@@ -55,22 +61,31 @@ def eval_cache_key(raw, fingerprint=None):
 
 
 def _is_cacheable_result(eval_status, checks, profile):
-    if eval_status not in ('pass', 'fail'):
-        return False
-    if not isinstance(checks, dict) or set(checks.keys()) != set(GATES):
-        return False
-    if not all(v is None or (isinstance(v, str) and bool(v)) for v in checks.values()):
-        return False
-    if (eval_status == 'pass') != all(v is None for v in checks.values()):
-        return False
-    if not isinstance(profile, dict):
-        return False
-    for k, v in profile.items():
-        if not isinstance(k, str):
+    try:
+        if eval_status not in ('pass', 'fail'):
             return False
-        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)):
+        if not isinstance(checks, dict) or set(checks.keys()) != set(GATES):
             return False
-    return True
+        if not all(v is None or (isinstance(v, str) and bool(v)) for v in checks.values()):
+            return False
+        if (eval_status == 'pass') != all(v is None for v in checks.values()):
+            return False
+        if not isinstance(profile, dict) or set(profile.keys()) != set(PROFILE_KEYS):
+            return False
+        for k, v in profile.items():
+            if v is None:
+                continue
+            if k == 'eval_ms':
+                if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+                    return False
+                continue
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                return False
+            if not math.isfinite(v):
+                return False
+        return True
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 def _has_nonempty_file(path):
@@ -80,14 +95,37 @@ def _has_nonempty_file(path):
         return False
 
 
-def _has_valid_strip_file(path):
-    try:
-        if not path.is_file() or path.is_symlink() or path.stat().st_size < len(_PNG_SIG):
-            return False
-        with path.open('rb') as f:
-            return f.read(len(_PNG_SIG)) == _PNG_SIG
-    except OSError:
+def is_valid_strip_png_bytes(data):
+    """Verify bytes represent a complete, decodable PNG image."""
+    if not isinstance(data, (bytes, bytearray)) or len(data) < len(_PNG_SIG) or not data.startswith(_PNG_SIG):
         return False
+    if _PILImage is not None:
+        try:
+            with _PILImage.open(io.BytesIO(data)) as im:
+                if im.format != 'PNG':
+                    return False
+                im.load()
+                if im.width <= 0 or im.height <= 0:
+                    return False
+        except Exception:
+            return False
+    return True
+
+
+def read_valid_strip_png(path):
+    """Return raw PNG bytes if path is a regular, non-symlink, decodable PNG file, else None."""
+    try:
+        p = Path(path)
+        if not p.is_file() or p.is_symlink() or p.stat().st_size < len(_PNG_SIG):
+            return None
+        data = p.read_bytes()
+    except OSError:
+        return None
+    return data if is_valid_strip_png_bytes(data) else None
+
+
+def _has_valid_strip_file(path):
+    return read_valid_strip_png(path) is not None
 
 
 def _atomic_write_bytes(target, data):
@@ -126,33 +164,45 @@ def _load_eval_cache(cache_dir, key):
     status = data.get('status')
     checks = data.get('checks')
     profile = data.get('profile')
+    strip_sha256 = data.get('strip_sha256')
+    if strip_sha256 is not None and (
+        not isinstance(strip_sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', strip_sha256)
+    ):
+        return None
     if not _is_cacheable_result(status, checks, profile):
         return None
     return {
         'status': status,
-        'checks': dict(checks),
-        'profile': dict(profile),
+        'checks': {g: checks[g] for g in GATES},
+        'profile': {k: profile[k] for k in PROFILE_KEYS},
+        'strip_sha256': strip_sha256,
     }
 
 
-def _save_eval_cache(cache_dir, key, eval_status, checks, profile, strip_src=None):
+def _save_eval_cache(cache_dir, key, eval_status, checks, profile, strip_bytes=None):
     if not _is_cacheable_result(eval_status, checks, profile):
         return
+    ordered_checks = {g: checks[g] for g in GATES}
+    ordered_profile = {k: profile[k] for k in PROFILE_KEYS}
+    valid_strip = strip_bytes if (strip_bytes is not None and is_valid_strip_png_bytes(strip_bytes)) else None
+    strip_sha256 = hashlib.sha256(valid_strip).hexdigest() if valid_strip is not None else None
+    record = {
+        'version': _CACHE_VERSION,
+        'status': eval_status,
+        'checks': ordered_checks,
+        'profile': ordered_profile,
+    }
+    if strip_sha256 is not None:
+        record['strip_sha256'] = strip_sha256
     payload = json.dumps(
-        {
-            'version': _CACHE_VERSION,
-            'status': eval_status,
-            'checks': checks,
-            'profile': profile,
-        },
+        record,
         ensure_ascii=False,
         allow_nan=False,
-        sort_keys=True,
     ).encode('utf8')
     try:
+        if valid_strip is not None:
+            _atomic_write_bytes(cache_dir / f'{key}_strip.png', valid_strip)
         _atomic_write_bytes(cache_dir / f'{key}.json', payload)
-        if strip_src is not None and _has_valid_strip_file(strip_src):
-            _atomic_write_bytes(cache_dir / f'{key}_strip.png', strip_src.read_bytes())
     except OSError:
         pass
 
@@ -320,9 +370,11 @@ def samples(folder, *, browser=True, preview_dir=None, session=None, evaluate_sa
 
     preview_path = Path(preview_dir) if preview_dir is not None else None
     cache_path = Path(cache_dir).expanduser() if cache_dir else None
-    use_cache = bool(browser and cache_path is not None)
+    allow_unpinned = os.environ.get('PPM_ALLOW_UNPINNED_BROWSER') == '1'
+    use_cache = bool(browser and cache_path is not None and not allow_unpinned)
     fp = engine_fingerprint() if (use_cache or (browser and preview_path is not None)) else None
     strip_manifest = {}
+    invalidated_strips = set()
 
     prepared = []
     for author, name, raw, m in targets:
@@ -331,16 +383,22 @@ def samples(folder, *, browser=True, preview_dir=None, session=None, evaluate_sa
         if use_cache:
             entry_cache = _load_eval_cache(cache_path, key)
             if entry_cache is not None:
-                cached_strip = cache_path / f'{key}_strip.png'
                 if preview_path is None:
                     cached = entry_cache
-                elif _has_valid_strip_file(cached_strip):
-                    try:
-                        _atomic_write_bytes(preview_path / f'{name}_strip.png', cached_strip.read_bytes())
-                        strip_manifest[name] = key
-                        cached = entry_cache
-                    except OSError:
-                        cached = None
+                else:
+                    cached_strip_bytes = read_valid_strip_png(cache_path / f'{key}_strip.png')
+                    expected_sha = entry_cache.get('strip_sha256')
+                    if cached_strip_bytes is not None and (
+                        expected_sha is None
+                        or hashlib.sha256(cached_strip_bytes).hexdigest() == expected_sha
+                    ):
+                        strip_sha = hashlib.sha256(cached_strip_bytes).hexdigest()
+                        try:
+                            _atomic_write_bytes(preview_path / f'{name}_strip.png', cached_strip_bytes)
+                            strip_manifest[name] = {'key': key, 'strip_sha256': strip_sha}
+                            cached = entry_cache
+                        except OSError:
+                            cached = None
         prepared.append((author, name, raw, m, key, cached))
 
     needs_browser = browser and any(cached is None for *_, cached in prepared)
@@ -392,7 +450,13 @@ def samples(folder, *, browser=True, preview_dir=None, session=None, evaluate_sa
                     cached['status'], dict(cached['checks']), dict(cached['profile']),
                 )
                 continue
-            if use_cache and preview_path is None:
+            if browser and (use_cache or preview_path is not None):
+                if preview_path is not None:
+                    invalidated_strips.add(name)
+                    try:
+                        (preview_path / f'{name}_strip.png').unlink(missing_ok=True)
+                    except OSError:
+                        pass
                 with tempfile.TemporaryDirectory() as tmp_prev:
                     tmp_prev_path = Path(tmp_prev)
                     res = evaluate_bytes(
@@ -405,16 +469,24 @@ def samples(folder, *, browser=True, preview_dir=None, session=None, evaluate_sa
                     checks = dict(_get(res, 'checks') or {})
                     profile = dict(_get(res, 'profile') or {})
                     eval_status = _get(res, 'status')
-                    _save_eval_cache(
-                        cache_path, key, eval_status, checks, profile,
-                        strip_src=tmp_prev_path / f'{name}_strip.png',
-                    )
+                    tmp_strip = tmp_prev_path / f'{name}_strip.png'
+                    raw_strip = tmp_strip.read_bytes() if _has_nonempty_file(tmp_strip) else None
+                    valid_strip = raw_strip if (raw_strip is not None and is_valid_strip_png_bytes(raw_strip)) else None
+                    cacheable = _is_cacheable_result(eval_status, checks, profile)
+                    if use_cache and cacheable:
+                        _save_eval_cache(cache_path, key, eval_status, checks, profile, strip_bytes=valid_strip)
+                    if preview_path is not None and raw_strip is not None and eval_status in ('pass', 'fail'):
+                        try:
+                            _atomic_write_bytes(preview_path / f'{name}_strip.png', raw_strip)
+                            if key is not None and cacheable and valid_strip is not None:
+                                strip_manifest[name] = {
+                                    'key': key,
+                                    'strip_sha256': hashlib.sha256(valid_strip).hexdigest(),
+                                }
+                                invalidated_strips.discard(name)
+                        except OSError:
+                            pass
             else:
-                if preview_path is not None:
-                    try:
-                        (preview_path / f'{name}_strip.png').unlink(missing_ok=True)
-                    except OSError:
-                        pass
                 res = evaluate_bytes(
                     raw,
                     browser=browser,
@@ -425,17 +497,6 @@ def samples(folder, *, browser=True, preview_dir=None, session=None, evaluate_sa
                 checks = dict(_get(res, 'checks') or {})
                 profile = dict(_get(res, 'profile') or {})
                 eval_status = _get(res, 'status')
-                if use_cache:
-                    strip_src = (preview_path / f'{name}_strip.png') if preview_path is not None else None
-                    _save_eval_cache(cache_path, key, eval_status, checks, profile, strip_src=strip_src)
-                if (
-                    browser
-                    and preview_path is not None
-                    and key is not None
-                    and _is_cacheable_result(eval_status, checks, profile)
-                    and _has_valid_strip_file(preview_path / f'{name}_strip.png')
-                ):
-                    strip_manifest[name] = key
             yield _build_entry(author, name, m, eval_status, checks, profile)
 
     try:
@@ -445,22 +506,34 @@ def samples(folder, *, browser=True, preview_dir=None, session=None, evaluate_sa
         else:
             yield from _run_with_session(session)
     finally:
-        if preview_path is not None and strip_manifest:
+        if preview_path is not None and (strip_manifest or invalidated_strips):
             manifest_path = preview_path / STRIP_MANIFEST_NAME
             existing = {}
             try:
                 if _has_nonempty_file(manifest_path):
                     loaded = json.loads(manifest_path.read_text(encoding='utf8'))
                     if isinstance(loaded, dict):
-                        existing = {k: v for k, v in loaded.items() if isinstance(k, str) and isinstance(v, str)}
+                        for k, v in loaded.items():
+                            if (
+                                isinstance(k, str)
+                                and isinstance(v, dict)
+                                and isinstance(v.get('key'), str)
+                                and isinstance(v.get('strip_sha256'), str)
+                            ):
+                                existing[k] = {'key': v['key'], 'strip_sha256': v['strip_sha256']}
             except (OSError, ValueError, TypeError):
                 existing = {}
+            for name in invalidated_strips:
+                existing.pop(name, None)
             existing.update(strip_manifest)
             try:
-                _atomic_write_bytes(
-                    manifest_path,
-                    json.dumps(existing, ensure_ascii=True, sort_keys=True).encode('ascii'),
-                )
+                if existing:
+                    _atomic_write_bytes(
+                        manifest_path,
+                        json.dumps(existing, ensure_ascii=True, sort_keys=True).encode('ascii'),
+                    )
+                else:
+                    manifest_path.unlink(missing_ok=True)
             except OSError:
                 pass
 

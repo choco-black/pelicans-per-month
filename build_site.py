@@ -1,5 +1,6 @@
 """Publish generated dashboard, JSON, Layer-A canonical SVG previews, and CI 6-frame strips — never raw contributor HTML."""
 import datetime as dt
+import hashlib
 import json
 import math
 import os
@@ -11,7 +12,16 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from acceptance import BrowserSession, render_previews
-from ppm import ANON_AUTHOR, STRIP_MANIFEST_NAME, engine_fingerprint, eval_cache_key, named_authors, passed_gates, samples
+from ppm import (
+    ANON_AUTHOR,
+    STRIP_MANIFEST_NAME,
+    engine_fingerprint,
+    eval_cache_key,
+    named_authors,
+    passed_gates,
+    read_valid_strip_png,
+    samples,
+)
 from svg_v1 import sanitize_and_preflight
 
 REPO = 'https://github.com/klarkxy/pelicans-per-month'
@@ -94,17 +104,7 @@ def table(rows):
 
 
 _SAFE_SAMPLE_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
-_PNG_SIG = b'\x89PNG\r\n\x1a\n'
-
-
-def _has_valid_strip(strip_path):
-    try:
-        if not strip_path.is_file() or strip_path.is_symlink() or strip_path.stat().st_size < len(_PNG_SIG):
-            return False
-        with strip_path.open('rb') as f:
-            return f.read(len(_PNG_SIG)) == _PNG_SIG
-    except OSError:
-        return False
+_SHA256_RE = re.compile(r'^[0-9a-f]{64}$')
 
 
 def _load_strip_manifest(preview_dir):
@@ -113,17 +113,60 @@ def _load_strip_manifest(preview_dir):
         if not manifest_path.is_file() or manifest_path.is_symlink():
             return None
         data = json.loads(manifest_path.read_text(encoding='utf8'))
-        if isinstance(data, dict):
-            return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
+        if not isinstance(data, dict):
+            return None
+        clean = {}
+        for k, v in data.items():
+            if (
+                isinstance(k, str)
+                and isinstance(v, dict)
+                and isinstance(v.get('key'), str)
+                and isinstance(v.get('strip_sha256'), str)
+                and _SHA256_RE.fullmatch(v['strip_sha256'])
+            ):
+                clean[k] = {'key': v['key'], 'strip_sha256': v['strip_sha256']}
+        return clean
     except (OSError, ValueError, TypeError):
         return None
-    return None
 
 
 def _strip_is_reusable(sample, raw, strip_path, manifest, fp=None):
-    if not _has_valid_strip(strip_path) or not isinstance(manifest, dict):
+    if not isinstance(manifest, dict):
         return False
-    return manifest.get(sample) == eval_cache_key(raw, fp)
+    record = manifest.get(sample)
+    if not isinstance(record, dict):
+        return False
+    if record.get('key') != eval_cache_key(raw, fp):
+        return False
+    expected_sha = record.get('strip_sha256')
+    if not isinstance(expected_sha, str) or not _SHA256_RE.fullmatch(expected_sha):
+        return False
+    png_bytes = read_valid_strip_png(strip_path)
+    if png_bytes is None:
+        return False
+    return hashlib.sha256(png_bytes).hexdigest() == expected_sha
+
+
+def _invalidate_disk_manifest_entry(preview_dir, sample):
+    manifest_path = Path(preview_dir) / STRIP_MANIFEST_NAME
+    if not manifest_path.is_file() or manifest_path.is_symlink():
+        return
+    loaded = _load_strip_manifest(preview_dir)
+    if loaded is None:
+        try:
+            manifest_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return
+    if sample in loaded:
+        loaded.pop(sample, None)
+        try:
+            if loaded:
+                manifest_path.write_text(json.dumps(loaded, ensure_ascii=True, sort_keys=True), encoding='ascii')
+            else:
+                manifest_path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def ensure_previews(sample, html_path, preview_dir, session=None, *, strip_manifest=None):
@@ -143,6 +186,7 @@ def ensure_previews(sample, html_path, preview_dir, session=None, *, strip_manif
     if not preflight.ok or not preflight.canonical_svg_bytes:
         raise ValueError(f'Unable to sanitize {sample} for preview rendering: {preflight.error}')
     if not has_strip:
+        _invalidate_disk_manifest_entry(preview_dir, sample)
         render_previews(preflight.canonical_svg_bytes, preview_dir, sample, session=session)
     svg_path.write_bytes(preflight.canonical_svg_bytes)
     return {
@@ -283,6 +327,10 @@ def render(report, entries, upstream, preview_dir=None, *, session=None, strip_m
 def _prepare_site_dir(out, active_samples, *, submissions_dir=Path('submissions')):
     """Clean _site while preserving verified pre-rendered _strip.png previews for active samples."""
     out = Path(out)
+    if out.is_symlink():
+        raise ValueError(f'Refusing to clean symlink output directory: {out}')
+    if out.exists() and not out.is_dir():
+        raise ValueError(f'Output path exists and is not a directory: {out}')
     submissions_dir = Path(submissions_dir)
     previews_dir = out / 'previews'
     manifest = _load_strip_manifest(previews_dir) if previews_dir.is_dir() and not previews_dir.is_symlink() else None
@@ -294,10 +342,10 @@ def _prepare_site_dir(out, active_samples, *, submissions_dir=Path('submissions'
             html_path = submissions_dir / sample / 'pelican.html'
             if not html_path.is_file():
                 continue
-            expected_key = eval_cache_key(html_path.read_bytes(), fp)
+            raw = html_path.read_bytes()
             strip_item = previews_dir / f'{sample}_strip.png'
-            if manifest.get(sample) == expected_key and _has_valid_strip(strip_item):
-                verified_manifest[sample] = expected_key
+            if _strip_is_reusable(sample, raw, strip_item, manifest, fp=fp):
+                verified_manifest[sample] = dict(manifest[sample])
                 keep_strips.add(strip_item.name)
     if out.exists():
         for child in list(out.iterdir()):

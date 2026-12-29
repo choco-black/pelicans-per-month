@@ -454,6 +454,14 @@ def _print_draft(directories):
     target_names = [Path(d).name for d in directories]
     if len(target_names) != len(set(target_names)):
         raise ValueError('请勿重复指定相同的投稿目录')
+    prefixes = [name.partition('_')[0] for name in target_names]
+    anon_flags = {ANON_ID.fullmatch(prefix) is not None for prefix in prefixes}
+    if len(anon_flags) > 1:
+        raise ValueError('不能在同一个批量 PR 中混投匿名稿和署名稿')
+    all_anonymous = next(iter(anon_flags))
+    if not all_anonymous and len(set(prefixes)) > 1:
+        raise ValueError('批量投稿的所有署名目录必须属于同一作者')
+
     rows = {m['sample']: m for m in samples(Path('submissions'), browser=False, evaluate_samples=set(target_names))}
     missing = [name for name in target_names if name not in rows]
     if missing:
@@ -465,20 +473,25 @@ def _print_draft(directories):
         body = Path('.github/pull_request_template.md').read_text(encoding='utf8')
         for key, value in fields(m).items():
             body = re.sub(f'^- {key}: .*$', f'- {key}: {value}', body, flags=re.M)
+        if all_anonymous:
+            body = body.rstrip() + '\n' + RELAY.replace('- [x] ', '- [ ] ', 1)
         print(body.rstrip())
         return
 
     ordered_names = sorted(target_names)
     entries = [rows[name] for name in ordered_names]
     print(batch_title(entries))
-    print('\n'.join([
+    lines = [
         '- Spec: v1',
         f'- Count: {len(ordered_names)}',
         f"- Submissions: {', '.join(ordered_names)}",
         '- Method: <实际客户端调用方式和计时起止点>',
         '- Usage: <如何拆分缓存和推理 Token>',
         f'- [ ] {VISUAL_TEXT}',
-    ]))
+    ]
+    if all_anonymous:
+        lines.append(RELAY.replace('- [x] ', '- [ ] ', 1))
+    print('\n'.join(lines))
 
 
 def main():

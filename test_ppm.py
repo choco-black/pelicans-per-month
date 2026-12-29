@@ -1,7 +1,9 @@
 import contextlib
 import csv
+import hashlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -10,6 +12,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
+
+from PIL import Image as PILImage
 
 from build_site import _prepare_site_dir, ensure_previews, format_telemetry_value, render, telemetry_block
 from ppm import (
@@ -654,7 +658,14 @@ class Tests(unittest.TestCase):
                 (d / 'pelican.html').write_bytes(raw)
                 (d / 'metadata.json').write_text(json.dumps(meta), encoding='utf8')
 
-            png_bytes = b'\x89PNG\r\n\x1a\nfake-strip-data'
+            def make_png_bytes(color):
+                buf = io.BytesIO()
+                PILImage.new('RGB', (4, 2), color).save(buf, format='PNG')
+                return buf.getvalue()
+
+            png_bytes = make_png_bytes((20, 120, 220))
+            png_bytes_alt = make_png_bytes((220, 40, 40))
+            png_sha = hashlib.sha256(png_bytes).hexdigest()
 
             def eval_with_strip(raw, *, preview_dir=None, sample_id=None, **kw):
                 if preview_dir is not None and sample_id:
@@ -683,7 +694,8 @@ class Tests(unittest.TestCase):
             self.assertTrue((cache_dir / f'{k2}.json').is_file())
             self.assertTrue((cache_dir / f'{k2}_strip.png').is_file())
 
-            # 2. Warm cache WITH preview_dir (like ppm.py --preview-dir _site/previews): 0 BrowserSession, copies strips!
+            # 2. Warm cache WITH preview_dir (like ppm.py --preview-dir _site/previews): 0 BrowserSession, copies strips,
+            #    and preserves exact GATES order!
             site_dir = root / '_site'
             preview_dir = site_dir / 'previews'
             DummySession.enters = 0
@@ -695,6 +707,8 @@ class Tests(unittest.TestCase):
             self.assertEqual(DummySession.enters, 0)
             self.assertEqual(mock_eval.call_count, 0)
             self.assertEqual(rows_warm, rows_cold)
+            for row in rows_warm:
+                self.assertEqual(list(row['checks'].keys()), list(GATES))
             self.assertEqual((preview_dir / f'{s1_id}_strip.png').read_bytes(), png_bytes)
             self.assertEqual((preview_dir / f'{s2_id}_strip.png').read_bytes(), png_bytes)
 
@@ -708,7 +722,28 @@ class Tests(unittest.TestCase):
             self.assertFalse((prepared_previews / '.ppm-strip-keys.json').exists())
             self.assertFalse((prepared_previews / 'stale_20261225T000000Z_strip.png').exists())
             self.assertTrue((prepared_previews / f'{s1_id}_strip.png').is_file())
-            self.assertEqual(verified_strips, {s1_id: k1, s2_id: k2})
+            self.assertEqual(
+                verified_strips,
+                {
+                    s1_id: {'key': k1, 'strip_sha256': png_sha},
+                    s2_id: {'key': k2, 'strip_sha256': png_sha},
+                },
+            )
+
+            # 3a. _prepare_site_dir refuses symlink root without touching symlink target!
+            target_dir = root / 'keep_me'
+            target_dir.mkdir()
+            sentinel = target_dir / 'notes.txt'
+            sentinel.write_text('do-not-delete', encoding='utf8')
+            sym_site = root / 'sym_site'
+            try:
+                sym_site.symlink_to(target_dir, target_is_directory=True)
+            except OSError:
+                pass
+            else:
+                with self.assertRaisesRegex(ValueError, 'symlink'):
+                    _prepare_site_dir(sym_site, [s1_id], submissions_dir=subs)
+                self.assertEqual(sentinel.read_text(encoding='utf8'), 'do-not-delete')
 
             rep = dict(ranked=[], estimates=[], skipped=[], gallery=[s1_id], archive=[s2_id])
             DummySession.enters = 0
@@ -725,8 +760,15 @@ class Tests(unittest.TestCase):
                     sanitize_and_preflight(raw).canonical_svg_bytes,
                 )
 
-            # 3b. Fail-closed: missing or corrupt manifest forces render_previews regeneration (never serves stale strip!)
-            for manifest_content in (None, '{corrupt', json.dumps({s1_id: '0000000000000000_stale', s2_id: k2})):
+            # 3b. Fail-closed: missing, corrupt, or mismatched manifest forces render_previews regeneration
+            for manifest_content in (
+                None,
+                '{corrupt',
+                json.dumps({
+                    s1_id: {'key': '0000000000000000_stale', 'strip_sha256': png_sha},
+                    s2_id: {'key': k2, 'strip_sha256': png_sha},
+                }),
+            ):
                 with self.subTest(manifest_content=manifest_content):
                     mpath = prepared_previews / '.ppm-strip-keys.json'
                     if manifest_content is None:
@@ -754,26 +796,40 @@ class Tests(unittest.TestCase):
                         self.assertEqual(set(regen_calls), {s1_id, s2_id})
             (prepared_previews / '.ppm-strip-keys.json').unlink(missing_ok=True)
 
-            # 4. Corrupt or empty _strip.png in preview_dir triggers build_site render_previews regeneration even with valid manifest
-            (prepared_previews / f'{s1_id}_strip.png').write_bytes(b'')
+            # 4. Empty, truncated 8-byte PNG header, OR swapped PNG bytes force regeneration even with valid manifest
+            for bad_png in (b'', b'\x89PNG\r\n\x1a\n', png_bytes_alt):
+                with self.subTest(bad_png_len=len(bad_png)):
+                    (prepared_previews / f'{s1_id}_strip.png').write_bytes(bad_png)
+                    DummySession.enters = 0
+                    regen_calls = []
+
+                    def fake_regen_one(svg_bytes, out_dir, sample_id, *, session=None):
+                        regen_calls.append(sample_id)
+                        (Path(out_dir) / f'{sample_id}_strip.png').write_bytes(png_bytes)
+                        return {'strip': Path(out_dir) / f'{sample_id}_strip.png'}
+
+                    with (
+                        contextlib.chdir(root),
+                        patch('build_site.BrowserSession', DummySession),
+                        patch('build_site.render_previews', side_effect=fake_regen_one),
+                    ):
+                        render(rep, rows_warm, 'main', preview_dir=prepared_previews, strip_manifest=verified_strips)
+                    self.assertEqual(DummySession.enters, 1)
+                    self.assertEqual(regen_calls, [s1_id])
+
+            # 4b. Truncated 8-byte PNG in cache_dir is rejected on cache hit with preview_dir and recomputed
+            (cache_dir / f'{k1}_strip.png').write_bytes(b'\x89PNG\r\n\x1a\n')
             DummySession.enters = 0
-            regen_calls = []
-
-            def fake_regen_one(svg_bytes, out_dir, sample_id, *, session=None):
-                regen_calls.append(sample_id)
-                (Path(out_dir) / f'{sample_id}_strip.png').write_bytes(png_bytes)
-                return {'strip': Path(out_dir) / f'{sample_id}_strip.png'}
-
             with (
-                contextlib.chdir(root),
-                patch('build_site.BrowserSession', DummySession),
-                patch('build_site.render_previews', side_effect=fake_regen_one),
+                patch('ppm.BrowserSession', DummySession),
+                patch('ppm.evaluate_bytes', side_effect=eval_with_strip) as mock_eval,
             ):
-                render(rep, rows_warm, 'main', preview_dir=prepared_previews, strip_manifest=verified_strips)
+                list(samples(subs, preview_dir=preview_dir, cache_dir=cache_dir))
             self.assertEqual(DummySession.enters, 1)
-            self.assertEqual(regen_calls, [s1_id])
+            self.assertEqual(mock_eval.call_count, 1)
+            self.assertEqual((cache_dir / f'{k1}_strip.png').read_bytes(), png_bytes)
 
-            # 4b. preflight_only / infra_error must never stamp a pre-existing _strip.png into .ppm-strip-keys.json
+            # 4c. preflight_only / infra_error must never stamp a pre-existing _strip.png into .ppm-strip-keys.json
             stale_prev = root / 'stale_prev'
             stale_prev.mkdir()
             (stale_prev / f'{s1_id}_strip.png').write_bytes(png_bytes)
@@ -785,7 +841,18 @@ class Tests(unittest.TestCase):
             self.assertFalse((stale_prev / f'{s1_id}_strip.png').exists())
             self.assertFalse((stale_prev / '.ppm-strip-keys.json').exists())
 
-            # 5. Engine fingerprint change invalidates cache
+            # 5. PPM_ALLOW_UNPINNED_BROWSER=1 disables cache read/write so unpinned results never leak into strict mode
+            unpinned_cache = root / 'unpinned_cache'
+            with (
+                patch.dict('os.environ', {'PPM_ALLOW_UNPINNED_BROWSER': '1'}),
+                patch('ppm.BrowserSession', DummySession),
+                patch('ppm.evaluate_bytes', side_effect=eval_with_strip) as mock_eval,
+            ):
+                list(samples(subs, cache_dir=unpinned_cache))
+            self.assertEqual(mock_eval.call_count, 2)
+            self.assertFalse(unpinned_cache.exists() and any(unpinned_cache.iterdir()))
+
+            # 6. Engine fingerprint change invalidates cache
             DummySession.enters = 0
             with (
                 patch('ppm.engine_fingerprint', return_value='f' * 64),
@@ -796,7 +863,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(DummySession.enters, 1)
             self.assertEqual(mock_eval.call_count, 2)
 
-            # 6. NEVER cache preflight_only or infra_error
+            # 7. NEVER cache preflight_only or infra_error
             for bad_status in ('preflight_only', 'infra_error'):
                 fresh_cache = root / f'cache_{bad_status}'
                 with (
@@ -806,14 +873,16 @@ class Tests(unittest.TestCase):
                     list(samples(subs, cache_dir=fresh_cache))
                 self.assertFalse(fresh_cache.exists() and any(fresh_cache.iterdir()))
 
-            # 7. Corrupt cache JSON or tampered status silently ignored and recomputed
+            # 8. Corrupt cache JSON, tampered status, or missing profile keys silently ignored and recomputed
             for bad_json in (
                 '{not-json',
-                json.dumps({'version': 99, 'status': 'pass', 'checks': dict(PASS_CHECKS), 'profile': {}}),
-                json.dumps({'version': 1, 'status': 'preflight_only', 'checks': dict(PASS_CHECKS), 'profile': {}}),
-                json.dumps({'version': 1, 'status': 'pass', 'checks': {'structure': None}, 'profile': {}}),
-                json.dumps({'version': 1, 'status': 'pass', 'checks': {**PASS_CHECKS, 'wings': 'fail'}, 'profile': {}}),
-                json.dumps({'version': 1, 'status': 'fail', 'checks': {**PASS_CHECKS, 'wings': ''}, 'profile': {}}),
+                json.dumps({'version': 99, 'status': 'pass', 'checks': dict(PASS_CHECKS), 'profile': dict(SAMPLE_PROFILE)}),
+                json.dumps({'version': 1, 'status': 'preflight_only', 'checks': dict(PASS_CHECKS), 'profile': dict(SAMPLE_PROFILE)}),
+                json.dumps({'version': 1, 'status': 'pass', 'checks': {'structure': None}, 'profile': dict(SAMPLE_PROFILE)}),
+                json.dumps({'version': 1, 'status': 'pass', 'checks': {**PASS_CHECKS, 'wings': 'fail'}, 'profile': dict(SAMPLE_PROFILE)}),
+                json.dumps({'version': 1, 'status': 'fail', 'checks': {**PASS_CHECKS, 'wings': ''}, 'profile': dict(SAMPLE_PROFILE)}),
+                json.dumps({'version': 1, 'status': 'pass', 'checks': dict(PASS_CHECKS), 'profile': {}}),
+                json.dumps({'version': 1, 'status': 'pass', 'checks': dict(PASS_CHECKS), 'profile': {**SAMPLE_PROFILE, 'eval_ms': 1.5}}),
             ):
                 with self.subTest(bad_json=bad_json):
                     (cache_dir / f'{k1}.json').write_text(bad_json, encoding='utf8')
