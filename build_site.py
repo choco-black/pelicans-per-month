@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from acceptance import BrowserSession, render_previews
-from ppm import ANON_AUTHOR, named_authors, passed_gates, samples
+from ppm import ANON_AUTHOR, STRIP_MANIFEST_NAME, engine_fingerprint, eval_cache_key, named_authors, passed_gates, samples
 from svg_v1 import sanitize_and_preflight
 
 REPO = 'https://github.com/klarkxy/pelicans-per-month'
@@ -94,6 +94,38 @@ def table(rows):
 
 
 _SAFE_SAMPLE_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
+_PNG_SIG = b'\x89PNG\r\n\x1a\n'
+
+
+def _has_valid_strip(strip_path):
+    try:
+        if not strip_path.is_file() or strip_path.is_symlink() or strip_path.stat().st_size < len(_PNG_SIG):
+            return False
+        with strip_path.open('rb') as f:
+            return f.read(len(_PNG_SIG)) == _PNG_SIG
+    except OSError:
+        return False
+
+
+def _load_strip_manifest(preview_dir):
+    manifest_path = Path(preview_dir) / STRIP_MANIFEST_NAME
+    try:
+        if not manifest_path.is_file() or manifest_path.is_symlink():
+            return None
+        data = json.loads(manifest_path.read_text(encoding='utf8'))
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
+    except (OSError, ValueError, TypeError):
+        return None
+    return None
+
+
+def _strip_is_reusable(sample, raw, strip_path, manifest=None, fp=None):
+    if not _has_valid_strip(strip_path):
+        return False
+    if manifest is not None:
+        return manifest.get(sample) == eval_cache_key(raw, fp)
+    return True
 
 
 def ensure_previews(sample, html_path, preview_dir, session=None):
@@ -106,12 +138,15 @@ def ensure_previews(sample, html_path, preview_dir, session=None):
     strip_path = (preview_dir / f'{sample}_strip.png').resolve()
     if not (svg_path.is_relative_to(preview_dir) and strip_path.is_relative_to(preview_dir)):
         raise ValueError(f'Preview output path escapes directory: {sample!r}')
-    if not (svg_path.is_file() and strip_path.is_file()):
-        preflight = sanitize_and_preflight(html_path.read_bytes())
-        if not preflight.ok or not preflight.canonical_svg_bytes:
-            raise ValueError(f'Unable to sanitize {sample} for preview rendering: {preflight.error}')
+    raw = Path(html_path).read_bytes()
+    manifest = _load_strip_manifest(preview_dir)
+    has_strip = _strip_is_reusable(sample, raw, strip_path, manifest=manifest)
+    preflight = sanitize_and_preflight(raw)
+    if not preflight.ok or not preflight.canonical_svg_bytes:
+        raise ValueError(f'Unable to sanitize {sample} for preview rendering: {preflight.error}')
+    if not has_strip:
         render_previews(preflight.canonical_svg_bytes, preview_dir, sample, session=session)
-        svg_path.write_bytes(preflight.canonical_svg_bytes)
+    svg_path.write_bytes(preflight.canonical_svg_bytes)
     return {
         'svg': f'previews/{sample}.svg',
         'strip': f'previews/{sample}_strip.png',
@@ -189,18 +224,18 @@ def render(report, entries, upstream, preview_dir=None, *, session=None):
     gallery_entries = [s for s in ordered if passed_gates(s)]
     archive_entries = [s for s in ordered if not passed_gates(s)]
 
-    needs_browser = (
-        preview_dir is not None
-        and session is None
-        and any(
-            (Path('submissions') / s['sample'] / 'pelican.html').exists()
-            and not (
-                (Path(preview_dir) / f"{s['sample']}.svg").is_file()
-                and (Path(preview_dir) / f"{s['sample']}_strip.png").is_file()
-            )
-            for s in ordered
-        )
-    )
+    needs_browser = False
+    if preview_dir is not None and session is None:
+        manifest = _load_strip_manifest(preview_dir)
+        fp = engine_fingerprint() if manifest is not None else None
+        for s in ordered:
+            html_path = Path('submissions') / s['sample'] / 'pelican.html'
+            if not html_path.exists():
+                continue
+            strip_path = Path(preview_dir) / f"{s['sample']}_strip.png"
+            if not _strip_is_reusable(s['sample'], html_path.read_bytes(), strip_path, manifest=manifest, fp=fp):
+                needs_browser = True
+                break
     gallery_cards = []
     archive_cards = []
     if needs_browser:
@@ -245,18 +280,48 @@ def render(report, entries, upstream, preview_dir=None, *, session=None):
     return pattern.sub(lambda m: tokens[m.group(0)], template)
 
 
+def _prepare_site_dir(out, active_samples, *, submissions_dir=Path('submissions')):
+    """Clean _site while preserving verified pre-rendered _strip.png previews for active samples."""
+    out = Path(out)
+    submissions_dir = Path(submissions_dir)
+    previews_dir = out / 'previews'
+    manifest = _load_strip_manifest(previews_dir) if previews_dir.is_dir() and not previews_dir.is_symlink() else None
+    fp = engine_fingerprint() if manifest is not None else None
+    keep_strips = set()
+    if manifest is not None:
+        for sample in active_samples:
+            html_path = submissions_dir / sample / 'pelican.html'
+            if html_path.is_file() and manifest.get(sample) == eval_cache_key(html_path.read_bytes(), fp):
+                keep_strips.add(f'{sample}_strip.png')
+    if out.exists():
+        for child in list(out.iterdir()):
+            if child == previews_dir and child.is_dir() and not child.is_symlink():
+                for item in list(child.iterdir()):
+                    if item.name not in keep_strips or not _has_valid_strip(item):
+                        if item.is_dir() and not item.is_symlink():
+                            shutil.rmtree(item)
+                        else:
+                            item.unlink(missing_ok=True)
+            elif child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
+            else:
+                child.unlink(missing_ok=True)
+    else:
+        out.mkdir(parents=True)
+    previews_dir.mkdir(exist_ok=True)
+    return previews_dir
+
+
 if __name__ == '__main__':
     out = Path('_site')
-    if out.exists():
-        shutil.rmtree(out)
-    out.mkdir()
     rep = json.loads(Path('report.json').read_text(encoding='utf8'))
     entries = rep['works'] if isinstance(rep.get('works'), list) else list(samples(Path('submissions')))
+    preview_dir = _prepare_site_dir(out, [s['sample'] for s in entries])
     html = render(
         rep,
         entries,
         Path('upstream.txt').read_text(encoding='utf8').strip(),
-        preview_dir=out / 'previews',
+        preview_dir=preview_dir,
     )
     (out / 'index.html').write_text(html, encoding='utf8')
     shutil.copyfile('report.json', out / 'report.json')

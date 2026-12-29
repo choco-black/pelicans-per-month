@@ -8,6 +8,7 @@ import math
 import os
 import re
 import sys
+import tempfile
 from collections import defaultdict
 from fractions import Fraction
 from pathlib import Path
@@ -24,6 +25,136 @@ GROUP = ('model', 'harness', 'effort')
 ANON_ID = re.compile(r'anon--[0-9a-f]{16}')
 ANON_AUTHOR = '匿名'
 _ARCHIVE_REASONS = frozenset({'验收未全过', '未完成浏览器终审', '验收引擎异常'})
+_ENGINE_FILES = ('svg_v1.py', 'render_probe.py', 'acceptance.py', 'requirements.txt')
+_CACHE_VERSION = 1
+_PNG_SIG = b'\x89PNG\r\n\x1a\n'
+STRIP_MANIFEST_NAME = '.ppm-strip-keys.json'
+
+
+def engine_fingerprint(root=None):
+    """Return a SHA-256 fingerprint of the evaluation engine files."""
+    base = Path(root) if root is not None else Path(__file__).resolve().parent
+    digest = hashlib.sha256()
+    for rel in _ENGINE_FILES:
+        digest.update(rel.encode('ascii') + b'\0')
+        path = base / rel
+        if path.is_file():
+            data = path.read_bytes()
+            digest.update(len(data).to_bytes(8, 'big'))
+            digest.update(data)
+        else:
+            digest.update(b'MISSING\0')
+    return digest.hexdigest()
+
+
+def eval_cache_key(raw, fingerprint=None):
+    """Content-addressed cache key for raw pelican HTML bytes under the current engine."""
+    fp = fingerprint if fingerprint is not None else engine_fingerprint()
+    raw_sha = hashlib.sha256(raw).hexdigest()
+    return f'{fp[:16]}_{raw_sha}'
+
+
+def _is_cacheable_result(eval_status, checks, profile):
+    if eval_status not in ('pass', 'fail'):
+        return False
+    if not isinstance(checks, dict) or set(checks.keys()) != set(GATES):
+        return False
+    if not all(v is None or isinstance(v, str) for v in checks.values()):
+        return False
+    if (eval_status == 'pass') != all(v is None for v in checks.values()):
+        return False
+    if not isinstance(profile, dict):
+        return False
+    for k, v in profile.items():
+        if not isinstance(k, str):
+            return False
+        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)):
+            return False
+    return True
+
+
+def _has_nonempty_file(path):
+    try:
+        return path.is_file() and not path.is_symlink() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def _has_valid_strip_file(path):
+    try:
+        if not path.is_file() or path.is_symlink() or path.stat().st_size < len(_PNG_SIG):
+            return False
+        with path.open('rb') as f:
+            return f.read(len(_PNG_SIG)) == _PNG_SIG
+    except OSError:
+        return False
+
+
+def _atomic_write_bytes(target, data):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode='wb',
+            dir=target.parent,
+            prefix=f'.{target.name}.',
+            suffix='.tmp',
+            delete=False,
+        ) as f:
+            tmp_path = Path(f.name)
+            f.write(data)
+        os.replace(tmp_path, target)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _load_eval_cache(cache_dir, key):
+    path = cache_dir / f'{key}.json'
+    if not _has_nonempty_file(path):
+        return None
+    try:
+        data = json.loads(path.read_text(encoding='utf8'))
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(data, dict) or data.get('version') != _CACHE_VERSION:
+        return None
+    status = data.get('status')
+    checks = data.get('checks')
+    profile = data.get('profile')
+    if not _is_cacheable_result(status, checks, profile):
+        return None
+    return {
+        'status': status,
+        'checks': dict(checks),
+        'profile': dict(profile),
+    }
+
+
+def _save_eval_cache(cache_dir, key, eval_status, checks, profile, strip_src=None):
+    if not _is_cacheable_result(eval_status, checks, profile):
+        return
+    payload = json.dumps(
+        {
+            'version': _CACHE_VERSION,
+            'status': eval_status,
+            'checks': checks,
+            'profile': profile,
+        },
+        ensure_ascii=False,
+        allow_nan=False,
+        sort_keys=True,
+    ).encode('utf8')
+    try:
+        _atomic_write_bytes(cache_dir / f'{key}.json', payload)
+        if strip_src is not None and _has_valid_strip_file(strip_src):
+            _atomic_write_bytes(cache_dir / f'{key}_strip.png', strip_src.read_bytes())
+    except OSError:
+        pass
 
 
 def require(ok, message):
@@ -177,7 +308,7 @@ def _validate_entries(folder):
     return validated
 
 
-def samples(folder, *, browser=True, preview_dir=None, session=None, evaluate_samples=None):
+def samples(folder, *, browser=True, preview_dir=None, session=None, evaluate_samples=None, cache_dir=None):
     """Validate and evaluate all submissions in folder using one shared BrowserSession."""
     validated = _validate_entries(Path(folder))
     targets = [
@@ -187,61 +318,145 @@ def samples(folder, *, browser=True, preview_dir=None, session=None, evaluate_sa
     if not targets:
         return
 
-    def _run_with_session(active_session):
-        for author, name, raw, m in targets:
-            res = evaluate_bytes(
-                raw,
-                browser=browser,
-                preview_dir=preview_dir,
-                sample_id=name,
-                session=active_session,
-            )
-            checks = dict(_get(res, 'checks') or {})
-            profile = dict(_get(res, 'profile') or {})
-            eval_status = _get(res, 'status')
-            if eval_status is None:
-                eval_status = (
-                    'pass'
-                    if checks and len(checks) == len(GATES) and all(v is None for v in checks.values())
-                    else 'fail'
-                )
-            gates_ok = (
-                eval_status == 'pass'
-                and len(checks) == len(GATES)
-                and all(v is None for v in checks.values())
-            )
-            reasons = []
-            if eval_status == 'infra_error':
-                reasons.append('验收引擎异常')
-            elif eval_status == 'preflight_only':
-                reasons.append('未完成浏览器终审')
-            elif not gates_ok:
-                reasons.append('验收未全过')
-            u = m['usage']
-            if (
-                None in u.values()
-                or m['duration_ms'] is None
-                or not sum(u[k] or 0 for k in FIELDS[:3])
-            ):
-                reasons.append('计量不完整')
-            if m['setup'] != 'clean':
-                reasons.append('非纯净环境')
-            yield dict(
-                m,
-                author=author,
-                sample=name,
-                checks=checks,
-                profile=profile,
-                evaluation_status=eval_status,
-                reasons=reasons,
-                qualified=(gates_ok and not reasons),
-            )
+    preview_path = Path(preview_dir) if preview_dir is not None else None
+    cache_path = Path(cache_dir).expanduser() if cache_dir else None
+    use_cache = bool(browser and cache_path is not None)
+    fp = engine_fingerprint() if (use_cache or (browser and preview_path is not None)) else None
+    strip_manifest = {}
 
-    if browser and session is None:
-        with BrowserSession() as shared_session:
-            yield from _run_with_session(shared_session)
-    else:
-        yield from _run_with_session(session)
+    prepared = []
+    for author, name, raw, m in targets:
+        key = eval_cache_key(raw, fp) if fp is not None else None
+        cached = None
+        if use_cache:
+            entry_cache = _load_eval_cache(cache_path, key)
+            if entry_cache is not None:
+                cached_strip = cache_path / f'{key}_strip.png'
+                if preview_path is None:
+                    cached = entry_cache
+                elif _has_valid_strip_file(cached_strip):
+                    try:
+                        _atomic_write_bytes(preview_path / f'{name}_strip.png', cached_strip.read_bytes())
+                        strip_manifest[name] = key
+                        cached = entry_cache
+                    except OSError:
+                        cached = None
+        prepared.append((author, name, raw, m, key, cached))
+
+    needs_browser = browser and any(cached is None for *_, cached in prepared)
+
+    def _build_entry(author, name, m, eval_status, checks, profile):
+        if eval_status is None:
+            eval_status = (
+                'pass'
+                if checks and len(checks) == len(GATES) and all(v is None for v in checks.values())
+                else 'fail'
+            )
+        gates_ok = (
+            eval_status == 'pass'
+            and len(checks) == len(GATES)
+            and all(v is None for v in checks.values())
+        )
+        reasons = []
+        if eval_status == 'infra_error':
+            reasons.append('验收引擎异常')
+        elif eval_status == 'preflight_only':
+            reasons.append('未完成浏览器终审')
+        elif not gates_ok:
+            reasons.append('验收未全过')
+        u = m['usage']
+        if (
+            None in u.values()
+            or m['duration_ms'] is None
+            or not sum(u[k] or 0 for k in FIELDS[:3])
+        ):
+            reasons.append('计量不完整')
+        if m['setup'] != 'clean':
+            reasons.append('非纯净环境')
+        return dict(
+            m,
+            author=author,
+            sample=name,
+            checks=checks,
+            profile=profile,
+            evaluation_status=eval_status,
+            reasons=reasons,
+            qualified=(gates_ok and not reasons),
+        )
+
+    def _run_with_session(active_session):
+        for author, name, raw, m, key, cached in prepared:
+            if cached is not None:
+                yield _build_entry(
+                    author, name, m,
+                    cached['status'], dict(cached['checks']), dict(cached['profile']),
+                )
+                continue
+            if use_cache and preview_path is None:
+                with tempfile.TemporaryDirectory() as tmp_prev:
+                    tmp_prev_path = Path(tmp_prev)
+                    res = evaluate_bytes(
+                        raw,
+                        browser=browser,
+                        preview_dir=tmp_prev_path,
+                        sample_id=name,
+                        session=active_session,
+                    )
+                    checks = dict(_get(res, 'checks') or {})
+                    profile = dict(_get(res, 'profile') or {})
+                    eval_status = _get(res, 'status')
+                    _save_eval_cache(
+                        cache_path, key, eval_status, checks, profile,
+                        strip_src=tmp_prev_path / f'{name}_strip.png',
+                    )
+            else:
+                res = evaluate_bytes(
+                    raw,
+                    browser=browser,
+                    preview_dir=preview_path,
+                    sample_id=name,
+                    session=active_session,
+                )
+                checks = dict(_get(res, 'checks') or {})
+                profile = dict(_get(res, 'profile') or {})
+                eval_status = _get(res, 'status')
+                if use_cache:
+                    strip_src = (preview_path / f'{name}_strip.png') if preview_path is not None else None
+                    _save_eval_cache(cache_path, key, eval_status, checks, profile, strip_src=strip_src)
+                if (
+                    browser
+                    and preview_path is not None
+                    and key is not None
+                    and _has_valid_strip_file(preview_path / f'{name}_strip.png')
+                ):
+                    strip_manifest[name] = key
+            yield _build_entry(author, name, m, eval_status, checks, profile)
+
+    try:
+        if needs_browser and session is None:
+            with BrowserSession() as shared_session:
+                yield from _run_with_session(shared_session)
+        else:
+            yield from _run_with_session(session)
+    finally:
+        if preview_path is not None and strip_manifest:
+            manifest_path = preview_path / STRIP_MANIFEST_NAME
+            existing = {}
+            try:
+                if _has_nonempty_file(manifest_path):
+                    loaded = json.loads(manifest_path.read_text(encoding='utf8'))
+                    if isinstance(loaded, dict):
+                        existing = {k: v for k, v in loaded.items() if isinstance(k, str) and isinstance(v, str)}
+            except (OSError, ValueError, TypeError):
+                existing = {}
+            existing.update(strip_manifest)
+            try:
+                _atomic_write_bytes(
+                    manifest_path,
+                    json.dumps(existing, ensure_ascii=True, sort_keys=True).encode('ascii'),
+                )
+            except OSError:
+                pass
 
 
 def mix(c, name):
@@ -511,9 +726,16 @@ def main(argv=None):
         help='Fail if any submission could not complete Chromium browser verification',
     )
     parser.add_argument('--preview-dir', type=Path, help='Optional directory to render CI 6-frame strip previews')
+    env_cache = os.environ.get('PPM_EVAL_CACHE_DIR', '').strip()
+    parser.add_argument(
+        '--cache-dir',
+        type=Path,
+        default=(Path(env_cache) if env_cache else None),
+        help='Optional content-addressed browser evaluation cache directory (or env PPM_EVAL_CACHE_DIR)',
+    )
     args = parser.parse_args(argv)
 
-    entries = list(samples(Path('submissions'), preview_dir=args.preview_dir))
+    entries = list(samples(Path('submissions'), preview_dir=args.preview_dir, cache_dir=args.cache_dir))
     unverified = [
         s['sample']
         for s in entries
