@@ -413,7 +413,7 @@ class CLIRuntimeAndErrorTests(unittest.TestCase):
             self.assertIn('仅预检通过（未做浏览器运动验收）', proc.stdout)
 
             proc_ppm = subprocess.run(
-                [sys.executable, '-c', 'import ppm; fp = ppm.engine_fingerprint(); assert len(fp) == 64'],
+                [sys.executable, '-c', 'import ppm; fp = ppm.engine_fingerprint(); assert len(fp) == 64 and fp == ppm.engine_fingerprint(".")'],
                 cwd=sandbox,
                 capture_output=True,
                 text=True,
@@ -421,6 +421,38 @@ class CLIRuntimeAndErrorTests(unittest.TestCase):
                 env=env,
             )
             self.assertEqual(proc_ppm.returncode, 0, proc_ppm.stdout + proc_ppm.stderr)
+
+            # Even if a flat sandbox happens to be named "scripts" with an unrelated parent requirements.txt,
+            # engine_fingerprint() must ignore the parent file and agree with engine_fingerprint('.').
+            named_scripts = Path(tmp) / 'scripts'
+            named_scripts.mkdir()
+            (Path(tmp) / 'requirements.txt').write_text('unrelated==1.0\n', encoding='utf-8')
+            for src in sandbox_sources:
+                shutil.copy2(src, named_scripts / src.name)
+            proc_named = subprocess.run(
+                [
+                    sys.executable,
+                    '-c',
+                    'import ppm; a = ppm.engine_fingerprint(); b = ppm.engine_fingerprint("."); assert a == b; print(a)',
+                ],
+                cwd=named_scripts,
+                capture_output=True,
+                text=True,
+                encoding='utf-8',
+                env=env,
+            )
+            self.assertEqual(proc_named.returncode, 0, proc_named.stdout + proc_named.stderr)
+            (Path(tmp) / 'requirements.txt').write_text('unrelated==2.0\n', encoding='utf-8')
+            proc_named2 = subprocess.run(
+                [sys.executable, '-c', 'import ppm; print(ppm.engine_fingerprint())'],
+                cwd=named_scripts,
+                capture_output=True,
+                text=True,
+                encoding='utf-8',
+                env=env,
+            )
+            self.assertEqual(proc_named2.returncode, 0, proc_named2.stdout + proc_named2.stderr)
+            self.assertEqual(proc_named.stdout.strip(), proc_named2.stdout.strip())
 
     def test_cli_missing_file_and_bad_args_no_traceback(self):
         proc = subprocess.run(

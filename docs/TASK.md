@@ -1,6 +1,6 @@
 # PPM v1 · 题面与技术契约
 
-题面原文见 [prompt.txt](prompt.txt)。本规范只约束文件安全、语义角色接口、允许的 SMIL 动画子集与 9 项公开硬门禁；构图、画风、配色、角色比例、车轮位置/半径、场景装饰与生成方式完全自由。可直接阅读公开源码：[svg_v1.py](../scripts/svg_v1.py)、[render_probe.py](../scripts/render_probe.py)、[acceptance.py](../scripts/acceptance.py)。只交付最终的 `pelican.html`，本地辅助脚本不要提交。
+题面原文见 [prompt.txt](prompt.txt)。本规范只约束文件安全、语义角色接口、允许的 SMIL 动画子集与 9 项公开硬门禁；构图、画风、配色、角色比例、车轮位置/半径、场景装饰与生成方式完全自由。可直接阅读公开源码：[svg_v1.py](../scripts/svg_v1.py)、[render_probe.py](../scripts/render_probe.py)、[acceptance.py](../scripts/acceptance.py)（在独立作画沙箱中，上述脚本与本文件同处当前目录）。只交付最终的 `pelican.html`，本地辅助脚本不要提交。
 
 ## 1. 文件与结构约束
 

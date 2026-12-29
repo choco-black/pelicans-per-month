@@ -147,8 +147,9 @@ class RelayTests(unittest.TestCase):
         for bad in ('a@example.invalid', 'https://example.invalid', 'a\nb', r'C:\logs\identity'):
             with self.assertRaises(ValueError):
                 relay.description(META, bad, USAGE)
+        self.assertEqual(relay.REPO_ROOT, ROOT)
         with self.assertRaisesRegex(ValueError, '项目目录之外'):
-            relay.prepare(self.source, relay.REPO_ROOT / '_disallowed_review_dir', METHOD, USAGE)
+            relay.prepare(self.source, ROOT / '_disallowed_review_dir', METHOD, USAGE)
 
     def test_only_owner_and_checked_body(self):
         self.fake_browser()

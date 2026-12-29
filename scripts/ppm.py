@@ -37,12 +37,20 @@ _PNG_SIG = b'\x89PNG\r\n\x1a\n'
 STRIP_MANIFEST_NAME = '.ppm-strip-keys.json'
 
 
-def _resolve_engine_file(base, rel, *, allow_parent_reqs=False):
+def _is_repo_scripts_dir(base):
+    return (
+        base.name == 'scripts'
+        and (base.parent / 'submissions').is_dir()
+        and (base.parent / 'docs').is_dir()
+    )
+
+
+def _resolve_engine_file(base, rel):
     direct = base / rel
     if direct.is_file():
         return direct
     if rel == 'requirements.txt':
-        if allow_parent_reqs:
+        if _is_repo_scripts_dir(base):
             parent_req = base.parent / rel
             if parent_req.is_file():
                 return parent_req
@@ -55,16 +63,11 @@ def _resolve_engine_file(base, rel, *, allow_parent_reqs=False):
 
 def engine_fingerprint(root=None):
     """Return a SHA-256 fingerprint of the evaluation engine files."""
-    if root is not None:
-        base = Path(root)
-        allow_parent_reqs = False
-    else:
-        base = Path(__file__).resolve().parent
-        allow_parent_reqs = base.name == 'scripts'
+    base = Path(root).resolve() if root is not None else Path(__file__).resolve().parent
     digest = hashlib.sha256()
     for rel in _ENGINE_FILES:
         digest.update(rel.encode('ascii') + b'\0')
-        path = _resolve_engine_file(base, rel, allow_parent_reqs=allow_parent_reqs)
+        path = _resolve_engine_file(base, rel)
         if path.is_file():
             data = path.read_bytes()
             digest.update(len(data).to_bytes(8, 'big'))

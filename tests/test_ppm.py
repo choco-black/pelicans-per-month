@@ -953,11 +953,15 @@ class Tests(unittest.TestCase):
 
             repo_layout = root / 'repo_layout'
             (repo_layout / 'scripts').mkdir(parents=True)
+            (repo_layout / 'submissions').mkdir()
+            (repo_layout / 'docs').mkdir()
             for rel in ('svg_v1.py', 'render_probe.py', 'acceptance.py'):
                 (repo_layout / 'scripts' / rel).write_bytes(b'v1-' + rel.encode())
             (repo_layout / 'requirements.txt').write_bytes(b'v1-requirements.txt')
             self.assertEqual(engine_fingerprint(repo_layout), fp_a)
+            self.assertEqual(engine_fingerprint(repo_layout / 'scripts'), fp_a)
             self.assertEqual(engine_fingerprint(), engine_fingerprint(ROOT))
+            self.assertEqual(engine_fingerprint(), engine_fingerprint(ROOT / 'scripts'))
 
     def test_real_data(self):
         root = Path('.rap')
