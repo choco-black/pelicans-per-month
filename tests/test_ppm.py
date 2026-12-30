@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from fractions import Fraction
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -23,6 +24,7 @@ from PIL import Image as PILImage
 from build_site import _prepare_site_dir, ensure_previews, format_telemetry_value, render, telemetry_block
 from ppm import (
     GATES,
+    _tiered_weights,
     check_html,
     confidence,
     engine_fingerprint,
@@ -486,6 +488,53 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(rates['ambiguous-model']), 2)
         with self.assertRaisesRegex(ValueError, 'missing or ambiguous weights'):
             estimate(batch(), P, conventions, rates['ambiguous-model'])
+
+    def test_two_tier_list_price(self):
+        load = (0, .97, .025, .005)
+        row = dict(
+            real_usd_per_mtok='0.021455',
+            source='≤100K 档 cached $0.01/in $0.10/out $0.50、写 $0.125/5m；'
+                   '>100K 档 5×（cached $0.05/in $0.50/out $2.50、写 $0.625/5m）；按 90/10 分段混合',
+            decision_note='Anthropic 档混合价 $0.021455/MTok＝'
+                          '≤100K 档 $0.015325（cached 0.01/写5m 0.125/out 0.5）×90%＋'
+                          '>100K 档 $0.076625（cached 0.05/写5m 0.625/out 2.5）×10%；每档 × 统一负载',
+        )
+        load_f = tuple(Fraction(str(v)) for v in load)
+        self.assertEqual(
+            tuple(float(v) for v in _tiered_weights(row, load_f)), (.1, .01, .125, .5))
+
+        def broken(key, old, new):
+            self.assertEqual(row[key].count(old), 1, old)
+            return dict(row, **{key: row[key].replace(old, new)})
+
+        for name, bad in {
+            'input not proportional': broken('source', 'in $0.50', 'in $0.40'),
+            'source and note disagree': broken('source', '写 $0.625', '写 $0.600'),
+            'shares do not sum to 100%': broken('decision_note', '×10%', '×20%'),
+            'tier blend is wrong': broken('decision_note', '档 $0.015325', '档 $0.016325'),
+            'total blend is wrong': dict(row, real_usd_per_mtok='0.0300'),
+            'input price missing': broken('source', '/in $0.10', ''),
+            'no source column': {k: v for k, v in row.items() if k != 'source'},
+        }.items():
+            with self.subTest(name):
+                self.assertIsNone(_tiered_weights(bad, load_f))
+
+        # End to end through upstream(): the model gets exactly one weight set.
+        plan = dict(row, plan_id='haiku_api', billing='metered', served_model='claude-haiku-5.5',
+                    confidence='high', workload='anthropic')
+        sub = dict(P, plan_id='claude_pro', billing='subscription', served_model='claude-haiku-5.5',
+                   workload='anthropic', source='', decision_note='', real_usd_per_mtok='')
+        with TemporaryDirectory() as tmp:
+            data = Path(tmp) / 'data'
+            data.mkdir()
+            (data / 'conventions.json').write_text(json.dumps(
+                {'anthropicTokenMix': dict(zip(('input', 'cache', 'cacheWrite', 'output'), load))}))
+            with (data / 'adopted.csv').open('w', encoding='utf8', newline='') as f:
+                writer = csv.DictWriter(f, fieldnames=sorted(set(plan) | set(sub)))
+                writer.writeheader()
+                writer.writerows([plan, sub])
+            _, _, rates = upstream(Path(tmp))
+        self.assertEqual(rates['claude-haiku-5.5'], {((.1, .01, .125, .5), 'high')})
 
     def test_cache_write_filtering(self):
         b = batch(5, 2)
@@ -962,6 +1011,66 @@ class Tests(unittest.TestCase):
             self.assertEqual(engine_fingerprint(repo_layout / 'scripts'), fp_a)
             self.assertEqual(engine_fingerprint(), engine_fingerprint(ROOT))
             self.assertEqual(engine_fingerprint(), engine_fingerprint(ROOT / 'scripts'))
+
+    def test_mcode_matches_m_plan_day_night_and_global(self):
+        from ppm import CLIENT_PLANS
+
+        mcode_plans = CLIENT_PLANS['mcode']
+        for pid in (
+            'minimax_m_plan_go_cn_day',
+            'minimax_m_plan_go_cn_night',
+            'minimax_m_plan_build_cn_annual_day',
+            'minimax_m_plan_build_cn_annual_night',
+            'minimax_m_plan_scale_cn_night',
+            'minimax_m_plan_build_global_offpeak',
+            'minimax_m_plan_build_global_peak',
+        ):
+            self.assertIn(pid, mcode_plans)
+
+        conventions = {
+            'updatedAt': '2026-12-29',
+            'standardTokenMix': {'input': 0.025, 'cache': 0.97, 'output': 0.005},
+        }
+        csv_rows = [
+            dict(
+                plan_id='minimax_m4_api', plan_name='MiniMax M4 API', billing='metered',
+                price_usd='', served_model='minimax-m4', monthly_tokens='',
+                real_usd_per_mtok='0.084', unmetered='', promo_until='',
+                confidence='high',
+                decision_note='标价 cached 0.05/in 0.8/out 3.1 × 项目统一标准负载 97.0%/2.50%/0.50%',
+                workload='standard', data_date='2026-12-03',
+            ),
+            dict(
+                plan_id='minimax_m_plan_build_cn_day', plan_name='MiniMax M Plan Build (CN) 日间',
+                billing='subscription', price_usd='69.19', served_model='minimax-m4',
+                monthly_tokens='1952200000', real_usd_per_mtok='0.03544',
+                unmetered='', promo_until='', confidence='medium', decision_note='',
+                workload='standard', data_date='2026-12-17~2026-12-18',
+            ),
+            dict(
+                plan_id='minimax_m_plan_build_cn_night', plan_name='MiniMax M Plan Build (CN) 夜间',
+                billing='subscription', price_usd='69.19', served_model='minimax-m4',
+                monthly_tokens='3904500000', real_usd_per_mtok='0.01772',
+                unmetered='', promo_until='', confidence='medium', decision_note='',
+                workload='standard', data_date='2026-12-17~2026-12-18',
+            ),
+        ]
+        with TemporaryDirectory() as tmp:
+            data = Path(tmp) / 'data'
+            data.mkdir()
+            (data / 'conventions.json').write_text(json.dumps(conventions), encoding='utf8')
+            with (data / 'adopted.csv').open('w', encoding='utf-8-sig', newline='') as f:
+                w = csv.DictWriter(f, fieldnames=list(csv_rows[0]))
+                w.writeheader()
+                w.writerows(csv_rows)
+            sample = dict(batch()[0], model='minimax-m4', harness='mcode', qualified=True)
+            out = report([sample], Path(tmp))
+        ranked_plans = {r['plan'] for r in out['ranked']}
+        self.assertEqual(
+            ranked_plans,
+            {'minimax_m_plan_build_cn_day', 'minimax_m_plan_build_cn_night'},
+        )
+        self.assertEqual(out['projections'], [])
 
     def test_real_data(self):
         root = Path('.rap')
