@@ -1246,12 +1246,55 @@ class Tests(unittest.TestCase):
                 real_usd_per_mtok='0.838',
                 decision_note='标价 cached 0.4/in 8.0/out 40.0、缓存写(5m) $10 × Anthropic 统一负载',
             ),
+            'extra scaled metered tier on 5.6': lambda rs: rs.append(dict(
+                plan_id='anthropic_opus56_peak_api', plan_name='Opus 5.6 Peak API', billing='metered',
+                price_usd='', served_model='claude-opus-5.6', monthly_tokens='',
+                real_usd_per_mtok='0.838', unmetered='', promo_until='', confidence='high',
+                decision_note='标价 cached 0.4/in 8.0/out 40.0、缓存写(5m) $10 × Anthropic 统一负载',
+                workload='anthropic', data_date='2026-12-22',
+            )),
+            'unverified extra metered row on 5.6': lambda rs: rs.append(dict(
+                plan_id='anthropic_opus56_bad_api', plan_name='Opus 5.6 Bad API', billing='metered',
+                price_usd='', served_model='claude-opus-5.6', monthly_tokens='',
+                real_usd_per_mtok='0.419', unmetered='', promo_until='', confidence='high',
+                decision_note='unparseable note',
+                workload='anthropic', data_date='2026-12-22',
+            )),
+            'anchor fraction string fee rejected': lambda rs: next(
+                r for r in rs if r['plan_id'] == 'claude_pro' and r['served_model'] == 'claude-opus-5.6'
+            ).update(price_usd='40/2'),
+            'malformed zero-denominator quota does not crash report': lambda rs: next(
+                r for r in rs if r['plan_id'] == 'claude_pro' and r['served_model'] == 'claude-opus-5.6'
+            ).update(monthly_tokens='1/0'),
+            'missing None workload on both anchors does not crash report': lambda rs: [
+                r.update(workload=None)
+                for r in rs
+                if r['plan_id'] == 'claude_pro' and r['served_model'] in ('claude-opus-5.5', 'claude-opus-5.6')
+            ],
         }
         for name, mutator in negative_cases.items():
             with self.subTest(name=name):
                 neg_out = run_with(mutate_opus(mutator))
                 opus_plans = {r['plan'] for r in neg_out['ranked'] if r['group'][0] == 'claude-opus-5.6'}
                 self.assertTrue(opus_plans <= {'claude_pro'}, opus_plans)
+                # Unrelated Sonnet 5.6 derivation stays healthy even when Opus rows are malformed.
+                sonnet_plans = {r['plan'] for r in neg_out['ranked'] if r['group'][0] == 'claude-sonnet-5.6'}
+                self.assertEqual(sonnet_plans, {'claude_pro', 'claude_max_5x', 'claude_max_20x'})
+
+        # Direct check for DictReader None workload and non-float/zero-denominator values.
+        from ppm import _valid_parity_plan
+        self.assertIsNone(_valid_parity_plan(
+            {'workload': None, 'confidence': 'high', 'monthly_tokens': '100', 'price_usd': '20'},
+            conventions,
+        ))
+        self.assertIsNone(_valid_parity_plan(
+            {'workload': 'anthropic', 'confidence': 'high', 'monthly_tokens': '1/0', 'price_usd': '20'},
+            conventions,
+        ))
+        self.assertIsNone(_valid_parity_plan(
+            {'workload': 'anthropic', 'confidence': 'high', 'monthly_tokens': '100', 'price_usd': '40/2'},
+            conventions,
+        ))
 
     def test_real_data(self):
         root = Path('.rap')
