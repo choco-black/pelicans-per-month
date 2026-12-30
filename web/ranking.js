@@ -264,11 +264,9 @@ export function isStandardPlanVariant(row) {
 }
 
 function queryMentionsSpecialVariant(query) {
-  return /(?:年付|annual|夜间|night|闲时|offpeak)/i.test(String(query ?? ''))
-}
-
-function variantGroupKey(r) {
-  return JSON.stringify([basePlanId(r.plan), ...r.group])
+  return /(?:年付|annual|夜间|night|闲时|offpeak)/.test(
+    normalize(String(query ?? '')),
+  )
 }
 
 function leaderboardPool(data, state) {
@@ -277,10 +275,10 @@ function leaderboardPool(data, state) {
   }
   const hasStandard = new Set()
   for (const r of data) {
-    if (isStandardPlanVariant(r)) hasStandard.add(variantGroupKey(r))
+    if (isStandardPlanVariant(r)) hasStandard.add(dedupKey(r))
   }
   return data.filter(
-    (r) => isStandardPlanVariant(r) || !hasStandard.has(variantGroupKey(r)),
+    (r) => isStandardPlanVariant(r) || !hasStandard.has(dedupKey(r)),
   )
 }
 

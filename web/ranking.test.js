@@ -371,7 +371,7 @@ test('MiniMax 4x4=16 billing/period variants stay on monthly regular baseline on
   const countAt30 = budgetOpts.budgets.find((b) => b.value === 30)?.count
   assert.equal(countAt30, 2) // Go ($5) and Explore ($15) only; annual Build ($28) is excluded
 
-  // Searching explicitly for Annual still finds Annual variants while preserving full 4 sibling variants in drawer
+  // Searching explicitly for Annual or punctuated variants (off-peak, 闲 时) still surfaces matching variants
   const annualSearch = rankRows(
     minimaxRows,
     rankingFilters(minimaxRows, { query: 'Explore Annual' }),
@@ -380,6 +380,47 @@ test('MiniMax 4x4=16 billing/period variants stay on monthly regular baseline on
   assert.equal(annualSearch[0].row.plan, 'minimax_m_plan_explore_cn_annual_offpeak')
   assert.equal(annualSearch[0].variantCount, 4)
   assert.equal(annualSearch[0].variantLabel, '年付 闲时')
+
+  for (const q of ['Explore off-peak', 'Explore off peak', 'Explore 闲 时']) {
+    const punctuated = rankRows(
+      minimaxRows,
+      rankingFilters(minimaxRows, { metric: 'per_usd', query: q }),
+    )
+    assert.equal(punctuated.length, 1, `query=${q}`)
+    assert.equal(
+      punctuated[0].row.plan,
+      'minimax_m_plan_explore_cn_annual_offpeak',
+      `query=${q}`,
+    )
+  }
+
+  // Cross-effort consistency: an effort with only an annual/offpeak row cannot beat another effort's standard row
+  const crossEffortPool = [
+    {
+      plan: 'minimax_m_plan_build_cn_peak',
+      plan_name: 'MiniMax M Plan Build (CN) 忙时',
+      group: ['minimax-m4', 'mcode', 'high'],
+      usd: 69.19,
+      ppm: 200,
+      pph: 5.0,
+      per_usd: 2.891,
+    },
+    {
+      plan: 'minimax_m_plan_build_cn_annual_offpeak',
+      plan_name: 'MiniMax M Plan Build (CN Annual) 闲时',
+      group: ['minimax-m4', 'mcode', 'low'],
+      usd: 57.66,
+      ppm: 500,
+      pph: 8.0,
+      per_usd: 8.672,
+    },
+  ]
+  const crossRanked = rankRows(
+    crossEffortPool,
+    rankingFilters(crossEffortPool, { metric: 'per_usd' }),
+  )
+  assert.equal(crossRanked.length, 1)
+  assert.equal(crossRanked[0].row.plan, 'minimax_m_plan_build_cn_peak')
 
   // dedup=false expands all 16 raw rows with variantCount=1
   const expanded = rankRows(
