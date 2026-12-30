@@ -1072,6 +1072,230 @@ class Tests(unittest.TestCase):
         )
         self.assertEqual(out['projections'], [])
 
+    def test_claude_56_parity_fallback_and_retirement(self):
+        conventions = {
+            'updatedAt': '2026-12-30',
+            'anthropicTokenMix': {'input': 0, 'cache': 0.97, 'cacheWrite': 0.025, 'output': 0.005},
+        }
+        fieldnames = [
+            'plan_id', 'plan_name', 'billing', 'price_usd', 'served_model',
+            'monthly_tokens', 'real_usd_per_mtok', 'unmetered', 'promo_until',
+            'confidence', 'decision_note', 'workload', 'data_date',
+        ]
+
+        def base_rows():
+            return [
+                dict(
+                    plan_id='anthropic_opus55_api', plan_name='Opus 5.5 API', billing='metered',
+                    price_usd='', served_model='claude-opus-5.5', monthly_tokens='',
+                    real_usd_per_mtok='0.419', unmetered='', promo_until='', confidence='high',
+                    decision_note='标价 cached 0.2/in 4.0/out 20.0、缓存写(5m) $5 × Anthropic 统一负载',
+                    workload='anthropic', data_date='2026-10-01',
+                ),
+                dict(
+                    plan_id='anthropic_opus56_api', plan_name='Opus 5.6 API', billing='metered',
+                    price_usd='', served_model='claude-opus-5.6', monthly_tokens='',
+                    real_usd_per_mtok='0.419', unmetered='', promo_until='', confidence='high',
+                    decision_note='标价 cached 0.2/in 4.0/out 20.0、缓存写(5m) $5 × Anthropic 统一负载',
+                    workload='anthropic', data_date='2026-12-22',
+                ),
+                dict(
+                    plan_id='anthropic_sonnet55_api', plan_name='Sonnet 5.5 API', billing='metered',
+                    price_usd='', served_model='claude-sonnet-5.5', monthly_tokens='',
+                    real_usd_per_mtok='0.2095', unmetered='', promo_until='', confidence='high',
+                    decision_note='标价 cached 0.1/in 2.0/out 10.0、缓存写(5m) $2.5 × Anthropic 统一负载',
+                    workload='anthropic', data_date='2026-10-01',
+                ),
+                dict(
+                    plan_id='anthropic_sonnet56_api', plan_name='Sonnet 5.6 API', billing='metered',
+                    price_usd='', served_model='claude-sonnet-5.6', monthly_tokens='',
+                    real_usd_per_mtok='0.2095', unmetered='', promo_until='', confidence='high',
+                    decision_note='标价 cached 0.1/in 2.0/out 10.0、缓存写(5m) $2.5 × Anthropic 统一负载',
+                    workload='anthropic', data_date='2026-12-22',
+                ),
+                dict(
+                    plan_id='claude_pro', plan_name='Claude Pro', billing='subscription',
+                    price_usd='20', served_model='claude-opus-5.5', monthly_tokens='3046000000',
+                    real_usd_per_mtok='0.006566', unmetered='', promo_until='', confidence='high',
+                    decision_note='', workload='anthropic', data_date='2026-11-10',
+                ),
+                dict(
+                    plan_id='claude_pro', plan_name='Claude Pro', billing='subscription',
+                    price_usd='20', served_model='claude-opus-5.6', monthly_tokens='3046000000',
+                    real_usd_per_mtok='0.006566', unmetered='', promo_until='', confidence='low',
+                    decision_note='', workload='anthropic', data_date='2026-12-29',
+                ),
+                dict(
+                    plan_id='claude_max_5x', plan_name='Claude Max 5x', billing='subscription',
+                    price_usd='100', served_model='claude-opus-5.5', monthly_tokens='18334000000',
+                    real_usd_per_mtok='0.005454', unmetered='', promo_until='', confidence='medium',
+                    decision_note='', workload='anthropic', data_date='2026-10-03',
+                ),
+                dict(
+                    plan_id='claude_max_20x', plan_name='Claude Max 20x', billing='subscription',
+                    price_usd='200', served_model='claude-opus-5.5', monthly_tokens='31538000000',
+                    real_usd_per_mtok='0.006342', unmetered='', promo_until='', confidence='medium',
+                    decision_note='', workload='anthropic', data_date='2026-09-30',
+                ),
+                dict(
+                    plan_id='claude_team', plan_name='Claude Team', billing='subscription',
+                    price_usd='125', served_model='claude-opus-5.5', monthly_tokens='12605000000',
+                    real_usd_per_mtok='0.009917', unmetered='', promo_until='', confidence='low',
+                    decision_note='', workload='anthropic', data_date='2026-10-06',
+                ),
+                # Third-party pool must NEVER be extrapolated.
+                dict(
+                    plan_id='devin_max', plan_name='Devin Max', billing='subscription',
+                    price_usd='200', served_model='claude-opus-5.5', monthly_tokens='1909000000',
+                    real_usd_per_mtok='0.104767', unmetered='', promo_until='', confidence='low',
+                    decision_note='', workload='anthropic', data_date='2026-11-24',
+                ),
+                dict(
+                    plan_id='claude_pro', plan_name='Claude Pro', billing='subscription',
+                    price_usd='20', served_model='claude-sonnet-5.5', monthly_tokens='3826000000',
+                    real_usd_per_mtok='0.005227', unmetered='', promo_until='', confidence='high',
+                    decision_note='', workload='anthropic', data_date='2026-11-10',
+                ),
+                dict(
+                    plan_id='claude_pro', plan_name='Claude Pro', billing='subscription',
+                    price_usd='20', served_model='claude-sonnet-5.6', monthly_tokens='3826000000',
+                    real_usd_per_mtok='0.005227', unmetered='', promo_until='', confidence='low',
+                    decision_note='', workload='anthropic', data_date='2026-12-29',
+                ),
+                dict(
+                    plan_id='claude_max_5x', plan_name='Claude Max 5x', billing='subscription',
+                    price_usd='100', served_model='claude-sonnet-5.5', monthly_tokens='36668000000',
+                    real_usd_per_mtok='0.002727', unmetered='', promo_until='', confidence='medium',
+                    decision_note='', workload='anthropic', data_date='2026-10-03',
+                ),
+                dict(
+                    plan_id='claude_max_20x', plan_name='Claude Max 20x', billing='subscription',
+                    price_usd='200', served_model='claude-sonnet-5.5', monthly_tokens='63076000000',
+                    real_usd_per_mtok='0.003171', unmetered='', promo_until='', confidence='medium',
+                    decision_note='', workload='anthropic', data_date='2026-09-30',
+                ),
+            ]
+
+        def run_with(rows):
+            with TemporaryDirectory() as tmp:
+                data = Path(tmp) / 'data'
+                data.mkdir()
+                (data / 'conventions.json').write_text(json.dumps(conventions), encoding='utf8')
+                with (data / 'adopted.csv').open('w', encoding='utf-8-sig', newline='') as f:
+                    w = csv.DictWriter(f, fieldnames=fieldnames)
+                    w.writeheader()
+                    w.writerows(rows)
+                entries = [
+                    dict(batch()[0], sample='alice_20261230T000001Z', model='claude-opus-5.6', harness='claude-code', qualified=True),
+                    dict(batch()[0], sample='alice_20261230T000002Z', model='claude-sonnet-5.6', harness='claude-code', qualified=True),
+                ]
+                return report(entries, Path(tmp))
+
+        # 1. Happy path: derives official Claude tiers for Opus 5.6 & Sonnet 5.6, never third-party.
+        out = run_with(base_rows())
+        opus_rows = {r['plan']: r for r in out['ranked'] if r['group'][0] == 'claude-opus-5.6'}
+        sonnet_rows = {r['plan']: r for r in out['ranked'] if r['group'][0] == 'claude-sonnet-5.6'}
+        self.assertEqual(set(opus_rows), {'claude_pro', 'claude_max_5x', 'claude_max_20x', 'claude_team'})
+        self.assertEqual(set(sonnet_rows), {'claude_pro', 'claude_max_5x', 'claude_max_20x'})
+        self.assertEqual(out['projections'], [])
+        self.assertNotIn('quota_note', opus_rows['claude_pro'])
+        for pid, expected_mtok in (
+            ('claude_max_5x', 18334000000.0),
+            ('claude_max_20x', 31538000000.0),
+            ('claude_team', 12605000000.0),
+        ):
+            self.assertEqual(opus_rows[pid]['monthly_tokens'], expected_mtok)
+            self.assertEqual(opus_rows[pid]['confidence'], 'low')
+            self.assertIn('claude-opus-5.5', opus_rows[pid]['quota_note'])
+        self.assertEqual(sonnet_rows['claude_max_5x']['monthly_tokens'], 36668000000.0)
+        self.assertEqual(sonnet_rows['claude_max_20x']['monthly_tokens'], 63076000000.0)
+        self.assertIn('claude-sonnet-5.5', sonnet_rows['claude_max_20x']['quota_note'])
+
+        # 2. Automatic retirement: an upstream row for claude_max_5x wins and suppresses fallback.
+        retired_rows = base_rows() + [dict(
+            plan_id='claude_max_5x', plan_name='Claude Max 5x', billing='subscription',
+            price_usd='100', served_model='claude-opus-5.6', monthly_tokens='20000000000',
+            real_usd_per_mtok='0.005', unmetered='', promo_until='', confidence='high',
+            decision_note='', workload='anthropic', data_date='2026-12-30',
+        )]
+        out_retired = run_with(retired_rows)
+        opus_retired = {r['plan']: r for r in out_retired['ranked'] if r['group'][0] == 'claude-opus-5.6'}
+        self.assertEqual(opus_retired['claude_max_5x']['monthly_tokens'], 20000000000.0)
+        self.assertNotIn('quota_note', opus_retired['claude_max_5x'])
+        self.assertIn('quota_note', opus_retired['claude_max_20x'])
+
+        # 3. Fail-closed negative cases: any parity mismatch blocks derivation for Opus 5.6.
+        def mutate_opus(fn):
+            rows = base_rows()
+            fn(rows)
+            return rows
+
+        negative_cases = {
+            'anchor quota mismatch': lambda rs: next(
+                r for r in rs if r['plan_id'] == 'claude_pro' and r['served_model'] == 'claude-opus-5.6'
+            ).update(monthly_tokens='3000000000'),
+            'anchor missing': lambda rs: rs.remove(next(
+                r for r in rs if r['plan_id'] == 'claude_pro' and r['served_model'] == 'claude-opus-5.6'
+            )),
+            'anchor promo_until': lambda rs: next(
+                r for r in rs if r['plan_id'] == 'claude_pro' and r['served_model'] == 'claude-opus-5.6'
+            ).update(promo_until='2027-01-01'),
+            'metered price differs': lambda rs: next(
+                r for r in rs if r['plan_id'] == 'anthropic_opus56_api'
+            ).update(
+                real_usd_per_mtok='0.838',
+                decision_note='标价 cached 0.4/in 8.0/out 40.0、缓存写(5m) $10 × Anthropic 统一负载',
+            ),
+            'extra scaled metered tier on 5.6': lambda rs: rs.append(dict(
+                plan_id='anthropic_opus56_peak_api', plan_name='Opus 5.6 Peak API', billing='metered',
+                price_usd='', served_model='claude-opus-5.6', monthly_tokens='',
+                real_usd_per_mtok='0.838', unmetered='', promo_until='', confidence='high',
+                decision_note='标价 cached 0.4/in 8.0/out 40.0、缓存写(5m) $10 × Anthropic 统一负载',
+                workload='anthropic', data_date='2026-12-22',
+            )),
+            'unverified extra metered row on 5.6': lambda rs: rs.append(dict(
+                plan_id='anthropic_opus56_bad_api', plan_name='Opus 5.6 Bad API', billing='metered',
+                price_usd='', served_model='claude-opus-5.6', monthly_tokens='',
+                real_usd_per_mtok='0.419', unmetered='', promo_until='', confidence='high',
+                decision_note='unparseable note',
+                workload='anthropic', data_date='2026-12-22',
+            )),
+            'anchor fraction string fee rejected': lambda rs: next(
+                r for r in rs if r['plan_id'] == 'claude_pro' and r['served_model'] == 'claude-opus-5.6'
+            ).update(price_usd='40/2'),
+            'malformed zero-denominator quota does not crash report': lambda rs: next(
+                r for r in rs if r['plan_id'] == 'claude_pro' and r['served_model'] == 'claude-opus-5.6'
+            ).update(monthly_tokens='1/0'),
+            'missing None workload on both anchors does not crash report': lambda rs: [
+                r.update(workload=None)
+                for r in rs
+                if r['plan_id'] == 'claude_pro' and r['served_model'] in ('claude-opus-5.5', 'claude-opus-5.6')
+            ],
+        }
+        for name, mutator in negative_cases.items():
+            with self.subTest(name=name):
+                neg_out = run_with(mutate_opus(mutator))
+                opus_plans = {r['plan'] for r in neg_out['ranked'] if r['group'][0] == 'claude-opus-5.6'}
+                self.assertTrue(opus_plans <= {'claude_pro'}, opus_plans)
+                # Unrelated Sonnet 5.6 derivation stays healthy even when Opus rows are malformed.
+                sonnet_plans = {r['plan'] for r in neg_out['ranked'] if r['group'][0] == 'claude-sonnet-5.6'}
+                self.assertEqual(sonnet_plans, {'claude_pro', 'claude_max_5x', 'claude_max_20x'})
+
+        # Direct check for DictReader None workload and non-float/zero-denominator values.
+        from ppm import _valid_parity_plan
+        self.assertIsNone(_valid_parity_plan(
+            {'workload': None, 'confidence': 'high', 'monthly_tokens': '100', 'price_usd': '20'},
+            conventions,
+        ))
+        self.assertIsNone(_valid_parity_plan(
+            {'workload': 'anthropic', 'confidence': 'high', 'monthly_tokens': '1/0', 'price_usd': '20'},
+            conventions,
+        ))
+        self.assertIsNone(_valid_parity_plan(
+            {'workload': 'anthropic', 'confidence': 'high', 'monthly_tokens': '100', 'price_usd': '40/2'},
+            conventions,
+        ))
+
     def test_real_data(self):
         root = Path('.rap')
         if not root.exists():
