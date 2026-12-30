@@ -258,10 +258,35 @@ function collapsedVariantLabel(winner, bucketVariants) {
   return '月付'
 }
 
+export function isStandardPlanVariant(row) {
+  const { isAnnual, period } = planVariantMeta(row)
+  return !isAnnual && period !== 'offpeak' && period !== 'night'
+}
+
+function queryMentionsSpecialVariant(query) {
+  return /(?:年付|annual|夜间|night|闲时|offpeak)/.test(
+    normalize(String(query ?? '')),
+  )
+}
+
+function leaderboardPool(data, state) {
+  if (state.dedup === false || queryMentionsSpecialVariant(state.query)) {
+    return data
+  }
+  const hasStandard = new Set()
+  for (const r of data) {
+    if (isStandardPlanVariant(r)) hasStandard.add(dedupKey(r))
+  }
+  return data.filter(
+    (r) => isStandardPlanVariant(r) || !hasStandard.has(dedupKey(r)),
+  )
+}
+
 export function rankRows(data, state) {
   const { metric, query, dedup } = state
   const matcher = queryMatcher(query || '')
-  const matches = data.filter((r) => matchesFilters(r, state, { matcher }))
+  const pool = leaderboardPool(data, state)
+  const matches = pool.filter((r) => matchesFilters(r, state, { matcher }))
   // Keep original report order index as final deterministic tie-breaker.
   const indexed = matches.map((row, order) => ({ row, order }))
   let entries
@@ -335,14 +360,15 @@ export function orderedEfforts(values) {
 // never expose dead choices and tier/effort/budget pills show live counts.
 export function filterOptions(data, state, { extraBudgets = [] } = {}) {
   const matcher = queryMatcher(state.query || '')
-  const roleList = boardRoleOptions(data.map((r) => r.group[0]))
+  const pool = leaderboardPool(data, state)
+  const roleList = boardRoleOptions(pool.map((r) => r.group[0]))
   const roles = roleList.map(([id, label]) => ({
     id,
     label,
     count: rankRows(data, stateForRole(data, state, id)).length,
   }))
 
-  const effortPool = data.filter((r) =>
+  const effortPool = pool.filter((r) =>
     matchesFilters(r, state, { omit: 'effort', matcher }),
   )
   const effortCounts = new Map()
@@ -350,17 +376,17 @@ export function filterOptions(data, state, { extraBudgets = [] } = {}) {
     const e = r.group[2]
     effortCounts.set(e, (effortCounts.get(e) || 0) + 1)
   }
-  const allEfforts = orderedEfforts(data.map((r) => r.group[2]))
+  const allEfforts = orderedEfforts(pool.map((r) => r.group[2]))
   const efforts = allEfforts.map((id) => ({
     id,
     count: effortCounts.get(id) || 0,
   }))
 
-  const budgetPool = data.filter((r) =>
+  const budgetPool = pool.filter((r) =>
     matchesFilters(r, state, { omit: 'ceiling', matcher }),
   )
   const presetValues = BUDGET_PRESETS.filter((n) =>
-    data.some((r) => r.usd <= n),
+    pool.some((r) => r.usd <= n),
   )
   for (const extra of [...extraBudgets, state.ceiling]) {
     if (
@@ -377,12 +403,12 @@ export function filterOptions(data, state, { extraBudgets = [] } = {}) {
     count: budgetPool.filter((r) => r.usd <= value).length,
   }))
 
-  const modelPool = data.filter((r) =>
+  const modelPool = pool.filter((r) =>
     matchesFilters(r, state, { omit: 'model', matcher }),
   )
   const models = [...new Set(modelPool.map((r) => r.group[0]))].sort()
 
-  const clientPool = data.filter((r) =>
+  const clientPool = pool.filter((r) =>
     matchesFilters(r, state, { omit: 'client', matcher }),
   )
   const clients = [...new Set(clientPool.map((r) => r.group[1]))].sort()
