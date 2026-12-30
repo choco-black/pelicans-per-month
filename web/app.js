@@ -603,7 +603,7 @@ function start(data) {
     const basisFoldHtml = (row, open = false) =>
       `<details class="drawer-fold"${open ? ' open' : ''}><summary><span class="fold-title">换算依据</span></summary>
         <div class="fold-body">
-          <p>${weightSources.get(row.weight_source) || 'API 分项标价'} · ${esc(row.workload)} 负载<br>输入 / 缓存读 / 缓存写 / 输出：${esc(row.weights.join(' / '))}<br>数据日期：${esc(row.data_date)}</p>
+          <p>${weightSources.get(row.weight_source) || 'API 分项标价'} · ${esc(row.workload)} 负载<br>输入 / 缓存读 / 缓存写 / 输出：${esc(row.weights.join(' / '))}<br>数据日期：${esc(row.data_date)}${row.quota_note ? `<br>${esc(row.quota_note)}` : ''}</p>
           <a href="${repo}/blob/main/docs/SPEC.md">完整公式 ↗</a>
         </div>
       </details>`
