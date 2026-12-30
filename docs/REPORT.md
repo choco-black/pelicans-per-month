@@ -24,7 +24,7 @@
 | `usd`、`monthly_tokens`、`standard_mix`、`weights` | 月费、标准月额度、标准用量构成、相对计价权重 |
 | `weight_source`、`weight_evidence` | 权重来源类型及上游相对文件路径。`metered` 为独立标价，`list_price` 为结构化标价，`quota_coefficients` 为套餐系数，`channel_price` 为渠道价，`subscription_note` 为订阅折算记录 |
 | `quota_note` | 可选。当某档月额度按上游同池 1:1 关系临时派生时，注明来源与待上游补齐状态 |
-| `ppm`、`per_usd`、`pph` | 理论月产量、每美元产量、单会话每小时产量 |
+| `ppm`、`per_usd`、`pph` | 每月鹈鹕产量（`PPM`）、每美元鹈鹕产量（`PPU`，字段名保留 `per_usd`）、单会话每小时鹈鹕产量（`PPH`） |
 | `ppm_ratio`、`speed_ratio` | 未取整的月产量与小时产量。各用两个十进制整数字符串保存分子和分母，方便先叠加再取整 |
 
 跳过的候选套餐行中，`client_matched=false` 说明该套餐与样本客户端不匹配。`unverified plan weights` 表示补充权重和已采纳套餐记录无法互相校验。`no subscription` 是该模型连订阅行都没有。

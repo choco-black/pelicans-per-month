@@ -593,9 +593,9 @@ function start(data) {
 
     const kpiStripHtml = (row) => {
       const sampleMeta = `${row.n} 份样本 · ${authorCount(row)}`
-      return `<span class="kpi-main"><strong>${fmt(row.ppm)}</strong><small>只/月</small></span>
-        <span class="kpi-item"><b>${compactRate(row.per_usd)}</b><small>只/$</small></span>
-        <span class="kpi-item"><b>${compactRate(row.pph)}</b><small>只/h</small></span>
+      return `<span class="kpi-main" title="PPM · Pelicans Per Month"><strong>${fmt(row.ppm)}</strong><small>PPM · 只/月</small></span>
+        <span class="kpi-item" title="PPU · Pelicans Per USD"><b>${compactRate(row.per_usd)}</b><small>PPU · 只/$</small></span>
+        <span class="kpi-item" title="PPH · Pelicans Per Hour"><b>${compactRate(row.pph)}</b><small>PPH · 只/h</small></span>
         <span class="kpi-item">单份 <b>${usd(cents(row))}</b>/月</span>
         <span class="kpi-item kpi-samples">${esc(sampleMeta)}</span>`
     }

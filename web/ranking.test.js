@@ -6,6 +6,7 @@ import {
   dedupKey,
   entryId,
   filterOptions,
+  metrics,
   mergeRankUrlRole,
   orderedEfforts,
   parseTabHash,
@@ -53,6 +54,14 @@ const rows = Object.freeze([mini, fast, base])
 const rank = (options) => rankRows(rows, rankingFilters(rows, options))
 
 test('sort each published metric with dedup off or on without mutating the report', () => {
+  assert.deepEqual(
+    metrics.map(([id, , , , abbr]) => [id, abbr]),
+    [
+      ['ppm', 'PPM'],
+      ['per_usd', 'PPU'],
+      ['pph', 'PPH'],
+    ],
+  )
   // Default dedup=true collapses (pro_20, gpt-5.6-luna, codex-cli) to its best effort
   assert.deepEqual(
     rank().map((e) => e.row),

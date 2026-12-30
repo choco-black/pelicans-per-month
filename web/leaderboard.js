@@ -35,9 +35,9 @@ function methodology(repo) {
     '统计口径',
     `<div class="guide">
     <dl>
-      <dt>月产量</dt><dd>单份月额度 ÷ 单只加权消耗中位数，向下取整。含返工，不计限速。</dd>
-      <dt>每美元产量</dt><dd>取整前月产量 ÷ 美元月费。</dd>
-      <dt>每小时产量</dt><dd>3,600 秒 ÷ 单实例耗时中位数（秒）。</dd>
+      <dt>月产量 · PPM</dt><dd>Pelicans Per Month：单份月额度 ÷ 单只加权消耗中位数，向下取整。含返工，不计限速。</dd>
+      <dt>每美元产量 · PPU</dt><dd>Pelicans Per USD：取整前月产量 ÷ 美元月费。</dd>
+      <dt>每小时产量 · PPH</dt><dd>Pelicans Per Hour：3,600 秒 ÷ 单实例耗时中位数（秒）。</dd>
       <dt>排名与去重</dt><dd>当前筛选内产量最高为第一，同值并列。再次点击同一指标可切换升降序，名次不变。默认「合并同套餐档位（仅看月付常规）」按基础套餐 + 模型 + 客户端统一以月付、常规/日间口径保留当前指标最优思考档，年付及夜间/闲时变体可在详情抽屉内切换查看；取消勾选可展开全部思考档与计费/时段变体。共享额度不可叠加。</dd>
     </dl>
     <div class="row"><a href="${repo}/blob/main/docs/SPEC.md">完整计算规范 ↗</a><a href="report.json">数据 JSON</a></div>
@@ -56,10 +56,10 @@ function metricCell(id, entry) {
 function sideBySide(rows, { thumbnail, detail, openGallery, look }, compare) {
   const line = (title, content) =>
     `<tr><th scope="row">${title}</th>${rows.map((r) => '<td>' + content(r) + '</td>').join('')}</tr>`
-  const measurements = metrics.map(([id, , unit]) => {
+  const measurements = metrics.map(([id, , unit, , abbr]) => {
     const best = Math.max(...rows.map((r) => r[id]))
     return line(
-      unit,
+      `${abbr} (${unit})`,
       (
         r,
       ) => `<b class="${r[id] === best ? 'winner' : ''}">${quantity(r, id)}</b>
@@ -122,8 +122,8 @@ export function leaderboard(data, links, compare, config) {
     <div class="metric-tabs switch" role="group" aria-label="排行指标">
       ${metrics
         .map(
-          ([id, title, , glyph]) =>
-            `<button data-metric="${id}">${icon(glyph)}${title}</button>`,
+          ([id, title, , glyph, abbr]) =>
+            `<button data-metric="${id}">${icon(glyph)}${title} <span class="metric-abbr">${abbr}</span></button>`,
         )
         .join('')}
     </div>
@@ -305,13 +305,13 @@ export function leaderboard(data, links, compare, config) {
     const count = sampleIndex(rows).size
     const direction = state.ascending ? 'ascending' : 'descending'
     const activeMetric = metrics.find(([id]) => id === state.metric) || metrics[0]
-    const [, activeTitle, activeUnit] = activeMetric
+    const [, activeTitle, activeUnit, , activeAbbr] = activeMetric
     const metricHead = $('activeMetricHead')
     metricHead.dataset.column = state.metric
     metricHead.setAttribute('aria-sort', direction)
     const metricBtn = $('activeMetricSort')
     metricBtn.dataset.metric = state.metric
-    metricBtn.innerHTML = `${esc(activeTitle)} <span class="head-unit">(${esc(activeUnit)})</span> ${icon('arrow-down')}`
+    metricBtn.innerHTML = `${esc(activeTitle)} <span class="head-unit">(${esc(activeAbbr)} · ${esc(activeUnit)})</span> ${icon('arrow-down')}`
     for (const btn of root.querySelectorAll('[data-metric]')) {
       const active = state.metric === btn.dataset.metric
       btn.setAttribute('aria-pressed', active)
