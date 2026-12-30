@@ -616,6 +616,105 @@ def _tiered_weights(row, load):
     return base
 
 
+_CLAUDE_PARITY_PAIRS = (
+    ('claude-opus-5.6', 'claude-opus-5.5'),
+    ('claude-sonnet-5.6', 'claude-sonnet-5.5'),
+)
+_CLAUDE_PARITY_ANCHOR_PLAN = 'claude_pro'
+_CLAUDE_PARITY_TARGETS = ('claude_max_5x', 'claude_max_20x', 'claude_team')
+
+
+def _positive_fraction(value):
+    text = str(value or '').strip()
+    if not text:
+        return None
+    try:
+        num = Fraction(text)
+    except (ValueError, TypeError):
+        return None
+    return num if num > 0 else None
+
+
+def _valid_parity_plan(plan, conventions):
+    if (
+        plan.get('unmetered')
+        or plan.get('promo_until')
+        or plan.get('confidence') not in LEVELS[1:]
+        or plan.get('workload', '') + 'TokenMix' not in conventions
+    ):
+        return None
+    quota = _positive_fraction(plan.get('monthly_tokens'))
+    fee = _positive_fraction(plan.get('price_usd'))
+    if quota is None or fee is None:
+        return None
+    return quota, fee
+
+
+def _derive_claude_parity_plans(conventions, plans, rates):
+    """Fill missing official Claude 5.6 plans 1:1 from 5.5 when upstream proves claude_pro parity.
+
+    Only applies when upstream adopts identical metered prices and identical claude_pro
+    quotas/fees for 5.6 and 5.5. Automatically yields to any upstream row for the same
+    plan_id, and never extrapolates to third-party subscription pools.
+    """
+    for target_model, base_model in _CLAUDE_PARITY_PAIRS:
+        target_rates = rates.get(target_model, set())
+        base_rates = rates.get(base_model, set())
+        if len(target_rates) != 1 or len(base_rates) != 1:
+            continue
+        (target_w, target_grade), = target_rates
+        (base_w, base_grade), = base_rates
+        if target_grade not in LEVELS[1:] or base_grade not in LEVELS[1:]:
+            continue
+        if tuple(Fraction(str(v)) for v in target_w) != tuple(Fraction(str(v)) for v in base_w):
+            continue
+
+        target_anchors = [
+            p for p in plans.get(target_model, ())
+            if p.get('plan_id') == _CLAUDE_PARITY_ANCHOR_PLAN
+        ]
+        base_anchors = [
+            p for p in plans.get(base_model, ())
+            if p.get('plan_id') == _CLAUDE_PARITY_ANCHOR_PLAN
+        ]
+        if len(target_anchors) != 1 or len(base_anchors) != 1:
+            continue
+        target_anchor, base_anchor = target_anchors[0], base_anchors[0]
+        if target_anchor.get('workload') != base_anchor.get('workload'):
+            continue
+        target_vals = _valid_parity_plan(target_anchor, conventions)
+        base_vals = _valid_parity_plan(base_anchor, conventions)
+        if not target_vals or target_vals != base_vals:
+            continue
+
+        existing_ids = {p.get('plan_id') for p in plans.get(target_model, ())}
+        anchor_workload = base_anchor['workload']
+        for plan_id in _CLAUDE_PARITY_TARGETS:
+            if plan_id in existing_ids:
+                continue
+            base_matches = [
+                p for p in plans.get(base_model, ())
+                if p.get('plan_id') == plan_id
+            ]
+            if len(base_matches) != 1:
+                continue
+            base_plan = base_matches[0]
+            if (
+                base_plan.get('workload') != anchor_workload
+                or _valid_parity_plan(base_plan, conventions) is None
+            ):
+                continue
+            derived = dict(base_plan)
+            derived.pop('_rate', None)
+            derived.pop('_rate_error', None)
+            derived['served_model'] = target_model
+            derived['confidence'] = 'low'
+            derived['_quota_derived'] = (
+                f'额度派生：按上游 {_CLAUDE_PARITY_ANCHOR_PLAN} 的 {base_model} 1:1 关系临时派生（待上游补充该档实测）'
+            )
+            plans[target_model].append(derived)
+
+
 def upstream(root):
     from plan_rates import supplement
 
@@ -631,6 +730,7 @@ def upstream(root):
         if r['billing'] == 'subscription':
             r.pop('_rate', None)
             r.pop('_rate_error', None)
+            r.pop('_quota_derived', None)
             plans[model].append(r)
         elif r['billing'] == 'metered':
             metered_models.add(model)
@@ -690,6 +790,7 @@ def upstream(root):
         },
     )
     supplement(root, c, plans, metered_models, rates)
+    _derive_claude_parity_plans(c, plans, rates)
     has_supplement = any('_rate' in p for items in plans.values() for p in items)
     require(plans and (rates or (not metered_models and has_supplement)),
             'upstream schema or price format changed')
@@ -855,6 +956,8 @@ def report(entries, root):
                     raise ValueError(plan['_rate_error'])
                 row.update(estimate(batch, plan, c, selected))
                 row.update(weight_source=source, weight_evidence=evidence)
+                if '_quota_derived' in plan:
+                    row['quota_note'] = plan['_quota_derived']
             except (ValueError, KeyError) as e:
                 extra = getattr(e, 'meta', {})
                 result['skipped'].append(dict(row, **extra, reason=str(e), client_matched=same_client))
