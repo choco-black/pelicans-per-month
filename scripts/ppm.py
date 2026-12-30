@@ -713,10 +713,11 @@ def estimate(batch, plan, c, rates):
 _GOOGLE = {'google_ai_pro_us', 'google_ai_ultra_5x_us', 'google_ai_ultra_20x_us'}
 _CLAUDE = {'claude_pro', 'claude_max_5x', 'claude_max_20x', 'claude_team'}
 _M_PLAN = {
-    f'minimax_m_plan_{tier}_cn{cycle}{period}'
+    f'minimax_m_plan_{tier}_{region}{cycle}{period}'
     for tier in ('go', 'explore', 'build', 'scale')
+    for region in ('cn', 'global')
     for cycle in ('', '_annual')
-    for period in ('', '_peak', '_offpeak')
+    for period in ('', '_peak', '_offpeak', '_day', '_night')
 }
 CLIENT_PLANS = {
     'mcode': _M_PLAN,

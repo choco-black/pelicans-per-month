@@ -963,6 +963,66 @@ class Tests(unittest.TestCase):
             self.assertEqual(engine_fingerprint(), engine_fingerprint(ROOT))
             self.assertEqual(engine_fingerprint(), engine_fingerprint(ROOT / 'scripts'))
 
+    def test_mcode_matches_m_plan_day_night_and_global(self):
+        from ppm import CLIENT_PLANS
+
+        mcode_plans = CLIENT_PLANS['mcode']
+        for pid in (
+            'minimax_m_plan_go_cn_day',
+            'minimax_m_plan_go_cn_night',
+            'minimax_m_plan_build_cn_annual_day',
+            'minimax_m_plan_build_cn_annual_night',
+            'minimax_m_plan_scale_cn_night',
+            'minimax_m_plan_build_global_offpeak',
+            'minimax_m_plan_build_global_peak',
+        ):
+            self.assertIn(pid, mcode_plans)
+
+        conventions = {
+            'updatedAt': '2026-12-29',
+            'standardTokenMix': {'input': 0.025, 'cache': 0.97, 'output': 0.005},
+        }
+        csv_rows = [
+            dict(
+                plan_id='minimax_m4_api', plan_name='MiniMax M4 API', billing='metered',
+                price_usd='', served_model='minimax-m4', monthly_tokens='',
+                real_usd_per_mtok='0.084', unmetered='', promo_until='',
+                confidence='high',
+                decision_note='标价 cached 0.05/in 0.8/out 3.1 × 项目统一标准负载 97.0%/2.50%/0.50%',
+                workload='standard', data_date='2026-12-03',
+            ),
+            dict(
+                plan_id='minimax_m_plan_build_cn_day', plan_name='MiniMax M Plan Build (CN) 日间',
+                billing='subscription', price_usd='69.19', served_model='minimax-m4',
+                monthly_tokens='1952200000', real_usd_per_mtok='0.03544',
+                unmetered='', promo_until='', confidence='medium', decision_note='',
+                workload='standard', data_date='2026-12-17~2026-12-18',
+            ),
+            dict(
+                plan_id='minimax_m_plan_build_cn_night', plan_name='MiniMax M Plan Build (CN) 夜间',
+                billing='subscription', price_usd='69.19', served_model='minimax-m4',
+                monthly_tokens='3904500000', real_usd_per_mtok='0.01772',
+                unmetered='', promo_until='', confidence='medium', decision_note='',
+                workload='standard', data_date='2026-12-17~2026-12-18',
+            ),
+        ]
+        with TemporaryDirectory() as tmp:
+            data = Path(tmp) / 'data'
+            data.mkdir()
+            (data / 'conventions.json').write_text(json.dumps(conventions), encoding='utf8')
+            with (data / 'adopted.csv').open('w', encoding='utf-8-sig', newline='') as f:
+                w = csv.DictWriter(f, fieldnames=list(csv_rows[0]))
+                w.writeheader()
+                w.writerows(csv_rows)
+            sample = dict(batch()[0], model='minimax-m4', harness='mcode', qualified=True)
+            out = report([sample], Path(tmp))
+        ranked_plans = {r['plan'] for r in out['ranked']}
+        self.assertEqual(
+            ranked_plans,
+            {'minimax_m_plan_build_cn_day', 'minimax_m_plan_build_cn_night'},
+        )
+        self.assertEqual(out['projections'], [])
+
     def test_real_data(self):
         root = Path('.rap')
         if not root.exists():

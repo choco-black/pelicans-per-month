@@ -20,7 +20,7 @@ export const entryId = (r) => JSON.stringify([r.plan, ...r.group])
 export function basePlanId(planId) {
   let id = String(planId ?? '')
   for (;;) {
-    const next = id.replace(/(?:_annual|_offpeak|_peak)$/, '')
+    const next = id.replace(/(?:_annual|_offpeak|_peak|_day|_night)$/, '')
     if (next === id) break
     id = next
   }
@@ -37,7 +37,19 @@ export function planVariantMeta(row) {
   const isOffpeak = /(?:^|_)offpeak(?:$|_)/.test(id) || /闲时/.test(name)
   const isPeak =
     !isOffpeak && (/(?:^|_)peak(?:$|_)/.test(id) || /忙时/.test(name))
-  const period = isOffpeak ? 'offpeak' : isPeak ? 'peak' : null
+  const isNight =
+    !isOffpeak && !isPeak && (/(?:^|_)night(?:$|_)/.test(id) || /夜间/.test(name))
+  const isDay =
+    !isOffpeak && !isPeak && !isNight && (/(?:^|_)day(?:$|_)/.test(id) || /日间/.test(name))
+  const period = isOffpeak
+    ? 'offpeak'
+    : isPeak
+      ? 'peak'
+      : isNight
+        ? 'night'
+        : isDay
+          ? 'day'
+          : null
   return { isAnnual, period }
 }
 
@@ -46,7 +58,7 @@ export function basePlanName(row) {
     .replace(/\(\s*Annual\s*\)/gi, '')
     .replace(/\s+Annual\b/gi, '')
     .replace(/\s*年付/g, '')
-    .replace(/\s*(?:闲时|忙时)\s*$/g, '')
+    .replace(/\s*(?:闲时|忙时|日间|夜间(?:\s*0\.8×)?)\s*$/g, '')
     .replace(/\(\s*\)/g, '')
     .replace(/\s{2,}/g, ' ')
     .trim()
@@ -60,14 +72,22 @@ export function planVariantLabel(row, { includeMonthly = false } = {}) {
   else if (includeMonthly) parts.push('月付')
   if (period === 'peak') parts.push('忙时')
   else if (period === 'offpeak') parts.push('闲时')
+  else if (period === 'day') parts.push('日间')
+  else if (period === 'night') parts.push('夜间')
   return parts.join(' ')
 }
 
 function variantPriority(row) {
   const { isAnnual, period } = planVariantMeta(row)
   // On exact metric tie: non-annual (月付) before annual (年付),
-  // then standard / peak (non-offpeak) before offpeak (闲时).
-  return (isAnnual ? 10 : 0) + (period === 'offpeak' ? 2 : period === 'peak' ? 1 : 0)
+  // then standard (0) before peak/day (1) before offpeak/night (2).
+  const periodRank =
+    period === 'offpeak' || period === 'night'
+      ? 2
+      : period === 'peak' || period === 'day'
+        ? 1
+        : 0
+  return (isAnnual ? 10 : 0) + periodRank
 }
 
 export function variantSwitcherLabel(row, siblings = []) {
@@ -78,7 +98,15 @@ export function variantSwitcherLabel(row, siblings = []) {
   if (hasAnnual) parts.push(isAnnual ? '年付' : '月付')
   if (hasPeriod) {
     parts.push(
-      period === 'peak' ? '忙时' : period === 'offpeak' ? '闲时' : '标准',
+      period === 'peak'
+        ? '忙时'
+        : period === 'offpeak'
+          ? '闲时'
+          : period === 'day'
+            ? '日间'
+            : period === 'night'
+              ? '夜间'
+              : '标准',
     )
   }
   return parts.join(' ') || row.plan_name

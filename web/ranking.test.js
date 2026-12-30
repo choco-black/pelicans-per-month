@@ -229,6 +229,10 @@ test('plan variant helpers strip annual/peak/offpeak suffixes and format labels 
     'minimax_m_plan_explore_cn',
   )
   assert.equal(basePlanId('stepfun_pro_cn_offpeak'), 'stepfun_pro_cn')
+  assert.equal(basePlanId('minimax_m_plan_build_cn_annual_day'), 'minimax_m_plan_build_cn')
+  assert.equal(basePlanId('minimax_m_plan_build_cn_annual_night'), 'minimax_m_plan_build_cn')
+  assert.equal(basePlanId('minimax_m_plan_build_cn_day'), 'minimax_m_plan_build_cn')
+  assert.equal(basePlanId('minimax_m_plan_build_cn_night'), 'minimax_m_plan_build_cn')
   assert.equal(basePlanId('chatgpt_pro_20x'), 'chatgpt_pro_20x')
 
   const annualOffpeak = {
@@ -239,11 +243,44 @@ test('plan variant helpers strip annual/peak/offpeak suffixes and format labels 
     plan: 'minimax_m_plan_explore_cn_peak',
     plan_name: 'MiniMax M Plan Explore (CN) 忙时',
   }
+  const annualNight = {
+    plan: 'minimax_m_plan_build_cn_annual_night',
+    plan_name: 'MiniMax M Plan Build (CN Annual) 夜间',
+  }
+  const monthlyDay = {
+    plan: 'minimax_m_plan_build_cn_day',
+    plan_name: 'MiniMax M Plan Build (CN) 日间',
+  }
   assert.equal(basePlanName(annualOffpeak), 'MiniMax M Plan Explore (CN)')
   assert.equal(basePlanName(monthlyPeak), 'MiniMax M Plan Explore (CN)')
+  assert.equal(basePlanName(annualNight), 'MiniMax M Plan Build (CN)')
+  assert.equal(basePlanName(monthlyDay), 'MiniMax M Plan Build (CN)')
   assert.equal(planVariantLabel(annualOffpeak), '年付 闲时')
   assert.equal(planVariantLabel(monthlyPeak), '忙时')
   assert.equal(planVariantLabel(monthlyPeak, { includeMonthly: true }), '月付 忙时')
+  assert.equal(planVariantLabel(annualNight), '年付 夜间')
+  assert.equal(planVariantLabel(monthlyDay), '日间')
+  assert.equal(planVariantLabel(monthlyDay, { includeMonthly: true }), '月付 日间')
+
+  const dayNightPool = [
+    { ...annualNight, group: ['minimax-m4', 'mcode', 'high'], usd: 57.66, ppm: 200, pph: 5.0, per_usd: 3.469 },
+    { plan: 'minimax_m_plan_build_cn_night', plan_name: 'MiniMax M Plan Build (CN) 夜间', group: ['minimax-m4', 'mcode', 'high'], usd: 69.19, ppm: 200, pph: 5.0, per_usd: 2.891 },
+    { plan: 'minimax_m_plan_build_cn_annual_day', plan_name: 'MiniMax M Plan Build (CN Annual) 日间', group: ['minimax-m4', 'mcode', 'high'], usd: 57.66, ppm: 100, pph: 5.0, per_usd: 1.734 },
+    { ...monthlyDay, group: ['minimax-m4', 'mcode', 'high'], usd: 69.19, ppm: 100, pph: 5.0, per_usd: 1.445 },
+  ]
+  const dnPpm = rankRows(dayNightPool, rankingFilters(dayNightPool, { metric: 'ppm' }))
+  assert.equal(dnPpm.length, 1)
+  assert.equal(dnPpm[0].row.plan, 'minimax_m_plan_build_cn_night')
+  assert.equal(dnPpm[0].variantCount, 4)
+  assert.equal(dnPpm[0].variantLabel, '夜间')
+  const dnPph = rankRows(dayNightPool, rankingFilters(dayNightPool, { metric: 'pph' }))
+  assert.equal(dnPph[0].row.plan, 'minimax_m_plan_build_cn_day')
+  const dnUsd = rankRows(dayNightPool, rankingFilters(dayNightPool, { metric: 'per_usd' }))
+  assert.equal(dnUsd[0].row.plan, 'minimax_m_plan_build_cn_annual_night')
+  assert.deepEqual(
+    planVariantsFor(dayNightPool, dnPpm[0].row).map((v, _, arr) => variantSwitcherLabel(v, arr)),
+    ['月付 日间', '月付 夜间', '年付 日间', '年付 夜间'],
+  )
 })
 
 test('MiniMax 4x4=16 billing/period variants collapse to 4 rows with deterministic tie-breaks', () => {
