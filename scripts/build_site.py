@@ -107,7 +107,7 @@ def table(rows):
         <td>{r['per_usd']:,.2f}</td><td>{r['pph']:,.1f}</td>
         <td>{r['n']} / {escape(attribution)}</td></tr>""")
     return """<div class="scroll"><table><thead><tr><th>套餐与配置</th><th>月费</th>
-    <th>只 / 月 ↓</th><th>只 / 美元</th><th>只 / 小时</th><th>样本 / 作者</th>
+    <th>只 / 月 (PPM) ↓</th><th>只 / 美元 (PPU)</th><th>只 / 小时 (PPH)</th><th>样本 / 作者</th>
     </tr></thead><tbody>""" + ''.join(content) + '</tbody></table></div>'
 
 
