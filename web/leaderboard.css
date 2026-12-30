@@ -8,6 +8,15 @@
 .rank-filters {
   gap: 10px;
 }
+.metric-tabs .metric-abbr {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  opacity: 0.72;
+}
+.metric-tabs [aria-pressed='true'] .metric-abbr {
+  opacity: 0.92;
+}
 .metric-tabs [aria-pressed='true']::after {
   content: '↓';
 }
@@ -907,6 +916,10 @@
   .metric-tabs .lucide {
     width: 15px;
     height: 15px;
+  }
+  .metric-tabs .metric-abbr {
+    font-size: 10px;
+    letter-spacing: 0.02em;
   }
   .rank-context .row {
     gap: 8px;

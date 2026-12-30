@@ -37,9 +37,9 @@ import {
 
 const dimensions = ['model', 'client', 'effort']
 const metrics = [
-  ['ppm', '只 / 月'],
-  ['per_usd', '只 / 美元'],
-  ['pph', '只 / 小时'],
+  ['ppm', 'PPM · 只 / 月'],
+  ['per_usd', 'PPU · 只 / 美元'],
+  ['pph', 'PPH · 只 / 小时'],
   ['relative', '相对首行'],
 ]
 const clamp = (v, max = 100000) =>

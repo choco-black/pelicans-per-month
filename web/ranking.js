@@ -8,9 +8,9 @@ import {
 // This view uses only the published ranked rows. A different effort is a
 // different result even when plan, model and client are the same.
 export const metrics = [
-  ['ppm', '月产量', '只/月', 'calendar-days'],
-  ['per_usd', '每美元产量', '只/美元', 'badge-dollar-sign'],
-  ['pph', '每小时产量', '只/小时', 'timer'],
+  ['ppm', '月产量', '只/月', 'calendar-days', 'PPM'],
+  ['per_usd', '每美元产量', '只/美元', 'badge-dollar-sign', 'PPU'],
+  ['pph', '每小时产量', '只/小时', 'timer', 'PPH'],
 ]
 
 export const BUDGET_PRESETS = [20, 50, 100, 200]
