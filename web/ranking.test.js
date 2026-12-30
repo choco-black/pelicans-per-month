@@ -270,20 +270,27 @@ test('plan variant helpers strip annual/peak/offpeak suffixes and format labels 
   ]
   const dnPpm = rankRows(dayNightPool, rankingFilters(dayNightPool, { metric: 'ppm' }))
   assert.equal(dnPpm.length, 1)
-  assert.equal(dnPpm[0].row.plan, 'minimax_m_plan_build_cn_night')
+  assert.equal(dnPpm[0].row.plan, 'minimax_m_plan_build_cn_day')
   assert.equal(dnPpm[0].variantCount, 4)
-  assert.equal(dnPpm[0].variantLabel, '夜间')
+  assert.equal(dnPpm[0].variantLabel, '日间')
   const dnPph = rankRows(dayNightPool, rankingFilters(dayNightPool, { metric: 'pph' }))
   assert.equal(dnPph[0].row.plan, 'minimax_m_plan_build_cn_day')
   const dnUsd = rankRows(dayNightPool, rankingFilters(dayNightPool, { metric: 'per_usd' }))
-  assert.equal(dnUsd[0].row.plan, 'minimax_m_plan_build_cn_annual_night')
+  assert.equal(dnUsd[0].row.plan, 'minimax_m_plan_build_cn_day')
+  // Explicit search for 夜间 still surfaces the night variant cleanly.
+  const dnNightSearch = rankRows(
+    dayNightPool,
+    rankingFilters(dayNightPool, { metric: 'per_usd', query: '夜间' }),
+  )
+  assert.equal(dnNightSearch.length, 1)
+  assert.equal(dnNightSearch[0].row.plan, 'minimax_m_plan_build_cn_annual_night')
   assert.deepEqual(
     planVariantsFor(dayNightPool, dnPpm[0].row).map((v, _, arr) => variantSwitcherLabel(v, arr)),
     ['月付 日间', '月付 夜间', '年付 日间', '年付 夜间'],
   )
 })
 
-test('MiniMax 4x4=16 billing/period variants collapse to 4 rows with deterministic tie-breaks', () => {
+test('MiniMax 4x4=16 billing/period variants stay on monthly regular baseline on leaderboard while drawer keeps all 4 variants', () => {
   const tiers = [
     ['go', 'Go', 40, 80, 5, 4],
     ['explore', 'Explore', 120, 240, 15, 12],
@@ -292,7 +299,7 @@ test('MiniMax 4x4=16 billing/period variants collapse to 4 rows with determinist
   ]
   const minimaxRows = []
   for (const [slug, title, peakPpm, offpeakPpm, monthlyUsd, annualUsd] of tiers) {
-    // Deliberately put annual BEFORE monthly in report order to verify tie-break
+    // Deliberately put annual & offpeak BEFORE monthly peak in report order
     minimaxRows.push(
       {
         plan: `minimax_m_plan_${slug}_cn_annual_offpeak`,
@@ -334,33 +341,37 @@ test('MiniMax 4x4=16 billing/period variants collapse to 4 rows with determinist
   }
   assert.equal(minimaxRows.length, 16)
 
-  // Under ppm: offpeak > peak, monthly ties annual -> monthly offpeak wins, 16 -> 4 rows!
+  // Under all three metrics (ppm, pph, per_usd), default leaderboard uses monthly peak (standard baseline),
+  // keeping annual & offpeak variants inside the detail drawer.
+  for (const metric of ['ppm', 'pph', 'per_usd']) {
+    const ranked = rankRows(minimaxRows, rankingFilters(minimaxRows, { metric }))
+    assert.equal(ranked.length, 4)
+    assert.ok(
+      ranked.every((e) => e.row.plan.endsWith('_cn_peak') && e.variantCount === 4),
+      `metric=${metric} should select monthly peak`,
+    )
+  }
   const byPpm = rankRows(minimaxRows, rankingFilters(minimaxRows, { metric: 'ppm' }))
-  assert.equal(byPpm.length, 4)
   assert.deepEqual(
     byPpm.map((e) => [e.row.plan, e.variantCount]),
     [
-      ['minimax_m_plan_scale_cn_offpeak', 4],
-      ['minimax_m_plan_build_cn_offpeak', 4],
-      ['minimax_m_plan_explore_cn_offpeak', 4],
-      ['minimax_m_plan_go_cn_offpeak', 4],
+      ['minimax_m_plan_scale_cn_peak', 4],
+      ['minimax_m_plan_build_cn_peak', 4],
+      ['minimax_m_plan_explore_cn_peak', 4],
+      ['minimax_m_plan_go_cn_peak', 4],
     ],
   )
 
-  // Under pph: all 4 variants tie at 5.5 -> monthly peak (non-annual, non-offpeak) wins cleanly!
-  const byPph = rankRows(minimaxRows, rankingFilters(minimaxRows, { metric: 'pph' }))
-  assert.equal(byPph.length, 4)
-  assert.ok(byPph.every((e) => e.row.plan.endsWith('_cn_peak') && e.variantCount === 4))
-
-  // Under per_usd: cheaper annual offpeak strictly wins!
-  const byUsd = rankRows(
+  // Budget filter options reflect standard monthly prices ($5/$15/$35/$80), NOT discounted annual prices ($64 -> not <= $50, $28 -> not <= $20).
+  const budgetOpts = filterOptions(
     minimaxRows,
     rankingFilters(minimaxRows, { metric: 'per_usd' }),
+    { extraBudgets: [30] },
   )
-  assert.equal(byUsd.length, 4)
-  assert.ok(byUsd.every((e) => e.row.plan.endsWith('_cn_annual_offpeak') && e.variantCount === 4))
+  const countAt30 = budgetOpts.budgets.find((b) => b.value === 30)?.count
+  assert.equal(countAt30, 2) // Go ($5) and Explore ($15) only; annual Build ($28) is excluded
 
-  // Even when a search narrows to Annual variants, variantCount still reflects the full 4 sibling variants in the detail drawer
+  // Searching explicitly for Annual or punctuated variants (off-peak, 闲 时) still surfaces matching variants
   const annualSearch = rankRows(
     minimaxRows,
     rankingFilters(minimaxRows, { query: 'Explore Annual' }),
@@ -369,6 +380,47 @@ test('MiniMax 4x4=16 billing/period variants collapse to 4 rows with determinist
   assert.equal(annualSearch[0].row.plan, 'minimax_m_plan_explore_cn_annual_offpeak')
   assert.equal(annualSearch[0].variantCount, 4)
   assert.equal(annualSearch[0].variantLabel, '年付 闲时')
+
+  for (const q of ['Explore off-peak', 'Explore off peak', 'Explore 闲 时']) {
+    const punctuated = rankRows(
+      minimaxRows,
+      rankingFilters(minimaxRows, { metric: 'per_usd', query: q }),
+    )
+    assert.equal(punctuated.length, 1, `query=${q}`)
+    assert.equal(
+      punctuated[0].row.plan,
+      'minimax_m_plan_explore_cn_annual_offpeak',
+      `query=${q}`,
+    )
+  }
+
+  // Cross-effort consistency: an effort with only an annual/offpeak row cannot beat another effort's standard row
+  const crossEffortPool = [
+    {
+      plan: 'minimax_m_plan_build_cn_peak',
+      plan_name: 'MiniMax M Plan Build (CN) 忙时',
+      group: ['minimax-m4', 'mcode', 'high'],
+      usd: 69.19,
+      ppm: 200,
+      pph: 5.0,
+      per_usd: 2.891,
+    },
+    {
+      plan: 'minimax_m_plan_build_cn_annual_offpeak',
+      plan_name: 'MiniMax M Plan Build (CN Annual) 闲时',
+      group: ['minimax-m4', 'mcode', 'low'],
+      usd: 57.66,
+      ppm: 500,
+      pph: 8.0,
+      per_usd: 8.672,
+    },
+  ]
+  const crossRanked = rankRows(
+    crossEffortPool,
+    rankingFilters(crossEffortPool, { metric: 'per_usd' }),
+  )
+  assert.equal(crossRanked.length, 1)
+  assert.equal(crossRanked[0].row.plan, 'minimax_m_plan_build_cn_peak')
 
   // dedup=false expands all 16 raw rows with variantCount=1
   const expanded = rankRows(
@@ -385,7 +437,7 @@ test('MiniMax 4x4=16 billing/period variants collapse to 4 rows with determinist
     ['月付 忙时', '月付 闲时', '年付 忙时', '年付 闲时'],
   )
 
-  // Period-only plan (no annual variant) uses '标准' instead of '月付' when standard wins
+  // Period-only plan (no annual variant) stays on standard row under all metrics while drawer keeps both variants
   const stepStandard = {
     plan: 'stepfun_pro_cn',
     plan_name: 'StepFun Pro (CN)',
@@ -405,26 +457,30 @@ test('MiniMax 4x4=16 billing/period variants collapse to 4 rows with determinist
     per_usd: 30,
   }
   const stepPool = [stepOffpeak, stepStandard]
-  const stepByPph = rankRows(
-    stepPool,
-    rankingFilters(stepPool, { metric: 'pph' }),
-  )
-  assert.equal(stepByPph.length, 1)
-  assert.equal(stepByPph[0].row.plan, 'stepfun_pro_cn')
-  assert.equal(stepByPph[0].variantCount, 2)
-  assert.equal(stepByPph[0].variantLabel, '标准')
-  const stepByPpm = rankRows(
-    stepPool,
-    rankingFilters(stepPool, { metric: 'ppm' }),
-  )
-  assert.equal(stepByPpm[0].row.plan, 'stepfun_pro_cn_offpeak')
-  assert.equal(stepByPpm[0].variantLabel, '闲时')
+  for (const metric of ['pph', 'ppm', 'per_usd']) {
+    const stepRanked = rankRows(
+      stepPool,
+      rankingFilters(stepPool, { metric }),
+    )
+    assert.equal(stepRanked.length, 1)
+    assert.equal(stepRanked[0].row.plan, 'stepfun_pro_cn')
+    assert.equal(stepRanked[0].variantCount, 2)
+    assert.equal(stepRanked[0].variantLabel, '标准')
+  }
   assert.deepEqual(
-    planVariantsFor(stepPool, stepByPpm[0].row).map((v, _, arr) =>
+    planVariantsFor(stepPool, stepStandard).map((v, _, arr) =>
       variantSwitcherLabel(v, arr),
     ),
     ['标准', '闲时'],
   )
+
+  // A plan that ONLY has an offpeak/annual row (no standard sibling) is still kept rather than dropped
+  const offpeakOnly = rankRows(
+    [stepOffpeak],
+    rankingFilters([stepOffpeak], { metric: 'ppm' }),
+  )
+  assert.equal(offpeakOnly.length, 1)
+  assert.equal(offpeakOnly[0].row.plan, 'stepfun_pro_cn_offpeak')
 })
 
 test('two-board leaderboard defaults to flagship when present and normalizes legacy role URLs cleanly', () => {

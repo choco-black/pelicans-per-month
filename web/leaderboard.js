@@ -18,6 +18,7 @@ import {
   basePlanName,
   entryId,
   filterOptions,
+  isStandardPlanVariant,
   metrics,
   queryMatcher,
   rankingFilters,
@@ -37,7 +38,7 @@ function methodology(repo) {
       <dt>月产量</dt><dd>单份月额度 ÷ 单只加权消耗中位数，向下取整。含返工，不计限速。</dd>
       <dt>每美元产量</dt><dd>取整前月产量 ÷ 美元月费。</dd>
       <dt>每小时产量</dt><dd>3,600 秒 ÷ 单实例耗时中位数（秒）。</dd>
-      <dt>排名与去重</dt><dd>当前筛选内产量最高为第一，同值并列。再次点击同一指标可切换升降序，名次不变。默认「合并同套餐档位与变体」按基础套餐 + 模型 + 客户端保留当前指标最优行（同值优先月付、标准/忙时），取消勾选可展开全部档位与计费/时段变体。共享额度不可叠加。</dd>
+      <dt>排名与去重</dt><dd>当前筛选内产量最高为第一，同值并列。再次点击同一指标可切换升降序，名次不变。默认「合并同套餐档位（仅看月付常规）」按基础套餐 + 模型 + 客户端统一以月付、常规/日间口径保留当前指标最优思考档，年付及夜间/闲时变体可在详情抽屉内切换查看；取消勾选可展开全部思考档与计费/时段变体。共享额度不可叠加。</dd>
     </dl>
     <div class="row"><a href="${repo}/blob/main/docs/SPEC.md">完整计算规范 ↗</a><a href="report.json">数据 JSON</a></div>
   </div>`,
@@ -157,7 +158,7 @@ export function leaderboard(data, links, compare, config) {
       <button id="clearRank" class="text-link" hidden>清除筛选</button>
     </div>
     <div class="row context-right">
-      <label class="dedup-toggle"><input type="checkbox" id="dedupToggle" ${state.dedup ? 'checked' : ''}>合并同套餐档位与变体</label>
+      <label class="dedup-toggle"><input type="checkbox" id="dedupToggle" ${state.dedup ? 'checked' : ''}>合并同套餐档位（仅看月付常规）</label>
       <button class="text-link" id="listGallery">${icon('images')} <span></span></button>
       <button class="text-link" id="rolesHelp">${icon('layers')} 模型覆盖</button>
       <button class="text-link" id="look" ${links.models.length < 2 ? 'hidden' : ''}>${icon('git-compare-arrows')} 作品对照</button>
@@ -185,19 +186,17 @@ export function leaderboard(data, links, compare, config) {
 
   let result = []
   function rowHtml(entry, i) {
-    const { row: r, place, variantCount, variantLabel } = entry
+    const { row: r, place, variantCount } = entry
     const [id, client, effort] = r.group
-    const groupedVariants = state.dedup && variantCount > 1
-    const displayPlan = groupedVariants ? basePlanName(r) : r.plan_name
-    const vLabel = groupedVariants ? variantLabel : ''
-    const variantBadge = groupedVariants
-      ? `<span class="variant-tag" title="当前展示「${esc(vLabel)}」变体，点击详情可切换全部 ${variantCount} 个计费/时段变体">${esc(vLabel)} · ${variantCount} 变体</span>`
-      : ''
+    const displayPlan =
+      state.dedup && variantCount > 1 && isStandardPlanVariant(r)
+        ? basePlanName(r)
+        : r.plan_name
     return `<tr data-index="${i}">
       <td class="place"><span data-place="${place}">${place}</span></td>
       <th scope="row" class="plan-col"><button class="view-plan" aria-label="查看 ${esc(name(r))} 详情">
         ${links.thumbnail(r)}
-        <span><strong>${esc(displayPlan)}</strong>${variantBadge}${state.role === 'all' ? roleTag(id) : ''}<small>${esc(model(id))} · ${esc(client)}</small></span>
+        <span><strong>${esc(displayPlan)}</strong>${state.role === 'all' ? roleTag(id) : ''}<small>${esc(model(id))} · ${esc(client)}</small></span>
       </button></th>
       <td class="effort"><span>${esc(effort)}</span></td>
       <td class="cost">${usd(cents(r))}<span class="compact-unit">/月</span></td>
